@@ -202,7 +202,8 @@ async function createSession(page) {
 		return window.__moltis_stores?.sessionStore?.activeSessionKey?.value || "";
 	});
 
-	await page.locator("#newSessionBtn").click();
+	// Family mode hides the sidebar "+" in favour of the top bar button.
+	await page.locator("#newSessionBtn:visible, #familyNewChatBtn:visible").click();
 	await expect
 		.poll(
 			() =>

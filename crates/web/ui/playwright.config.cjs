@@ -254,7 +254,6 @@ const projects = defaultProjects.concat(
 					testMatch: /family-mode\.spec/,
 					use: {
 						baseURL: familyBaseURL,
-						extraHTTPHeaders: { "x-vesta-secret": familySecret, "x-vesta-user": familyOwner },
 					},
 				}
 			: null,

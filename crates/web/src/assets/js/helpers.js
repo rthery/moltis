@@ -19,3 +19,4 @@ export const renderMarkdown = (...args) => M.renderMarkdown?.(...args);
 export const esc = (...args) => M.esc?.(...args);
 export const toolCallSummary = (...args) => M.toolCallSummary?.(...args);
 export const formatAudioDuration = (...args) => M.formatAudioDuration?.(...args);
+export const formatAnswerDuration = (...args) => M.formatAnswerDuration?.(...args);

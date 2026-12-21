@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # The default gateway in Vesta front-door mode, which turns on the family UI.
-# Specs send the secret and owner headers from playwright.config.cjs.
+# family-front-door.js adds the secret and owner headers in front of it.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../../../.." && pwd)"
@@ -49,8 +49,7 @@ name = "custom-macbook"
 label = "the MacBook"
 EOF
 export MOLTIS_E2E_CONFIG_TOML="${CONFIG_TOML}"
-export MOLTIS_E2E_PORT="${MOLTIS_E2E_FAMILY_PORT}"
 export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-family"
 export MOLTIS_FRONT_DOOR_OWNER="${MOLTIS_E2E_FAMILY_OWNER}"
 export MOLTIS_FRONT_DOOR_SECRET_FILE="${SECRET_FILE}"
-exec "${SCRIPT_DIR}/start-gateway.sh"
+exec node "${SCRIPT_DIR}/family-front-door.js"

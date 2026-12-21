@@ -438,6 +438,7 @@ test.describe("Family chat list and phone layout", () => {
 		await waitForWsConnected(page);
 		const older = await newLabeledChat(page, "Recette des cr\u00eapes");
 		const oldest = await newLabeledChat(page, "Photos de No\u00ebl");
+		await newLabeledChat(page, "Menu du soir");
 		await createSession(page);
 		const untitled = await activeKey(page);
 

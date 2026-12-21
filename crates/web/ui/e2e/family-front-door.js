@@ -1,0 +1,75 @@
+// Stand-in for the Vesta front door: starts the gateway and adds the identity headers,
+// which Chromium drops from WebSocket upgrades and service worker fetches.
+const { spawn } = require("node:child_process");
+const http = require("node:http");
+const net = require("node:net");
+const path = require("node:path");
+
+const listenPort = Number(process.env.MOLTIS_E2E_FAMILY_PORT);
+const identity = {
+	"x-vesta-secret": process.env.MOLTIS_E2E_FAMILY_SECRET,
+	"x-vesta-user": process.env.MOLTIS_E2E_FAMILY_OWNER,
+};
+let gatewayPort = 0;
+
+// Host is forwarded untouched so the gateway's same-origin check still applies.
+function forwardRequest(req, res) {
+	const upstream = http.request(
+		{
+			host: "127.0.0.1",
+			port: gatewayPort,
+			method: req.method,
+			path: req.url,
+			headers: { ...req.headers, ...identity },
+		},
+		(reply) => {
+			res.writeHead(reply.statusCode, reply.rawHeaders);
+			reply.pipe(res);
+		},
+	);
+	upstream.on("error", () => {
+		if (res.headersSent) return res.destroy();
+		res.writeHead(502).end();
+	});
+	res.on("close", () => upstream.destroy());
+	req.pipe(upstream);
+}
+
+function forwardUpgrade(req, socket, head) {
+	const upstream = net.connect(gatewayPort, "127.0.0.1", () => {
+		const lines = [`${req.method} ${req.url} HTTP/1.1`];
+		for (const [name, value] of Object.entries({ ...req.headers, ...identity })) {
+			lines.push(`${name}: ${value}`);
+		}
+		upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+		upstream.write(head);
+		upstream.pipe(socket).pipe(upstream);
+	});
+	upstream.on("error", () => socket.destroy());
+	socket.on("error", () => upstream.destroy());
+}
+
+function freePort() {
+	return new Promise((resolve) => {
+		const probe = net.createServer().listen(0, "127.0.0.1", () => {
+			const { port } = probe.address();
+			probe.close(() => resolve(port));
+		});
+	});
+}
+
+async function main() {
+	gatewayPort = await freePort();
+	http.createServer(forwardRequest).on("upgrade", forwardUpgrade).listen(listenPort, "127.0.0.1");
+
+	const gateway = spawn(path.join(__dirname, "start-gateway.sh"), {
+		stdio: "inherit",
+		env: { ...process.env, MOLTIS_E2E_PORT: String(gatewayPort) },
+	});
+	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+		process.on(signal, () => gateway.kill(signal));
+	}
+	gateway.on("exit", (code) => process.exit(code ?? 1));
+}
+
+main();
