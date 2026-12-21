@@ -7557,6 +7557,7 @@ dependencies = [
  "futures",
  "html2text",
  "moltis-agents",
+ "moltis-auth",
  "moltis-channels",
  "moltis-common",
  "moltis-config",

@@ -34,6 +34,7 @@ test.describe("Chat Markdown export", () => {
 				elements.map((element) => (element.classList.contains("msg-model-footer") ? "footer" : "actions")),
 			);
 		expect(footerOrder).toEqual(["footer", "actions"]);
+		await expect(assistant.getByRole("button", { name: "Fork into new session" })).toBeVisible();
 		await assistant.getByRole("button", { name: "Copy as Markdown", exact: true }).click();
 
 		await expect.poll(() => readClipboardMarkdown(page)).toBe(markdown);

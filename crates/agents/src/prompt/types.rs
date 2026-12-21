@@ -66,6 +66,8 @@ pub struct PromptHostRuntimeContext {
     pub sudo_status: Option<String>,
     pub timezone: Option<String>,
     pub accept_language: Option<String>,
+    /// Ask for answers in the language of the user's message, next to that message.
+    pub follow_message_language: bool,
     pub remote_ip: Option<String>,
     pub location: Option<String>,
 }

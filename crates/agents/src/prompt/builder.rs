@@ -264,11 +264,18 @@ pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) 
             .filter(|value| !value.is_empty())
             .map(|today| format!("The current user date is {today}."))?
     };
-    Some(match runtime.host.calendar.as_deref() {
+    let mut message = match runtime.host.calendar.as_deref() {
         Some(calendar) if !calendar.is_empty() => format!("{message}\n{calendar}"),
         _ => message,
-    })
+    };
+    if runtime.host.follow_message_language {
+        message.push('\n');
+        message.push_str(FOLLOW_MESSAGE_LANGUAGE);
+    }
+    Some(message)
 }
+
+const FOLLOW_MESSAGE_LANGUAGE: &str = "Always reply in the same language as the user's latest message: an English message gets an English answer, a French message gets a French answer.";
 
 fn build_system_prompt_full(
     tools: &ToolRegistry,

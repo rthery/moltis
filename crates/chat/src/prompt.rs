@@ -557,11 +557,21 @@ pub(crate) async fn build_prompt_runtime_context(
     }
 }
 
+/// Family mode: the browser locale pulls small models to French, so it stays out of
+/// the prompt, and without a chosen language the message's language leads.
+fn apply_family_language(host: &mut PromptHostRuntimeContext, language_chosen: bool) {
+    host.accept_language = None;
+    host.follow_message_language = !language_chosen;
+}
+
 pub(crate) fn apply_request_runtime_context(host: &mut PromptHostRuntimeContext, params: &Value) {
     host.accept_language = params
         .get("_accept_language")
         .and_then(|v| v.as_str())
         .map(String::from);
+    if moltis_auth::front_door::enabled() {
+        apply_family_language(host, moltis_config::load_answer_language().is_some());
+    }
     host.remote_ip = params
         .get("_remote_ip")
         .and_then(|v| v.as_str())
@@ -896,6 +906,53 @@ mod tests {
         let injected = moltis_agents::prompt::runtime_datetime_message(Some(&runtime))
             .expect("runtime_datetime_message should return Some");
         assert_eq!(injected, format!("The current user datetime is {time}."));
+    }
+
+    #[test]
+    fn family_prompt_follows_the_message_or_the_chosen_language() {
+        for (chosen, fixed) in [
+            (None, false),
+            (Some(moltis_config::AnswerLanguage::Fr), true),
+        ] {
+            let mut host = PromptHostRuntimeContext {
+                time: Some("2026-12-21 22:30:00 CET".into()),
+                accept_language: Some("fr-FR,fr;q=0.9".into()),
+                ..Default::default()
+            };
+            apply_family_language(&mut host, chosen.is_some());
+            let runtime = PromptRuntimeContext {
+                host,
+                sandbox: None,
+                nodes: None,
+                mode: None,
+            };
+            let user = moltis_config::UserProfile {
+                answer_language: chosen,
+                ..Default::default()
+            };
+            let system = moltis_agents::prompt::build_system_prompt_minimal_runtime_details(
+                None,
+                None,
+                Some(&user),
+                None,
+                None,
+                None,
+                None,
+                Some(&runtime),
+                None,
+                Default::default(),
+                None,
+            )
+            .prompt;
+            let preamble =
+                moltis_agents::prompt::runtime_datetime_message(Some(&runtime)).unwrap_or_default();
+            assert!(!system.contains("accept_language"));
+            assert_eq!(system.contains("Always reply in French"), fixed);
+            assert_eq!(
+                preamble.contains("same language as the user's latest message"),
+                !fixed
+            );
+        }
     }
 
     #[test]

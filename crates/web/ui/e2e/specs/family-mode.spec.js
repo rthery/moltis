@@ -193,6 +193,9 @@ test.describe("Family mode (Vesta front door)", () => {
 		const msg = page.locator("#messages .msg.assistant").last();
 		await expect(msg).toContainText("took a while");
 		await expect(msg.locator(".msg-action-bar .msg-answer-duration")).toHaveText("1 min 12 s");
+		await expect(msg.locator(".msg-action-bar").getByRole("button", { name: "Copy as Markdown" })).toBeVisible();
+		await expect(msg.locator(".msg-action-bar").getByRole("button", { name: "Retry" })).toBeVisible();
+		await expect(msg.getByRole("button", { name: "Fork into new session" })).toHaveCount(0);
 		await expect(msg).not.toContainText("tok/s");
 	});
 
