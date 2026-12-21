@@ -345,10 +345,9 @@ impl ChatService for LiveChatService {
         {
             let config = moltis_config::discover_and_load();
             let write_mode = config.memory.agent_write_mode;
-            if !memory_write_mode_allows_save(write_mode) {
-                debug!(
-                    "compact: agent-authored memory writes disabled, skipping silent memory turn"
-                );
+            if !memory_write_mode_allows_save(write_mode) || !config.memory.compaction_memory_flush
+            {
+                debug!("compact: memory flush disabled, skipping silent memory turn");
             } else {
                 let chat_history_for_memory = values_to_chat_messages_with_tool_result_limit(
                     &history,

@@ -248,6 +248,7 @@ enable_prefetch = true
 prefetch_limit = 5
 auto_extract_interval = 10
 enable_session_summary = false
+compaction_memory_flush = false
 "#;
     let result = validate_toml_str(toml);
     let unknown: Vec<_> = result

@@ -82,6 +82,9 @@ pub struct MemoryEmbeddingConfig {
     /// (`/new`, `/reset`, or timeout). Default: true.
     #[serde(default = "default_true")]
     pub enable_session_summary: bool,
+    /// Save memories in a silent turn before compaction. Default: true.
+    #[serde(default = "default_true")]
+    pub compaction_memory_flush: bool,
 }
 
 impl Default for MemoryEmbeddingConfig {
@@ -109,6 +112,7 @@ impl Default for MemoryEmbeddingConfig {
             prefetch_limit: 3,
             auto_extract_interval: 5,
             enable_session_summary: true,
+            compaction_memory_flush: true,
         }
     }
 }

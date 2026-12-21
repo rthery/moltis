@@ -633,6 +633,7 @@ pub(super) fn build_schema_map() -> KnownKeys {
                 ("prefetch_limit", Leaf),
                 ("auto_extract_interval", Leaf),
                 ("enable_session_summary", Leaf),
+                ("compaction_memory_flush", Leaf),
             ])),
         ),
         (
