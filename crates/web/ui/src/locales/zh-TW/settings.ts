@@ -406,6 +406,9 @@ export default {
 		unknown: "未設定",
 		helperHint: "在其喚醒時用於較長的任務。",
 		configured: "已設定",
+		checking: "正在檢查…",
+		awake: "已喚醒",
+		asleep: "休眠中",
 		version: "版本",
 	},
 };

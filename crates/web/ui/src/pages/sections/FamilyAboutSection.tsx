@@ -1,11 +1,51 @@
 // ── Family mode about section ─────────────────────────────────
 
 import type { VNode } from "preact";
+import { useEffect, useState } from "preact/hooks";
 import * as gon from "../../gon";
+import { sendRpc } from "../../helpers";
 import { t } from "../../i18n";
+import * as S from "../../state";
+
+type HelperState = "awake" | "asleep" | "unknown";
 
 function capitalize(text: string): string {
 	return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Asked once per visit; retries only while the socket is still connecting. */
+function useHelperState(wanted: boolean): HelperState | "checking" {
+	const [state, setState] = useState<HelperState | "checking">("checking");
+	useEffect(() => {
+		if (!wanted) return;
+		let mounted = true;
+		function load(): void {
+			sendRpc<{ state: HelperState }>("family.helper.status", {}).then((res) => {
+				if (!mounted) return;
+				if (res?.ok) setState(res.payload?.state ?? "unknown");
+				else if (S.connected) setState("unknown");
+				else setTimeout(load, 500);
+			});
+		}
+		load();
+		return () => {
+			mounted = false;
+		};
+	}, [wanted]);
+	return state;
+}
+
+function helperStateText(state: HelperState | "checking"): string {
+	switch (state) {
+		case "awake":
+			return t("settings:familyAbout.awake");
+		case "asleep":
+			return t("settings:familyAbout.asleep");
+		case "checking":
+			return t("settings:familyAbout.checking");
+		default:
+			return t("settings:familyAbout.configured");
+	}
 }
 
 export function FamilyAboutSection(): VNode {
@@ -14,6 +54,7 @@ export function FamilyAboutSection(): VNode {
 	const providers = family?.providers || [];
 	const primary = providers[0];
 	const helper = providers[1];
+	const helperState = useHelperState(Boolean(helper));
 	const model = primary?.model || family?.default_model || "";
 	const modelText =
 		primary && model
@@ -37,7 +78,13 @@ export function FamilyAboutSection(): VNode {
 							<div className="family-settings-label">{capitalize(helper.label)}</div>
 							<div className="family-settings-caption">{t("settings:familyAbout.helperHint")}</div>
 						</div>
-						<span className="family-settings-value">{t("settings:familyAbout.configured")}</span>
+						<span
+							className={`family-settings-value ${helperState === "awake" ? "" : "is-muted"}`}
+							data-state={helperState}
+							aria-live="polite"
+						>
+							{helperStateText(helperState)}
+						</span>
 					</div>
 				) : null}
 				<div className="family-settings-row" data-about="version">

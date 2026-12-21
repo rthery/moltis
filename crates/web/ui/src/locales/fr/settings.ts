@@ -416,6 +416,9 @@ export default {
 		unknown: "Non configuré",
 		helperHint: "Utilisé pour les tâches longues quand il est allumé.",
 		configured: "Configuré",
+		checking: "Vérification…",
+		awake: "Allumé",
+		asleep: "En veille",
 		version: "Version",
 	},
 };

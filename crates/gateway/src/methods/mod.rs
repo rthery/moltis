@@ -1,5 +1,6 @@
 mod channel_mux;
 mod dispatch;
+mod family;
 mod gateway;
 mod node;
 mod pairing;

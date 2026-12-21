@@ -87,6 +87,7 @@ colour = "red"
 [[family.providers]]
 name = "custom-macbook"
 label = "the MacBook"
+url = "http://macbook.local:8000/v1"
 
 [[family.apps]]
 id = "visum"

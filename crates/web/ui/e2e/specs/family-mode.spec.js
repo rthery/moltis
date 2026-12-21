@@ -809,6 +809,27 @@ test.describe("Family mode profile and about", () => {
 			/^Vesta 0\.1\.0 \u00b7 Moltis \S+$/,
 		);
 	});
+
+	for (const [state, label] of [
+		["awake", "Awake"],
+		["asleep", "Asleep"],
+	]) {
+		test(`About asks once and shows the MacBook ${state}`, async ({ page }) => {
+			const asked = [];
+			await page.routeWebSocket(/\/ws\//, (ws) => {
+				const server = ws.connectToServer();
+				ws.onMessage((message) => {
+					const frame = JSON.parse(message);
+					if (frame.method !== "family.helper.status") return server.send(message);
+					asked.push(frame.params);
+					ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { state } }));
+				});
+			});
+			await page.goto("/settings/about");
+			await expect(page.locator('[data-about="helper"] .family-settings-value')).toHaveText(label);
+			expect(asked).toEqual([{}]);
+		});
+	}
 });
 
 test.describe("Family mode connected services", () => {

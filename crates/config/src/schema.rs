@@ -413,6 +413,7 @@ pub struct MoltisConfig {
 /// [[family.providers]]
 /// name = "custom-macbook"
 /// label = "the MacBook"
+/// url = "http://macbook.local:8000/v1"
 ///
 /// [[family.apps]]
 /// id = "visum"
@@ -463,6 +464,8 @@ pub struct FamilyApp {
 pub struct FamilyProvider {
     pub name: String,
     pub label: String,
+    /// OpenAI base URL probed for reachability when there is no `[providers]` entry.
+    pub url: Option<String>,
 }
 
 /// One capability row; `mcp` names its `[mcp.servers]` entry, if any.

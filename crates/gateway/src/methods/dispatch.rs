@@ -132,6 +132,7 @@ const READ_METHODS: &[&str] = &[
     "memory.search",
     "memory.list",
     "user.preferences.get",
+    "family.helper.status",
     "memory.qmd.status",
     "hooks.list",
     "network.audit.list",
@@ -565,6 +566,7 @@ impl MethodRegistry {
         super::services::register(self);
         super::subscribe::register(self);
         super::channel_mux::register(self);
+        super::family::register(self);
     }
 }
 
@@ -1183,6 +1185,7 @@ mod tests {
             "memory.restore",
             "user.preferences.get",
             "user.preferences.update",
+            "family.helper.status",
             "sessions.clear_all",
             "exec.approval.request",
             "exec.approval.resolve",

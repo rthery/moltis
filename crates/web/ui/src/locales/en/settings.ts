@@ -413,6 +413,9 @@ export default {
 		unknown: "Not configured",
 		helperHint: "Used for long tasks when it is awake.",
 		configured: "Configured",
+		checking: "Checking…",
+		awake: "Awake",
+		asleep: "Asleep",
 		version: "Version",
 	},
 };
