@@ -63,6 +63,18 @@ pub trait ApprovalBroadcaster: Send + Sync {
         command: &str,
         session_key: Option<&str>,
     ) -> Result<()>;
+
+    /// A request with an MCP call's structured prompt (Vesta fork).
+    async fn broadcast_request_details(
+        &self,
+        request_id: &str,
+        command: &str,
+        session_key: Option<&str>,
+        _details: &serde_json::Value,
+    ) -> Result<()> {
+        self.broadcast_request(request_id, command, session_key)
+            .await
+    }
 }
 
 /// Provider of environment variables to inject into sandbox execution.
@@ -396,7 +408,7 @@ impl ExecTool {
             warn!(%error, "failed to broadcast approval request");
         }
 
-        match manager.wait_for_decision(receiver).await {
+        match manager.wait_for_request(&request_id, receiver).await {
             ApprovalDecision::Approved => {
                 info!(command_bytes = command.len(), "command approved");
                 Ok(())

@@ -224,4 +224,20 @@ export default {
 		suggestions: "建议",
 		usingProvider: "这次由 {{name}} 回答",
 	},
+	// ── Approval card ────────────────────────────────────────
+	approval: {
+		allow: "允许",
+		allowSession: "在此对话中允许",
+		deny: "不允许",
+		send: "发送",
+		dontSend: "不发送",
+		details: "详情",
+		allowedOnce: "已允许一次",
+		allowedSession: "已在此对话中允许",
+		notAllowed: "未允许",
+		sent: "已发送",
+		notSent: "未发送",
+		expired: "已过期：未执行任何操作",
+		question: "{{action}}？",
+	},
 };

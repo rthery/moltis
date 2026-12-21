@@ -146,6 +146,10 @@ pub struct McpConfig {
     /// Configured MCP servers, keyed by server ID.
     #[serde(default)]
     pub servers: HashMap<McpServerId, McpServerEntry>,
+    /// When set, the only MCP tools (`mcp__<server>__<tool>`) that run without approval;
+    /// servers' `readOnlyHint` is then ignored (Vesta fork, written by the front door).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only_tools: Option<Vec<String>>,
 }
 
 impl Default for McpConfig {
@@ -153,6 +157,7 @@ impl Default for McpConfig {
         Self {
             request_timeout_secs: default_mcp_request_timeout_secs(),
             servers: HashMap::new(),
+            read_only_tools: None,
         }
     }
 }

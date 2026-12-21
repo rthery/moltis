@@ -2,9 +2,11 @@
 
 import { decodeHTML, decodeHTMLAttribute } from "entities/lib/decode.js";
 import { formatTokens, parseErrorMessage, renderDocument, sendRpc, updateCountdown } from "./helpers";
+import { t } from "./i18n";
 import { defaultChatInputPlaceholder } from "./sessions/channel-binding";
 import * as S from "./state";
 import { sessionStore } from "./stores/session-store";
+import type { ApprovalDetails, McpApprovalDetails } from "./types/ws-events";
 
 interface ErrorCardData {
 	icon?: string;
@@ -652,9 +654,25 @@ export function chatAddErrorMsg(message: string): void {
 	chatAddErrorCard(parseErrorMessage(message));
 }
 
-export function renderApprovalCard(requestId: string, command: string): void {
+interface PendingApproval {
+	id: string;
+	command: string;
+	session_key?: string | null;
+	details?: ApprovalDetails | null;
+}
+
+function isMcpDetails(details: ApprovalDetails | null | undefined): details is McpApprovalDetails {
+	return details?.kind === "mcp";
+}
+
+export function renderApprovalCard(requestId: string, command: string, details?: ApprovalDetails | null): void {
 	if (!S.chatMsgBox) return;
+	if (document.getElementById(`approval-${requestId}`)) return;
 	clearChatEmptyState();
+	if (isMcpDetails(details)) {
+		renderMcpApprovalCard(requestId, details);
+		return;
+	}
 	const tpl = S.$<HTMLTemplateElement>("tpl-approval-card")!;
 	const frag = tpl.content.cloneNode(true) as DocumentFragment;
 	const card = frag.firstElementChild as HTMLElement;
@@ -664,45 +682,199 @@ export function renderApprovalCard(requestId: string, command: string): void {
 
 	const allowBtn = card.querySelector(".approval-allow") as HTMLButtonElement;
 	const denyBtn = card.querySelector(".approval-deny") as HTMLButtonElement;
-	allowBtn.onclick = () => {
-		resolveApproval(requestId, "approved", command, card);
-	};
-	denyBtn.onclick = () => {
-		resolveApproval(requestId, "denied", null, card);
-	};
-
 	const countdown = card.querySelector(".approval-countdown") as HTMLElement;
 	let remaining = 120;
+	const expire = (): void => {
+		clearInterval(timer);
+		card.classList.add("approval-expired");
+		allowBtn.disabled = true;
+		denyBtn.disabled = true;
+		countdown.textContent = "expired";
+	};
 	const timer = setInterval(() => {
 		remaining--;
 		countdown.textContent = `${remaining}s`;
-		if (remaining <= 0) {
-			clearInterval(timer);
-			card.classList.add("approval-expired");
-			allowBtn.disabled = true;
-			denyBtn.disabled = true;
-			countdown.textContent = "expired";
-		}
+		if (remaining <= 0) expire();
 	}, 1000);
 	countdown.textContent = `${remaining}s`;
+	allowBtn.onclick = () => {
+		clearInterval(timer);
+		resolveApproval(requestId, "approved", command, card, expire);
+	};
+	denyBtn.onclick = () => {
+		clearInterval(timer);
+		resolveApproval(requestId, "denied", null, card, expire);
+	};
 
 	S.chatMsgBox.appendChild(card);
 	smartScrollToBottom();
 }
 
-export function resolveApproval(requestId: string, decision: string, command: string | null, card: HTMLElement): void {
+export function resolveApproval(
+	requestId: string,
+	decision: string,
+	command: string | null,
+	card: HTMLElement,
+	onError?: () => void,
+): void {
 	const params: Record<string, string> = { requestId, decision };
 	if (command) params.command = command;
-	sendRpc("exec.approval.resolve", params).then(() => {
-		card.classList.add("approval-resolved");
-		card.querySelectorAll<HTMLButtonElement>(".approval-btn").forEach((b) => {
-			b.disabled = true;
-		});
-		const status = document.createElement("div");
-		status.className = "approval-status";
-		status.textContent = decision === "approved" ? "Allowed" : "Denied";
-		card.appendChild(status);
+	card.querySelectorAll<HTMLButtonElement>(".approval-btn").forEach((b) => {
+		b.disabled = true;
 	});
+	sendRpc("exec.approval.resolve", params).then(
+		(res) => {
+			if (!res?.ok) {
+				onError?.();
+				return;
+			}
+			card.classList.add("approval-resolved");
+			const status = document.createElement("div");
+			status.className = "approval-status";
+			status.textContent = decision === "approved" ? "Allowed" : "Denied";
+			card.appendChild(status);
+		},
+		() => onError?.(),
+	);
+}
+
+/** Renders cards for requests still pending on `sessionKey`, for example after a reload. */
+export function loadPendingApprovals(sessionKey: string): void {
+	sendRpc<{ requests?: PendingApproval[] }>("exec.approval.request", { sessionKey }).then((res) => {
+		if (!res?.ok || sessionKey !== S.activeSessionKey) return;
+		for (const req of res.payload?.requests ?? []) {
+			if (req.session_key && req.session_key !== sessionKey) continue;
+			renderApprovalCard(req.id, req.command, req.details);
+		}
+	});
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function mkEl<K extends keyof HTMLElementTagNameMap>(
+	tag: K,
+	className: string,
+	text?: string,
+): HTMLElementTagNameMap[K] {
+	const node = document.createElement(tag);
+	node.className = className;
+	if (text !== undefined) node.textContent = text;
+	return node;
+}
+
+function mcpApprovalGlyph(server: string): SVGSVGElement | null {
+	const safe = /^[a-z0-9-]+$/.test(server) && document.getElementById(`fg-${server}`) ? server : "plug";
+	if (!document.getElementById(`fg-${safe}`)) return null;
+	const svg = document.createElementNS(SVG_NS, "svg");
+	svg.setAttribute("class", "mcp-approval-glyph");
+	svg.setAttribute("aria-hidden", "true");
+	const use = document.createElementNS(SVG_NS, "use");
+	use.setAttribute("href", `#fg-${safe}`);
+	svg.appendChild(use);
+	return svg;
+}
+
+type McpChoice = "once" | "session" | "deny";
+
+function mcpApprovalStatusKey(choice: McpChoice, openWorld: boolean): string {
+	if (openWorld) return choice === "deny" ? "chat:approval.notSent" : "chat:approval.sent";
+	if (choice === "once") return "chat:approval.allowedOnce";
+	return choice === "session" ? "chat:approval.allowedSession" : "chat:approval.notAllowed";
+}
+
+function renderMcpApprovalCard(requestId: string, d: McpApprovalDetails): void {
+	if (!S.chatMsgBox) return;
+	const openWorld = d.openWorld === true;
+	const question = t("chat:approval.question", { action: d.title || d.tool });
+
+	const card = mkEl("div", "msg mcp-approval");
+	card.id = `approval-${requestId}`;
+	card.setAttribute("role", "group");
+	card.setAttribute("aria-label", question);
+
+	const head = mkEl("div", "mcp-approval-head");
+	const glyph = mcpApprovalGlyph(d.server);
+	if (glyph) head.appendChild(glyph);
+	head.appendChild(mkEl("h3", "mcp-approval-question", question));
+	head.appendChild(mkEl("span", "mcp-approval-server", d.server));
+	card.appendChild(head);
+
+	if (d.summary) card.appendChild(mkEl("p", "mcp-approval-summary", d.summary));
+
+	const args = d.args ?? [];
+	if (args.length > 0) {
+		const list = mkEl("dl", "mcp-approval-details");
+		list.id = `approval-${requestId}-details`;
+		for (const arg of args) {
+			const row = mkEl("div", "mcp-approval-row");
+			row.appendChild(mkEl("dt", "", arg.title || arg.key));
+			row.appendChild(mkEl("dd", "", arg.value));
+			list.appendChild(row);
+		}
+		if (!openWorld) {
+			list.hidden = true;
+			const toggle = mkEl("button", "mcp-approval-toggle", t("chat:approval.details"));
+			toggle.type = "button";
+			toggle.setAttribute("aria-expanded", "false");
+			toggle.setAttribute("aria-controls", list.id);
+			toggle.onclick = () => {
+				const open = list.hidden;
+				list.hidden = !open;
+				toggle.setAttribute("aria-expanded", String(open));
+			};
+			card.appendChild(toggle);
+		}
+		card.appendChild(list);
+	}
+
+	const actions = mkEl("div", "mcp-approval-actions");
+	const footer = mkEl("div", "mcp-approval-footer");
+	const countdown = mkEl("span", "mcp-approval-countdown");
+	footer.appendChild(countdown);
+	card.appendChild(actions);
+	card.appendChild(footer);
+
+	let remaining = d.timeoutSecs && d.timeoutSecs > 0 ? Math.floor(d.timeoutSecs) : 120;
+	const finish = (text: string, state: "resolved" | "expired"): void => {
+		clearInterval(timer);
+		actions.remove();
+		countdown.remove();
+		card.classList.add(`is-${state}`);
+		footer.appendChild(mkEl("div", "mcp-approval-status", text));
+	};
+	const expire = (): void => finish(t("chat:approval.expired"), "expired");
+	const timer = setInterval(() => {
+		remaining--;
+		countdown.textContent = `${remaining}s`;
+		if (remaining <= 0) expire();
+	}, 1000);
+	countdown.textContent = `${remaining}s`;
+
+	const answer = (choice: McpChoice): void => {
+		clearInterval(timer);
+		for (const b of actions.querySelectorAll<HTMLButtonElement>("button")) b.disabled = true;
+		const params: Record<string, string> = { requestId, decision: choice === "deny" ? "denied" : "approved" };
+		if (choice === "session") params.remember = "session";
+		const done = t(mcpApprovalStatusKey(choice, openWorld));
+		sendRpc("exec.approval.resolve", params).then((res) => (res?.ok ? finish(done, "resolved") : expire()), expire);
+	};
+	const button = (label: string, variant: string, choice: McpChoice): void => {
+		const b = mkEl("button", `mcp-approval-btn mcp-approval-btn-${variant}`, label);
+		b.type = "button";
+		b.onclick = () => answer(choice);
+		actions.appendChild(b);
+	};
+	if (openWorld) {
+		button(t("chat:approval.send"), "primary", "once");
+		button(t("chat:approval.dontSend"), "ghost", "deny");
+	} else {
+		button(t("chat:approval.allow"), "primary", "once");
+		button(t("chat:approval.allowSession"), "secondary", "session");
+		button(t("chat:approval.deny"), "ghost", "deny");
+	}
+
+	S.chatMsgBox.appendChild(card);
+	smartScrollToBottom();
 }
 
 export function highlightAndScroll(msgEls: (HTMLElement | null)[], messageIndex: number, query: string): void {

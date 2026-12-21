@@ -312,6 +312,16 @@ struct ApprovalListResponse {
     requests: Vec<PendingApprovalView>,
 }
 
+impl ApprovalListResponse {
+    /// Behind the Vesta front door MCP calls are approved in the web UI only.
+    fn for_channels(mut self) -> Self {
+        if moltis_auth::front_door::enabled() {
+            self.requests.retain(|request| request.details.is_none());
+        }
+        self
+    }
+}
+
 #[derive(Debug, Default)]
 struct ChannelSessionDefaults {
     model: Option<String>,

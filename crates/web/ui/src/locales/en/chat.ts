@@ -226,4 +226,20 @@ export default {
 		suggestions: "Suggestions",
 		usingProvider: "Using {{name}} for this one",
 	},
+	// ── Approval card ────────────────────────────────────────
+	approval: {
+		allow: "Allow",
+		allowSession: "Allow in this chat",
+		deny: "Don't allow",
+		send: "Send",
+		dontSend: "Don't send",
+		details: "Details",
+		allowedOnce: "Allowed once",
+		allowedSession: "Allowed for this chat",
+		notAllowed: "Not allowed",
+		sent: "Sent",
+		notSent: "Not sent",
+		expired: "Expired: nothing was done",
+		question: "{{action}}?",
+	},
 };

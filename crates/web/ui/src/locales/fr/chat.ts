@@ -227,4 +227,20 @@ export default {
 		suggestions: "Suggestions",
 		usingProvider: "{{name}} répond cette fois",
 	},
+	// ── Approval card ────────────────────────────────────────
+	approval: {
+		allow: "Autoriser",
+		allowSession: "Autoriser dans cette conversation",
+		deny: "Ne pas autoriser",
+		send: "Envoyer",
+		dontSend: "Ne pas envoyer",
+		details: "Détails",
+		allowedOnce: "Autorisé une fois",
+		allowedSession: "Autorisé pour cette conversation",
+		notAllowed: "Non autorisé",
+		sent: "Envoyé",
+		notSent: "Non envoyé",
+		expired: "Expiré : rien n'a été fait",
+		question: "{{action}} ?",
+	},
 };

@@ -57,8 +57,9 @@ pub(in crate::channel_events) async fn handle_approvals(
         .request(serde_json::json!({ "sessionKey": session_key }))
         .await
         .map_err(ChannelError::unavailable)?;
-    let approvals: ApprovalListResponse = serde_json::from_value(response)
-        .map_err(|e| ChannelError::external("parse approval list", e))?;
+    let approvals: ApprovalListResponse = serde_json::from_value::<ApprovalListResponse>(response)
+        .map_err(|e| ChannelError::external("parse approval list", e))?
+        .for_channels();
 
     if approvals.requests.is_empty() {
         Ok("No pending approvals for this session.".to_string())
@@ -93,8 +94,9 @@ pub(in crate::channel_events) async fn handle_approve_deny(
         .request(serde_json::json!({ "sessionKey": session_key }))
         .await
         .map_err(ChannelError::unavailable)?;
-    let approvals: ApprovalListResponse = serde_json::from_value(response)
-        .map_err(|e| ChannelError::external("parse approval list", e))?;
+    let approvals: ApprovalListResponse = serde_json::from_value::<ApprovalListResponse>(response)
+        .map_err(|e| ChannelError::external("parse approval list", e))?
+        .for_channels();
 
     if approvals.requests.is_empty() {
         return Ok("No pending approvals for this session.".to_string());

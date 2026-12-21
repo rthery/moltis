@@ -325,3 +325,186 @@ html[data-family] .chat-messages-empty > .family-welcome {
 	line-height: 16px;
 	font-weight: 500;
 }
+
+/* MCP approval card, board "Chat". Unscoped rules keep it usable outside family mode. */
+.mcp-approval {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	max-width: 560px;
+	padding: 16px;
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	background: var(--surface);
+	color: var(--text);
+	white-space: normal;
+}
+
+.mcp-approval-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.mcp-approval-glyph {
+	flex: none;
+	width: 20px;
+	height: 20px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.mcp-approval-question {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	font-size: 16px;
+	line-height: 24px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.mcp-approval-server,
+.mcp-approval-countdown,
+.mcp-approval-status {
+	flex: none;
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 500;
+}
+
+.mcp-approval-summary {
+	margin: 0;
+	font-size: 14px;
+	line-height: 20px;
+	overflow-wrap: anywhere;
+}
+
+.mcp-approval-toggle {
+	align-self: flex-start;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--muted);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.mcp-approval-toggle::after {
+	content: " \25BE";
+}
+
+.mcp-approval-toggle[aria-expanded="true"]::after {
+	content: " \25B4";
+}
+
+.mcp-approval-details {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	padding: 12px;
+	border-radius: 12px;
+	background: var(--surface2);
+	font-size: 13px;
+	line-height: 18px;
+}
+
+.mcp-approval-details[hidden] {
+	display: none;
+}
+
+.mcp-approval-row {
+	display: grid;
+	grid-template-columns: minmax(80px, max-content) 1fr;
+	gap: 12px;
+}
+
+.mcp-approval-details dt {
+	color: var(--muted);
+}
+
+.mcp-approval-details dd {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.mcp-approval-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.mcp-approval-btn {
+	height: 44px;
+	padding: 0 16px;
+	border: 1px solid transparent;
+	border-radius: 12px;
+	font: inherit;
+	font-size: 14px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.mcp-approval-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.mcp-approval-btn-primary {
+	background: var(--accent);
+	color: var(--on-accent, #fff);
+}
+
+.mcp-approval-btn-secondary {
+	background: var(--surface2);
+	color: var(--text);
+}
+
+.mcp-approval-btn-ghost {
+	background: transparent;
+	color: var(--text);
+	border-color: var(--border);
+}
+
+.mcp-approval.is-expired {
+	opacity: 0.6;
+}
+
+html[data-family] .mcp-approval {
+	background: transparent;
+	box-shadow: none;
+}
+
+html[data-family] .mcp-approval-btn-primary {
+	background: var(--accent);
+	color: var(--on-accent);
+}
+
+html[data-family] .mcp-approval-btn-primary:hover:not(:disabled) {
+	background: var(--accent-hover);
+}
+
+html[data-family] .mcp-approval-btn-secondary:hover:not(:disabled) {
+	background: var(--accent-subtle);
+}
+
+html[data-family] .mcp-approval-btn-ghost {
+	border-color: transparent;
+}
+
+html[data-family] .mcp-approval-btn-ghost:hover:not(:disabled) {
+	background: var(--surface2);
+}
+
+@media (max-width: 639.98px) {
+	.mcp-approval-btn {
+		flex: 1 1 100%;
+	}
+}

@@ -466,6 +466,7 @@ pub(super) fn build_schema_map() -> KnownKeys {
             Struct(HashMap::from([
                 ("request_timeout_secs", Leaf),
                 ("servers", Map(Box::new(mcp_server_entry()))),
+                ("read_only_tools", Array(Box::new(Leaf))),
             ])),
         ),
         ("channels", {

@@ -1,6 +1,6 @@
 //! Live approval service and broadcaster for the gateway.
 
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, fmt::Write as _, sync::Arc};
 
 use {
     async_trait::async_trait,
@@ -12,7 +12,7 @@ use {
     moltis_channels::ChannelReplyTarget,
     moltis_sessions::metadata::SessionEntry,
     moltis_tools::{
-        approval::{ApprovalDecision, ApprovalManager},
+        approval::{ApprovalDecision, ApprovalManager, RequestExtras},
         exec::ApprovalBroadcaster,
     },
 };
@@ -94,9 +94,13 @@ impl ExecApprovalService for LiveExecApprovalService {
         let for_session = params.get("remember").and_then(|v| v.as_str()) == Some("session");
 
         info!(id, ?decision, for_session, "resolving approval request");
-        self.manager
+        if !self
+            .manager
             .resolve_with_scope(id, decision, command, for_session)
-            .await;
+            .await
+        {
+            return Err("this approval request expired or was already answered".into());
+        }
 
         Ok(serde_json::json!({ "ok": true }))
     }
@@ -148,6 +152,34 @@ impl GatewayApprovalBroadcaster {
 
 #[async_trait]
 impl ApprovalBroadcaster for GatewayApprovalBroadcaster {
+    async fn broadcast_request_details(
+        &self,
+        request_id: &str,
+        command: &str,
+        session_key: Option<&str>,
+        details: &Value,
+    ) -> moltis_tools::Result<()> {
+        broadcast(
+            &self.state,
+            "exec.approval.requested",
+            serde_json::json!({
+                "requestId": request_id,
+                "command": command,
+                "sessionKey": session_key,
+                "details": details,
+            }),
+            BroadcastOpts::default(),
+        )
+        .await;
+        // Behind the front door MCP calls are approved in the web UI only.
+        if !moltis_auth::front_door::enabled()
+            && let Err(error) = self.notify_origin_channel(session_key, command).await
+        {
+            warn!(%error, session_key, request_id, "failed to notify originating channel about approval");
+        }
+        Ok(())
+    }
+
     async fn broadcast_request(
         &self,
         request_id: &str,
@@ -206,19 +238,30 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
             info!(tool, "MCP call allowed for this chat");
             return Ok(());
         }
-        let command = format!("{tool} {}", call.arguments);
+        if let Some(session) = session_key
+            && self.manager.pending_count_for_session(session).await >= MAX_PENDING_MCP_PER_SESSION
+        {
+            anyhow::bail!(
+                "too many approval requests are waiting in this chat; {tool} did not run"
+            );
+        }
+        let command = escape_for_prompt(&format!("{tool} {}", call.arguments)).into_owned();
+        let details = mcp_prompt_details(&call, self.manager.timeout.as_secs());
         let (request_id, receiver) = self
             .manager
-            .create_request_with_grant(&command, session_key, grant)
+            .create_request_with(&command, session_key, RequestExtras {
+                session_grant: grant,
+                details: Some(details.clone()),
+            })
             .await;
         if let Err(error) = self
             .broadcaster
-            .broadcast_request(&request_id, &command, session_key)
+            .broadcast_request_details(&request_id, &command, session_key, &details)
             .await
         {
             warn!(%error, tool, "failed to broadcast MCP approval request");
         }
-        match self.manager.wait_for_decision(receiver).await {
+        match self.manager.wait_for_request(&request_id, receiver).await {
             ApprovalDecision::Approved => {
                 info!(tool, "MCP call approved");
                 Ok(())
@@ -231,6 +274,88 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
             },
         }
     }
+}
+
+/// Requests one chat may have waiting; further MCP calls are refused.
+const MAX_PENDING_MCP_PER_SESSION: usize = 3;
+
+/// Writes bidi controls, zero-width and other invisible or control characters as
+/// `\u{XXXX}`, so a prompt shows what the call really contains. Keeps newlines and tabs.
+pub(crate) fn escape_for_prompt(text: &str) -> Cow<'_, str> {
+    fn hidden(c: char) -> bool {
+        (c.is_control() && c != '\n' && c != '\t')
+            || matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{061C}'
+                    | '\u{180E}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{2028}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2069}'
+                    | '\u{FEFF}'
+                    | '\u{E0000}'..='\u{E007F}'
+            )
+    }
+    if !text.chars().any(hidden) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for c in text.chars() {
+        if hidden(c) {
+            let _ = write!(out, "\\u{{{:04X}}}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// An argument as the prompt shows it: strings as they are, other values as JSON.
+fn prompt_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => escape_for_prompt(text).into_owned(),
+        other => escape_for_prompt(&other.to_string()).into_owned(),
+    }
+}
+
+/// The card the web UI draws for an MCP call: title, filled summary and one row per
+/// argument with its schema title. Every string is escaped.
+fn mcp_prompt_details(call: &moltis_mcp_agent_bridge::McpCall<'_>, timeout_secs: u64) -> Value {
+    let properties = call.input_schema.get("properties");
+    let empty = serde_json::Map::new();
+    let arguments = call.arguments.as_object().unwrap_or(&empty);
+    let args: Vec<Value> = arguments
+        .iter()
+        .map(|(key, value)| {
+            let title = properties
+                .and_then(|p| p.get(key))
+                .and_then(|p| p.get("title"))
+                .and_then(Value::as_str)
+                .map(|t| escape_for_prompt(t).into_owned());
+            serde_json::json!({
+                "key": escape_for_prompt(key),
+                "title": title,
+                "value": prompt_value(value),
+            })
+        })
+        .collect();
+    let summary = call.confirm.map(|template| {
+        let mut text = template.to_owned();
+        for (key, value) in arguments {
+            text = text.replace(&format!("{{{key}}}"), &prompt_value(value));
+        }
+        escape_for_prompt(&text).into_owned()
+    });
+    serde_json::json!({
+        "kind": "mcp",
+        "server": escape_for_prompt(call.server),
+        "tool": escape_for_prompt(call.server_tool),
+        "title": call.title.map(|t| escape_for_prompt(t).into_owned()),
+        "summary": summary,
+        "args": args,
+        "openWorld": call.open_world,
+        "timeoutSecs": timeout_secs,
+    })
 }
 
 /// Truncate a command string for safe display in channel notifications.
@@ -296,18 +421,36 @@ mod tests {
         }
     }
 
+    static ALBUM_SCHEMA: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::json!({"properties": {"name": {"title": "Name"}, "count": {"title": "Photos"}}})
+    });
+
+    fn mcp_call<'a>(
+        tool: &'a str,
+        arguments: &'a Value,
+        session_key: &'a str,
+        open_world: bool,
+    ) -> moltis_mcp_agent_bridge::McpCall<'a> {
+        moltis_mcp_agent_bridge::McpCall {
+            tool,
+            server: "visum",
+            server_tool: tool.rsplit("__").next().unwrap_or(tool),
+            title: Some("Create an album"),
+            confirm: Some("Album {name} with {count} photos"),
+            input_schema: &ALBUM_SCHEMA,
+            arguments,
+            session_key: Some(session_key),
+            open_world,
+        }
+    }
+
     async fn gated_call(decision: &str) -> anyhow::Result<()> {
         use moltis_mcp_agent_bridge::McpCallGate;
         let mgr = Arc::new(ApprovalManager::default());
         let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));
         let svc = LiveExecApprovalService::new(Arc::clone(&mgr));
         let args = serde_json::json!({"name": "Vacances"});
-        let call = gate.approve(moltis_mcp_agent_bridge::McpCall {
-            tool: "mcp__visum__album_create",
-            arguments: &args,
-            session_key: Some("session:a"),
-            open_world: false,
-        });
+        let call = gate.approve(mcp_call("mcp__visum__album_create", &args, "session:a", false));
         let answer = async {
             // The call waits until the user answers the pending request.
             let request = loop {
@@ -320,6 +463,7 @@ mod tests {
                 request.command,
                 r#"mcp__visum__album_create {"name":"Vacances"}"#
             );
+            assert_eq!(request.details.as_ref().map(|d| d["kind"].clone()), Some("mcp".into()));
             svc.resolve(serde_json::json!({"requestId": request.id, "decision": decision}))
                 .await
                 .unwrap();
@@ -328,11 +472,12 @@ mod tests {
         result
     }
 
-    /// Calls `tool` in `session:a`; answers its prompt, if one comes, with `answer`.
+    /// Calls `tool` in `session`; answers its prompt, if one comes, with `answer`.
     /// Returns whether the call prompted.
-    async fn call_and_answer(
+    async fn call_in(
         mgr: &Arc<ApprovalManager>,
         gate: &McpApprovalGate,
+        session: &str,
         tool: &str,
         open_world: bool,
         answer: Value,
@@ -340,12 +485,7 @@ mod tests {
         use moltis_mcp_agent_bridge::McpCallGate;
         let svc = LiveExecApprovalService::new(Arc::clone(mgr));
         let args = serde_json::json!({"to": "lea@example.org"});
-        let call = gate.approve(moltis_mcp_agent_bridge::McpCall {
-            tool,
-            arguments: &args,
-            session_key: Some("session:a"),
-            open_world,
-        });
+        let call = gate.approve(mcp_call(tool, &args, session, open_world));
         tokio::pin!(call);
         loop {
             tokio::select! {
@@ -354,7 +494,7 @@ mod tests {
                     return false;
                 }
                 () = tokio::task::yield_now() => {
-                    if let Some(request) = mgr.pending_requests_for_session("session:a").await.pop() {
+                    if let Some(request) = mgr.pending_requests_for_session(session).await.pop() {
                         let mut params = answer.clone();
                         params["requestId"] = serde_json::json!(request.id);
                         svc.resolve(params).await.unwrap_or_else(|e| panic!("{e}"));
@@ -364,6 +504,118 @@ mod tests {
                 }
             }
         }
+    }
+
+    async fn call_and_answer(
+        mgr: &Arc<ApprovalManager>,
+        gate: &McpApprovalGate,
+        tool: &str,
+        open_world: bool,
+        answer: Value,
+    ) -> bool {
+        call_in(mgr, gate, "session:a", tool, open_world, answer).await
+    }
+
+    #[tokio::test]
+    async fn allow_in_this_chat_is_per_session() {
+        let mgr = Arc::new(ApprovalManager::default());
+        let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));
+        let remember = serde_json::json!({"decision": "approved", "remember": "session"});
+        let once = serde_json::json!({"decision": "approved"});
+        let tool = "mcp__visum__album_add";
+        assert!(call_in(&mgr, &gate, "session:a", tool, false, remember).await);
+        assert!(!call_in(&mgr, &gate, "session:a", tool, false, once.clone()).await);
+        assert!(call_in(&mgr, &gate, "session:b", tool, false, once).await);
+    }
+
+    #[tokio::test]
+    async fn timed_out_request_is_dropped_and_a_late_answer_refused() {
+        use moltis_mcp_agent_bridge::McpCallGate;
+        let mut mgr = ApprovalManager::default();
+        mgr.timeout = std::time::Duration::from_millis(20);
+        let mgr = Arc::new(mgr);
+        let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));
+        let args = serde_json::json!({"name": "Vacances"});
+        let call = gate.approve(mcp_call("mcp__visum__album_create", &args, "session:a", false));
+        let watch = async {
+            loop {
+                if let Some(r) = mgr.pending_requests_for_session("session:a").await.pop() {
+                    break r.id;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let (result, id) = tokio::join!(call, watch);
+        let err = result.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(err.contains("nobody answered"), "{err}");
+        assert!(mgr.pending_requests().await.is_empty());
+        let svc = LiveExecApprovalService::new(Arc::clone(&mgr));
+        assert!(
+            svc.resolve(serde_json::json!({"requestId": id, "decision": "approved"}))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fourth_waiting_request_in_one_chat_is_refused() {
+        use moltis_mcp_agent_bridge::McpCallGate;
+        let mgr = Arc::new(ApprovalManager::default());
+        let gate = Arc::new(McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast)));
+        let args = serde_json::json!({"name": "Vacances"});
+        let mut waiting = Vec::new();
+        for _ in 0..MAX_PENDING_MCP_PER_SESSION {
+            let gate = Arc::clone(&gate);
+            let args = args.clone();
+            waiting.push(tokio::spawn(async move {
+                gate.approve(mcp_call("mcp__visum__album_create", &args, "session:a", false))
+                    .await
+            }));
+        }
+        while mgr.pending_count_for_session("session:a").await < MAX_PENDING_MCP_PER_SESSION {
+            tokio::task::yield_now().await;
+        }
+        let err = gate
+            .approve(mcp_call("mcp__visum__album_create", &args, "session:a", false))
+            .await
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(err.contains("too many"), "{err}");
+        for task in waiting {
+            task.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_details_are_escaped_and_filled() {
+        let args = serde_json::json!({"name": "No\u{202E}l\u{200B}", "count": 25});
+        let details = mcp_prompt_details(
+            &mcp_call("mcp__visum__album_create", &args, "session:a", false),
+            120,
+        );
+        assert_eq!(details["kind"], "mcp");
+        assert_eq!(details["tool"], "album_create");
+        assert_eq!(details["title"], "Create an album");
+        assert_eq!(
+            details["summary"],
+            "Album No\\u{202E}l\\u{200B} with 25 photos"
+        );
+        let rows = details["args"].as_array().cloned().unwrap_or_default();
+        assert!(rows.contains(&serde_json::json!({"key": "count", "title": "Photos", "value": "25"})));
+        assert!(rows.contains(&serde_json::json!({
+            "key": "name", "title": "Name", "value": "No\\u{202E}l\\u{200B}"
+        })));
+        assert_eq!(details["timeoutSecs"], 120);
+    }
+
+    #[test]
+    fn escape_for_prompt_shows_hidden_characters() {
+        assert!(matches!(escape_for_prompt("plain\ntext"), Cow::Borrowed(_)));
+        assert_eq!(
+            escape_for_prompt("a\u{202E}b\u{2066}c\u{200D}d\u{0007}e\u{FEFF}\nf\u{E0041}"),
+            "a\\u{202E}b\\u{2066}c\\u{200D}d\\u{0007}e\\u{FEFF}\nf\\u{E0041}"
+        );
     }
 
     #[tokio::test]

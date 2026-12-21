@@ -78,6 +78,8 @@ pub struct McpToolBridge {
     input_schema: serde_json::Value,
     read_only: bool,
     open_world: bool,
+    title: Option<String>,
+    confirm: Option<String>,
     client_slot: Arc<ClientSlot>,
 }
 
@@ -111,6 +113,8 @@ impl McpToolBridge {
             input_schema: tool_def.input_schema.clone(),
             read_only: tool_def.is_read_only(),
             open_world: tool_def.is_open_world(),
+            title: tool_def.display_title().map(str::to_owned),
+            confirm: tool_def.confirm_template().map(str::to_owned),
             client_slot,
         }
     }
@@ -146,6 +150,26 @@ impl McpToolBridge {
     /// True when the server declares the tool read-only (`readOnlyHint: true`).
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Tool name on its server, without the `mcp__<server>__` prefix.
+    pub fn original_name(&self) -> &str {
+        &self.original_name
+    }
+
+    /// Display title the server declares, if any.
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    /// Approval summary template the server declares, if any.
+    pub fn confirm_template(&self) -> Option<&str> {
+        self.confirm.as_deref()
+    }
+
+    /// The tool's JSON input schema.
+    pub fn input_schema(&self) -> &serde_json::Value {
+        &self.input_schema
     }
 
     /// True when the server declares the tool open-world (`openWorldHint: true`).
@@ -362,6 +386,8 @@ mod tests {
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         });
 
         let bridges = McpToolBridge::from_client("test", &tools, client);
@@ -386,6 +412,8 @@ mod tests {
             description: Some("Read a file".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
         let bridge = McpToolBridge::new("fs", &tool_def, client);
 
@@ -431,6 +459,8 @@ mod tests {
             description: Some("Echo".to_string()),
             input_schema: serde_json::json!({"type": "string"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
         let bridge = McpToolBridge::new("test", &tool_def, client);
 
@@ -455,6 +485,8 @@ mod tests {
             description: Some("Add a task".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
         let bridge = McpToolBridge::new("todoist", &tool_def, client);
 
@@ -503,6 +535,8 @@ mod tests {
             description: Some("Create".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
         let bridge = McpToolBridge::new("svc", &tool_def, client);
 
@@ -552,6 +586,8 @@ mod tests {
             description: Some("Search".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
         let bridge = McpToolBridge::from_slot_tool("search", &tool_def, Arc::clone(&slot));
 
@@ -581,6 +617,8 @@ mod tests {
             description: Some("Search".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
         let bridge = McpToolBridge::from_slot_tool("search", &tool_def, Arc::clone(&old_slot));
 
@@ -645,6 +683,8 @@ mod tests {
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
 
         let structured = serde_json::json!({"ok": true, "items": [1, 2]});
@@ -687,6 +727,8 @@ mod tests {
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
         let structured = serde_json::json!({"count": 2, "ids": ["a", "b"]});
         let client: Arc<RwLock<dyn McpClientTrait>> = Arc::new(RwLock::new(StaticResultClient {
@@ -713,6 +755,8 @@ mod tests {
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
+            title: None,
+            meta: None,
         };
         let client: Arc<RwLock<dyn McpClientTrait>> = Arc::new(RwLock::new(StaticResultClient {
             result: ToolsCallResult {

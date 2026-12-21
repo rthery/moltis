@@ -16,7 +16,8 @@ import type {
 } from "../types/ws-events";
 
 export function handleApprovalEvent(payload: ApprovalPayload): void {
-	renderApprovalCard(payload.requestId, payload.command);
+	if (payload.sessionKey && payload.sessionKey !== S.activeSessionKey) return;
+	renderApprovalCard(payload.requestId, payload.command, payload.details);
 }
 
 export function handleLogEntry(payload: LogEntryPayload): void {

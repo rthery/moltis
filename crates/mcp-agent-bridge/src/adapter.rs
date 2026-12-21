@@ -18,7 +18,15 @@ use {
 
 /// One MCP call waiting for approval.
 pub struct McpCall<'a> {
+    /// Prefixed name, `mcp__<server>__<tool>`.
     pub tool: &'a str,
+    pub server: &'a str,
+    /// Name on the server.
+    pub server_tool: &'a str,
+    pub title: Option<&'a str>,
+    /// Summary template with `{argument}` placeholders.
+    pub confirm: Option<&'a str>,
+    pub input_schema: &'a serde_json::Value,
     /// Arguments without the runner's internal keys.
     pub arguments: &'a serde_json::Value,
     pub session_key: Option<&'a str>,
@@ -34,6 +42,26 @@ pub trait McpCallGate: Send + Sync {
 }
 
 static CALL_GATE: OnceLock<Arc<dyn McpCallGate>> = OnceLock::new();
+static READ_ONLY_TOOLS: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
+
+/// Pins the MCP tools that run without approval (`mcp.read_only_tools`); every other
+/// tool asks, whatever its server declares. Set once per process.
+pub fn set_read_only_tools(tools: impl IntoIterator<Item = String>) -> bool {
+    READ_ONLY_TOOLS.set(tools.into_iter().collect()).is_ok()
+}
+
+/// Read-only by the pinned list when there is one, else by the server's hint.
+fn runs_unasked(name: &str, hint: bool) -> bool {
+    runs_unasked_with(READ_ONLY_TOOLS.get(), name, hint)
+}
+
+fn runs_unasked_with(
+    pinned: Option<&std::collections::HashSet<String>>,
+    name: &str,
+    hint: bool,
+) -> bool {
+    pinned.map_or(hint, |pinned| pinned.contains(name))
+}
 
 /// Installs the gate every MCP tool without `readOnlyHint: true` goes through. Set once
 /// per process; false when one was already set.
@@ -47,19 +75,23 @@ pub struct McpToolAdapter(pub McpToolBridge);
 
 impl McpToolAdapter {
     async fn approve(&self, params: &serde_json::Value) -> anyhow::Result<()> {
-        if self.0.is_read_only() {
+        if runs_unasked(McpAgentTool::name(&self.0), self.0.is_read_only()) {
             return Ok(());
         }
         let Some(gate) = CALL_GATE.get() else {
             return without_gate(std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
         };
-        approve_with(
-            gate.as_ref(),
-            McpAgentTool::name(&self.0),
-            params,
-            self.0.is_open_world(),
-        )
-        .await
+        let bridge = &self.0;
+        let tool = ToolInfo {
+            tool: McpAgentTool::name(bridge),
+            server: bridge.server_name().as_str(),
+            server_tool: bridge.original_name(),
+            title: bridge.title(),
+            confirm: bridge.confirm_template(),
+            input_schema: bridge.input_schema(),
+            open_world: bridge.is_open_world(),
+        };
+        approve_with(gate.as_ref(), tool, params).await
     }
 }
 
@@ -75,11 +107,21 @@ fn without_gate(front_door: bool) -> anyhow::Result<()> {
 }
 
 /// Shows the call without the runner's internal keys (`_session_key`, ...).
+/// What the prompt shows about the tool itself.
+struct ToolInfo<'a> {
+    tool: &'a str,
+    server: &'a str,
+    server_tool: &'a str,
+    title: Option<&'a str>,
+    confirm: Option<&'a str>,
+    input_schema: &'a serde_json::Value,
+    open_world: bool,
+}
+
 async fn approve_with(
     gate: &dyn McpCallGate,
-    tool: &str,
+    info: ToolInfo<'_>,
     params: &serde_json::Value,
-    open_world: bool,
 ) -> anyhow::Result<()> {
     let session_key = params.get("_session_key").and_then(|v| v.as_str());
     let arguments = match params {
@@ -92,10 +134,15 @@ async fn approve_with(
         other => other.clone(),
     };
     gate.approve(McpCall {
-        tool,
+        tool: info.tool,
+        server: info.server,
+        server_tool: info.server_tool,
+        title: info.title,
+        confirm: info.confirm,
+        input_schema: info.input_schema,
         arguments: &arguments,
         session_key,
-        open_world,
+        open_world: info.open_world,
     })
     .await
 }
@@ -181,6 +228,30 @@ mod tests {
         assert!(without_gate(false).is_ok());
     }
 
+    static EMPTY_SCHEMA: serde_json::Value = serde_json::Value::Null;
+
+    fn info(tool: &str, open_world: bool) -> ToolInfo<'_> {
+        ToolInfo {
+            tool,
+            server: "visum",
+            server_tool: tool,
+            title: None,
+            confirm: None,
+            input_schema: &EMPTY_SCHEMA,
+            open_world,
+        }
+    }
+
+    #[test]
+    fn pinned_list_overrides_server_hints() {
+        assert!(runs_unasked_with(None, "mcp__visum__photos_search", true));
+        assert!(!runs_unasked_with(None, "mcp__visum__album_create", false));
+        let pinned = std::collections::HashSet::from(["mcp__visum__photos_search".to_owned()]);
+        assert!(runs_unasked_with(Some(&pinned), "mcp__visum__photos_search", false));
+        // A server claiming read-only for its write tool still asks.
+        assert!(!runs_unasked_with(Some(&pinned), "mcp__visum__album_create", true));
+    }
+
     #[tokio::test]
     async fn gate_sees_arguments_without_internal_keys() {
         let gate = RecordingGate {
@@ -188,7 +259,7 @@ mod tests {
             seen: std::sync::Mutex::new(Vec::new()),
         };
         let params = serde_json::json!({"name": "Vacances", "_session_key": "s1", "skip": null});
-        approve_with(&gate, "mcp__visum__album_create", &params, false)
+        approve_with(&gate, info("mcp__visum__album_create", false), &params)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let seen = gate.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -205,7 +276,7 @@ mod tests {
             allow: false,
             seen: std::sync::Mutex::new(Vec::new()),
         };
-        let err = approve_with(&gate, "mcp__visum__album_add", &serde_json::json!({}), true)
+        let err = approve_with(&gate, info("mcp__visum__album_add", true), &serde_json::json!({}))
             .await
             .err()
             .map(|e| e.to_string());

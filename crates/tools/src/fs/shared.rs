@@ -490,7 +490,7 @@ pub async fn require_fs_mutation_approval(
         warn!(%error, request, "failed to broadcast fs approval request");
     }
 
-    match manager.wait_for_decision(rx).await {
+    match manager.wait_for_request(&request_id, rx).await {
         ApprovalDecision::Approved => Ok(()),
         ApprovalDecision::Denied => Err(Error::message(format!(
             "filesystem mutation denied by user: {request}"

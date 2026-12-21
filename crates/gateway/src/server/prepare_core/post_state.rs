@@ -619,6 +619,9 @@ pub(super) async fn complete_startup(
     let live_chat = {
         let broadcaster: Arc<dyn moltis_tools::exec::ApprovalBroadcaster> =
             Arc::new(GatewayApprovalBroadcaster::new(Arc::clone(&state)));
+        if let Some(tools) = state.config.mcp.read_only_tools.clone() {
+            moltis_mcp_agent_bridge::set_read_only_tools(tools);
+        }
         moltis_mcp_agent_bridge::set_call_gate(Arc::new(crate::approval::McpApprovalGate::new(
             Arc::clone(&approval_manager),
             Arc::clone(&broadcaster),

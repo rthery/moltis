@@ -121,7 +121,15 @@ pub struct McpToolDef {
     pub input_schema: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotations: Option<McpToolAnnotations>,
+    /// Display name for people (MCP 2025-06-18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, rename = "_meta", skip_serializing_if = "Option::is_none")]
+    pub meta: Option<serde_json::Value>,
 }
+
+/// `_meta` key of the approval summary template, e.g. "Album {name} with {count} photos".
+pub const CONFIRM_META_KEY: &str = "penates/confirm";
 
 /// Behaviour hints of an MCP tool (Vesta fork). A tool without `readOnlyHint: true`
 /// asks the user before each call; one with `openWorldHint: true` asks every time.
@@ -132,6 +140,8 @@ pub struct McpToolAnnotations {
     pub read_only_hint: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_world_hint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl McpToolDef {
@@ -141,6 +151,18 @@ impl McpToolDef {
             .as_ref()
             .and_then(|a| a.read_only_hint)
             .unwrap_or(false)
+    }
+
+    /// `title`, else `annotations.title`.
+    pub fn display_title(&self) -> Option<&str> {
+        self.title
+            .as_deref()
+            .or_else(|| self.annotations.as_ref()?.title.as_deref())
+    }
+
+    /// The approval summary template from `_meta["penates/confirm"]`.
+    pub fn confirm_template(&self) -> Option<&str> {
+        self.meta.as_ref()?.get(CONFIRM_META_KEY)?.as_str()
     }
 
     /// True only when the server declares the tool open-world (mail, invitations).
@@ -394,5 +416,14 @@ mod tests {
         }));
         assert!(mail.is_open_world());
         assert!(!mail.is_read_only());
+        assert_eq!(plain.display_title(), None);
+        let album = parse(serde_json::json!({
+            "name": "album_create",
+            "inputSchema": {},
+            "annotations": {"title": "Create an album"},
+            "_meta": {"penates/confirm": "Album {name} with {count} photos"}
+        }));
+        assert_eq!(album.display_title(), Some("Create an album"));
+        assert_eq!(album.confirm_template(), Some("Album {name} with {count} photos"));
     }
 }

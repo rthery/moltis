@@ -243,7 +243,7 @@ impl ProcessTool {
             warn!(%error, "failed to broadcast process approval request");
         }
 
-        match manager.wait_for_decision(receiver).await {
+        match manager.wait_for_request(&request_id, receiver).await {
             ApprovalDecision::Approved => {
                 info!(
                     command_bytes = approval_command.len(),

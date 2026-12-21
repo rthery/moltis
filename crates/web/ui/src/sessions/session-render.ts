@@ -7,6 +7,7 @@ import {
 	chatAddMsg,
 	chatAddMsgWithImages,
 	highlightAndScroll,
+	loadPendingApprovals,
 	removeThinking,
 	scrollChatToBottom,
 	stripChannelPrefix,
@@ -456,6 +457,7 @@ export function postHistoryLoadActions(
 		S.chatMsgBox.appendChild(thinkEl);
 		if (!skipAutoScroll) scrollChatToBottom(true);
 	}
+	loadPendingApprovals(key);
 }
 
 /** No-op -- the Preact SessionHeader component auto-updates from signals. */

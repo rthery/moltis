@@ -129,4 +129,98 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(second.locator(":scope > :first-child")).toHaveClass(/msg-provider-note/);
 		await expect(second).not.toContainText("custom-macbook");
 	});
+	const mcpApproval = (requestId, overrides = {}) => ({
+		event: "exec.approval.requested",
+		payload: {
+			requestId,
+			command: "visum.album_create",
+			sessionKey: "main",
+			details: {
+				kind: "mcp",
+				server: "visum",
+				tool: "album_create",
+				title: "Create an album",
+				summary: "Album No\u00ebl 2025 with 25 photos",
+				args: [
+					{ key: "name", title: "Name", value: "No\u00ebl \u202e2025\u202c" },
+					{ key: "photo_ids", title: null, value: "a1, b2\nc3" },
+				],
+				openWorld: false,
+				timeoutSecs: 60,
+				...overrides,
+			},
+		},
+	});
+
+	test("MCP approval card shows the question, summary and details", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "system-event", mcpApproval("e2e-mcp-render"));
+		const card = page.locator("#approval-e2e-mcp-render");
+		await expect(card).toBeVisible();
+		await expect(card).toHaveAttribute("role", "group");
+		await expect(card).toHaveAttribute("aria-label", "Create an album?");
+		await expect(card.locator(".mcp-approval-question")).toHaveText("Create an album?");
+		await expect(card.locator(".mcp-approval-server")).toHaveText("visum");
+		await expect(card.locator(".mcp-approval-glyph use")).toHaveAttribute("href", "#fg-visum");
+		await expect(card.locator(".mcp-approval-summary")).toHaveText("Album No\u00ebl 2025 with 25 photos");
+
+		const toggle = card.locator(".mcp-approval-toggle");
+		await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await expect(card.locator(".mcp-approval-details")).toBeHidden();
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-expanded", "true");
+		const rows = card.locator(".mcp-approval-row");
+		await expect(rows).toHaveCount(2);
+		await expect(rows.nth(0).locator("dt")).toHaveText("Name");
+		await expect(rows.nth(0).locator("dd")).toHaveText("No\u00ebl \u202e2025\u202c");
+		await expect(rows.nth(1).locator("dt")).toHaveText("photo_ids");
+
+		const buttons = card.locator(".mcp-approval-actions button");
+		await expect(buttons).toHaveText(["Allow", "Allow in this chat", "Don't allow"]);
+		await expect(card.locator(".mcp-approval-countdown")).toHaveText(/^\d+s$/);
+	});
+
+	test("open-world MCP approval asks to send, details shown", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "system-event", mcpApproval("e2e-mcp-open", { openWorld: true, title: "Send an email" }));
+		const card = page.locator("#approval-e2e-mcp-open");
+		await expect(card.locator(".mcp-approval-question")).toHaveText("Send an email?");
+		await expect(card.locator(".mcp-approval-details")).toBeVisible();
+		await expect(card.locator(".mcp-approval-toggle")).toHaveCount(0);
+		await expect(card.locator(".mcp-approval-actions button")).toHaveText(["Send", "Don't send"]);
+		await expect(card).not.toContainText("Allow in this chat");
+	});
+
+	test("Allow in this chat sends remember=session, unknown request expires", async ({ page }) => {
+		const sent = [];
+		page.on("websocket", (ws) => {
+			ws.on("framesent", (frame) => {
+				if (typeof frame.payload !== "string") return;
+				const msg = JSON.parse(frame.payload);
+				if (msg.method === "exec.approval.resolve") sent.push(msg);
+			});
+		});
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "system-event", mcpApproval("e2e-mcp-session"));
+		const card = page.locator("#approval-e2e-mcp-session");
+		await card.getByRole("button", { name: "Allow in this chat" }).click();
+		await expect.poll(() => sent.length).toBe(1);
+		expect(sent[0].params).toEqual({ requestId: "e2e-mcp-session", decision: "approved", remember: "session" });
+		await expect(card.locator(".mcp-approval-status")).toHaveText("Expired: nothing was done");
+		await expect(card.locator(".mcp-approval-actions")).toHaveCount(0);
+	});
+
+	test("an approval for another session stays out of the open chat", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		const other = mcpApproval("e2e-mcp-other");
+		other.payload.sessionKey = "session:e2e-elsewhere";
+		await expectRpcOk(page, "system-event", other);
+		await expectRpcOk(page, "system-event", mcpApproval("e2e-mcp-here"));
+		await expect(page.locator("#approval-e2e-mcp-here")).toBeVisible();
+		await expect(page.locator("#approval-e2e-mcp-other")).toHaveCount(0);
+	});
 });

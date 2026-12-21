@@ -96,3 +96,18 @@ label = "the MacBook"
     assert_eq!(unknown.len(), 1, "got: {:?}", result.diagnostics);
     assert!(unknown[0].contains("colour"), "got: {unknown:?}");
 }
+
+#[test]
+fn mcp_read_only_tools_is_known() {
+    let result = validate_toml_str(
+        r#"
+[mcp]
+read_only_tools = ["mcp__visum__photos_search"]
+"#,
+    );
+    assert!(
+        !result.diagnostics.iter().any(|d| d.category == "unknown-field"),
+        "got: {:?}",
+        result.diagnostics
+    );
+}

@@ -357,7 +357,16 @@ struct PendingApproval {
     session_key: Option<String>,
     /// Key an approval for the rest of the session records; `None` when it may not be remembered.
     session_grant: Option<String>,
+    /// Structured prompt of an MCP call; `None` for exec, process and fs requests.
+    details: Option<serde_json::Value>,
     tx: oneshot::Sender<ApprovalDecision>,
+}
+
+/// What an MCP call's approval request carries besides its command line (Vesta fork).
+#[derive(Debug, Default)]
+pub struct RequestExtras<'a> {
+    pub session_grant: Option<&'a str>,
+    pub details: Option<serde_json::Value>,
 }
 
 /// Serializable summary of a pending approval request.
@@ -367,6 +376,8 @@ pub struct PendingApprovalView {
     pub command: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
 }
 
 /// The approval manager handles approval flow for exec commands.
@@ -515,16 +526,16 @@ impl ApprovalManager {
         command: &str,
         session_key: Option<&str>,
     ) -> (String, oneshot::Receiver<ApprovalDecision>) {
-        self.create_request_with_grant(command, session_key, None)
+        self.create_request_with(command, session_key, RequestExtras::default())
             .await
     }
 
-    /// Like [`Self::create_request`]; an approval for the session records `session_grant`.
-    pub async fn create_request_with_grant(
+    /// Like [`Self::create_request`], with an MCP call's grant key and prompt details.
+    pub async fn create_request_with(
         &self,
         command: &str,
         session_key: Option<&str>,
-        session_grant: Option<&str>,
+        extras: RequestExtras<'_>,
     ) -> (String, oneshot::Receiver<ApprovalDecision>) {
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
@@ -534,7 +545,8 @@ impl ApprovalManager {
             .insert(id.clone(), PendingApproval {
                 command: command.to_string(),
                 session_key: session_key.map(str::to_string),
-                session_grant: session_grant.map(str::to_string),
+                session_grant: extras.session_grant.map(str::to_string),
+                details: extras.details,
                 tx,
             });
         debug!(id = %id, command, session_key, "approval request created");
@@ -547,13 +559,14 @@ impl ApprovalManager {
     }
 
     /// Resolve a pending request; `for_session` also records its session grant, if it has one.
+    /// False when the request is unknown, already answered or timed out.
     pub async fn resolve_with_scope(
         &self,
         id: &str,
         decision: ApprovalDecision,
         command: Option<&str>,
         for_session: bool,
-    ) {
+    ) -> bool {
         if let Some(pending) = self.pending.write().await.remove(id) {
             if decision == ApprovalDecision::Approved
                 && for_session
@@ -566,7 +579,10 @@ impl ApprovalManager {
                     .or_default()
                     .insert(grant.clone());
             }
-            if decision == ApprovalDecision::Approved && command.is_some() {
+            if decision == ApprovalDecision::Approved
+                && command.is_some()
+                && pending.details.is_none()
+            {
                 self.approved_commands
                     .write()
                     .await
@@ -574,9 +590,21 @@ impl ApprovalManager {
             }
             let _ = pending.tx.send(decision);
             debug!(id, "approval resolved");
+            true
         } else {
             warn!(id, "approval resolve: no pending request");
+            false
         }
+    }
+
+    /// Number of requests waiting in `session_key`.
+    pub async fn pending_count_for_session(&self, session_key: &str) -> usize {
+        self.pending
+            .read()
+            .await
+            .values()
+            .filter(|p| p.session_key.as_deref() == Some(session_key))
+            .count()
     }
 
     /// True when `grant` was approved for the rest of `session_key`.
@@ -606,6 +634,7 @@ impl ApprovalManager {
                 id: id.clone(),
                 command: pending.command.clone(),
                 session_key: pending.session_key.clone(),
+                details: pending.details.clone(),
             })
             .collect();
         requests.sort_by(|left, right| left.id.cmp(&right.id));
@@ -622,6 +651,20 @@ impl ApprovalManager {
             .into_iter()
             .filter(|request| request.session_key.as_deref() == Some(session_key))
             .collect()
+    }
+
+    /// Wait for the decision on request `id`; on timeout the request is dropped, so a late
+    /// answer finds nothing to approve.
+    pub async fn wait_for_request(
+        &self,
+        id: &str,
+        rx: oneshot::Receiver<ApprovalDecision>,
+    ) -> ApprovalDecision {
+        let decision = self.wait_for_decision(rx).await;
+        if decision == ApprovalDecision::Timeout {
+            self.pending.write().await.remove(id);
+        }
+        decision
     }
 
     /// Wait for an approval decision with timeout.
@@ -796,6 +839,36 @@ mod tests {
         };
         let action = mgr.check_command("curl https://example.com").await.unwrap();
         assert_eq!(action, ApprovalAction::Proceed);
+    }
+
+    #[tokio::test]
+    async fn approved_mcp_request_is_not_remembered_as_a_command() {
+        let mgr = ApprovalManager::default();
+        let command = "mcp__visum__album_create {}";
+        let (id, _rx) = mgr
+            .create_request_with(command, Some("s"), RequestExtras {
+                session_grant: None,
+                details: Some(serde_json::json!({"kind": "mcp"})),
+            })
+            .await;
+        assert!(mgr.resolve_with_scope(&id, ApprovalDecision::Approved, Some(command), false).await);
+        assert_eq!(
+            mgr.check_command(command).await.unwrap(),
+            ApprovalAction::NeedsApproval
+        );
+        assert!(!mgr.resolve_with_scope(&id, ApprovalDecision::Approved, None, false).await);
+    }
+
+    #[tokio::test]
+    async fn timed_out_request_leaves_nothing_pending() {
+        let mgr = ApprovalManager {
+            timeout: Duration::from_millis(10),
+            ..Default::default()
+        };
+        let (id, rx) = mgr.create_request("rm -rf /tmp/x", Some("s")).await;
+        assert_eq!(mgr.wait_for_request(&id, rx).await, ApprovalDecision::Timeout);
+        assert!(mgr.pending_requests().await.is_empty());
+        assert!(!mgr.resolve_with_scope(&id, ApprovalDecision::Approved, None, false).await);
     }
 
     #[tokio::test]

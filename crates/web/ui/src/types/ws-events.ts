@@ -164,9 +164,30 @@ export interface CompactPayload {
 	[key: string]: unknown;
 }
 
+export interface McpApprovalArg {
+	key: string;
+	title?: string | null;
+	value: string;
+}
+
+export interface McpApprovalDetails {
+	kind: "mcp";
+	server: string;
+	tool: string;
+	title?: string | null;
+	summary?: string | null;
+	args?: McpApprovalArg[];
+	openWorld?: boolean;
+	timeoutSecs?: number;
+}
+
+export type ApprovalDetails = McpApprovalDetails | { kind?: string };
+
 export interface ApprovalPayload {
 	requestId: string;
 	command: string;
+	sessionKey?: string | null;
+	details?: ApprovalDetails | null;
 }
 
 export interface LogEntryPayload {
