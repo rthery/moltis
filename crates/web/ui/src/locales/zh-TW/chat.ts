@@ -223,6 +223,14 @@ export default {
 		connected: "已連線",
 		suggestions: "建議",
 		usingProvider: "這次由 {{name}} 回答",
+		reconnect: {
+			title: "{{label}} 已中斷",
+			body: "重新連接前 {{name}} 無法使用 {{label}}。這會在你從所有裝置登出或在設定中關閉它之後發生。",
+			button: "重新連接 {{label}}",
+			busy: "正在重新連接\u2026",
+			done: "{{label}} 已重新連接。",
+			failed: "無法重新連接 {{label}}，請在設定中重試。",
+		},
 		tool: {
 			running: "{{title}}\u2026",
 			done: "{{title}} \u00b7 完成",

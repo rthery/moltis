@@ -1404,3 +1404,86 @@ html[data-family] :is(.family-settings-btn, .family-seg button):focus-visible {
 		padding: 0 10px;
 	}
 }
+
+/* Connected services page and the chat Reconnect card, boards "Settings" and "Chat states". */
+html[data-family] :is(.family-service-glyph, .family-reconnect-icon) {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+html[data-family] .family-settings-btn.is-primary,
+html[data-family] .family-reconnect-btn {
+	background: var(--text-strong);
+	color: var(--bg);
+}
+
+html[data-family] .family-settings-btn.is-primary:hover,
+html[data-family] .family-reconnect-btn:hover {
+	background: var(--text);
+}
+
+html[data-family] :is(.family-settings-btn, .family-reconnect-btn):disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+html[data-family] .family-services-empty {
+	color: var(--muted);
+}
+
+html[data-family] .family-reconnect {
+	margin-top: 8px;
+	padding: 16px;
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	color: var(--text);
+}
+
+html[data-family] .family-reconnect-head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+html[data-family] .family-reconnect-title {
+	margin: 0;
+	font-size: 15px;
+	line-height: 22px;
+	font-weight: 600;
+	color: var(--text-strong);
+}
+
+html[data-family] .family-reconnect-body {
+	margin: 8px 0 0 36px;
+	font-size: 14px;
+	line-height: 20px;
+}
+
+html[data-family] .family-reconnect-btn {
+	height: 36px;
+	margin: 12px 0 0 36px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 8px;
+	font: inherit;
+	font-size: 14px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+html[data-family] .family-reconnect-btn:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+	html[data-family] .family-reconnect-btn {
+		width: calc(100% - 36px);
+	}
+}

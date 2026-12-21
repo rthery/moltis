@@ -93,6 +93,8 @@ export interface ChatError {
 	detail?: string;
 	message?: string;
 	type?: string;
+	/** HTTP status behind an `auth_error`. */
+	status?: number;
 	retryAfterMs?: number;
 	canContinue?: boolean;
 }

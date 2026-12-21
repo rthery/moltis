@@ -676,3 +676,133 @@ test.describe("Family mode profile and about", () => {
 		);
 	});
 });
+
+test.describe("Family mode connected services", () => {
+	/** Stands in for the front door's `/_vesta/services` endpoints. */
+	async function mockFrontDoor(page, services, { failList = false } = {}) {
+		const calls = [];
+		await page.route(
+			(url) => url.pathname === "/_vesta/services",
+			(route) => {
+				if (failList) return route.fulfill({ status: 503, body: "" });
+				return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(services) });
+			},
+		);
+		await page.route(
+			(url) => url.pathname.startsWith("/_vesta/services/"),
+			(route) => {
+				const request = route.request();
+				const url = new URL(request.url());
+				const [name, action] = url.pathname.split("/").slice(-2);
+				const next = url.searchParams.get("next");
+				calls.push({ name, action, next, method: request.method(), csrf: request.headers()["x-vesta-request"] });
+				const svc = services.find((s) => s.name === name);
+				if (!svc) return route.fulfill({ status: 404, body: "" });
+				svc.state = action === "off" ? "off" : "on";
+				if (action === "off") return route.fulfill({ status: 204, body: "" });
+				// Atrium's sign-in would land the user back on `next`.
+				const location = `${next}${next.includes("?") ? "&" : "?"}signed-in=1`;
+				return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ location }) });
+			},
+		);
+		return calls;
+	}
+
+	const sample = () => [
+		{ name: "visum", label: "Photos", description: "Search your photos and make albums.", glyph: "visum", state: "on" },
+		{ name: "odeum", label: "Music", description: "Play your music.", glyph: "odeum", state: "reconnect" },
+	];
+
+	test("Connected services lists each service, Turn off restarts, Turn on goes through sign-in", async ({ page }) => {
+		const services = sample();
+		const calls = await mockFrontDoor(page, services);
+		await page.goto("/settings/mcp");
+		await expect(page.locator('.settings-sidebar [data-section="mcp"]')).toHaveText("Connected services");
+		await expect(page.locator(".family-settings-title")).toHaveText("Connected services");
+		await expect(page.locator("#mcpServers, .mcp-add-form")).toHaveCount(0);
+		await expect(page.getByText("Popular MCP servers")).toHaveCount(0);
+
+		const photos = page.locator('[data-service="visum"]');
+		await expect(photos.locator(".family-settings-label")).toHaveText("Photos");
+		await expect(photos.locator(".family-settings-caption")).toHaveText("Search your photos and make albums.");
+		await expect(photos.locator("use")).toHaveAttribute("href", "#fg-visum");
+		const music = page.locator('[data-service="odeum"]');
+		await expect(music).toHaveAttribute("data-state", "reconnect");
+		await expect(music.getByRole("button", { name: "Reconnect" })).toBeVisible();
+
+		await photos.getByRole("button", { name: "Turn off" }).click();
+		await expect(photos).toHaveAttribute("data-state", "off");
+		await expect(photos.locator(".family-settings-caption")).toHaveText("Off. e2e-bot can't use Photos.");
+		await photos.getByRole("button", { name: "Turn on" }).click();
+		await expect(page).toHaveURL(/\/settings\/mcp\?signed-in=1$/);
+		await expect(page.locator('[data-service="visum"]')).toHaveAttribute("data-state", "on");
+		expect(calls).toEqual([
+			{ name: "visum", action: "off", next: null, method: "POST", csrf: "1" },
+			{ name: "visum", action: "on", next: "/settings/mcp", method: "POST", csrf: "1" },
+		]);
+	});
+
+	test("Connected services says so when the front door does not answer", async ({ page }) => {
+		await mockFrontDoor(page, [], { failList: true });
+		await page.goto("/settings/mcp");
+		await expect(page.locator(".family-services-empty")).toHaveText("Couldn't load your services. Try again later.");
+	});
+
+	const authEvent = (state, toolCallId, extra = {}) => ({
+		event: "chat",
+		payload: {
+			sessionKey: "main",
+			runId: "e2e-auth",
+			state,
+			toolCallId,
+			toolName: "mcp__visum__photos_search",
+			...extra,
+		},
+	});
+
+	test("a 401 from a service shows a Reconnect card that goes through sign-in", async ({ page }) => {
+		const services = sample();
+		services[0].state = "reconnect";
+		const calls = await mockFrontDoor(page, services);
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "chat.clear", {});
+		await expectRpcOk(page, "system-event", {
+			event: "chat",
+			payload: { sessionKey: "main", state: "user_message", text: "Mes photos de Noël", seq: 999911 },
+		});
+		await expectRpcOk(page, "system-event", authEvent("tool_call_start", "e2e-401", { arguments: {} }));
+		await expectRpcOk(
+			page,
+			"system-event",
+			authEvent("tool_call_end", "e2e-401", {
+				success: false,
+				error: { type: "auth_error", status: 401, detail: "Your session may have expired." },
+			}),
+		);
+		const line = page.locator("#tool-e2e-auth-e2e-401");
+		const card = line.locator(".family-reconnect");
+		await expect(card.getByRole("heading")).toHaveText("Visum is disconnected");
+		await expect(line.getByRole("button", { name: "Try again" })).toHaveCount(0);
+
+		await card.getByRole("button", { name: "Reconnect Visum" }).click();
+		await expect(page).toHaveURL(/\/chats\/main\?signed-in=1$/);
+		expect(calls).toEqual([{ name: "visum", action: "reconnect", next: "/chats/main", method: "POST", csrf: "1" }]);
+	});
+
+	test("a 403 from a service keeps the plain failure line", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "chat.clear", {});
+		await expectRpcOk(page, "system-event", authEvent("tool_call_start", "e2e-403", { arguments: {} }));
+		await expectRpcOk(
+			page,
+			"system-event",
+			authEvent("tool_call_end", "e2e-403", { success: false, error: { type: "auth_error", status: 403 } }),
+		);
+		const line = page.locator("#tool-e2e-auth-e2e-403");
+		await expect(line.locator(".family-tool-label")).toHaveText("Visum didn't answer");
+		await expect(line.locator(".family-reconnect")).toHaveCount(0);
+		await expect(line.getByRole("button", { name: "Try again" })).toBeVisible();
+	});
+});

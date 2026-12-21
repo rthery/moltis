@@ -386,6 +386,27 @@ export default {
 		deleteAllFailed: "Impossible de supprimer tes conversations",
 	},
 	// ── Family about section ─────────────────────────────────
+	familyServices: {
+		title: "Services connectés",
+		intro:
+			"Ce que {{name}} peut utiliser pour vous. Chaque service vérifie toujours ce que vous avez le droit de voir et de faire.",
+		loading: "Chargement\u2026",
+		empty: "Aucun service n'est encore configuré pour vous.",
+		loadFailed: "Impossible de charger vos services. Réessayez plus tard.",
+		onCaption: "Activé",
+		offCaption: "Désactivé. {{name}} ne peut pas utiliser {{label}}.",
+		reconnectCaption: "Déconnecté. {{name}} ne peut plus l'utiliser tant que vous ne le reconnectez pas.",
+		turnOff: "Désactiver",
+		turnOn: "Activer",
+		reconnect: "Reconnecter",
+		turningOff: "Désactivation\u2026",
+		turningOn: "Activation\u2026",
+		reconnecting: "Reconnexion\u2026",
+		failed: "Impossible de modifier {{label}}. Réessayez.",
+		slow: "{{label}} prend du temps. Revenez dans une minute.",
+		footer:
+			"Les actions qui modifient quelque chose (créer un album, redémarrer un service) vous demandent toujours d'abord dans la discussion.",
+	},
 	familyAbout: {
 		title: "À propos",
 		heading: "À propos de {{name}}",

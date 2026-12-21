@@ -1,5 +1,6 @@
 // ── Vesta family UI helpers ─────────────────────────────────
 
+import { renderFamilyReconnectCard } from "./family-reconnect";
 import { familyMode, get } from "./gon";
 import { sendRpc } from "./helpers";
 import { t } from "./i18n";
@@ -174,6 +175,7 @@ export function completeFamilyToolLine(
 	success: boolean,
 	result: unknown,
 	error: string | null | undefined,
+	authLost = false,
 ): void {
 	const line = wrap.querySelector<HTMLElement>(".family-tool-line");
 	const label = wrap.querySelector<HTMLElement>(".family-tool-label");
@@ -196,7 +198,11 @@ export function completeFamilyToolLine(
 	const retry = el("button", "family-tool-retry", t("chat:family.tool.retry"));
 	retry.type = "button";
 	retry.onclick = () => refillComposer(wrap);
-	wrap.appendChild(retry);
+	if (!authLost) {
+		wrap.appendChild(retry);
+		return;
+	}
+	wrap.appendChild(renderFamilyReconnectCard(call.server, serviceLabel(call.server), () => wrap.appendChild(retry)));
 }
 
 /** Marks running lines done when the run ended without their end event. */

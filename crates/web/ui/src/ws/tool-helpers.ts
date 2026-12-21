@@ -142,7 +142,8 @@ export function completeToolCard(toolCard: HTMLElement, p: ChatPayload, eventSes
 	}
 	const mcp = toolCard.classList.contains("family-tool") ? familyMcpTool(p.toolName) : null;
 	if (mcp) {
-		completeFamilyToolLine(toolCard, mcp, p.success === true, p.result, p.error?.detail || p.error?.message);
+		const authLost = p.error?.type === "auth_error" && p.error.status === 401;
+		completeFamilyToolLine(toolCard, mcp, p.success === true, p.result, p.error?.detail || p.error?.message, authLost);
 		return;
 	}
 	// Use muted "retry" style for validation errors, normal styles otherwise.

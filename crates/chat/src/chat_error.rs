@@ -159,7 +159,7 @@ fn try_parse_known_error(raw: &str) -> Value {
     if let Some(code) = http_status {
         match code {
             401 | 403 => {
-                return build_error(
+                let mut err = build_error(
                     "auth_error",
                     "\u{1F512}",
                     "Authentication error",
@@ -168,6 +168,10 @@ fn try_parse_known_error(raw: &str) -> Value {
                     None,
                     None,
                 );
+                if let Some(obj) = err.as_object_mut() {
+                    obj.insert("status".into(), Value::from(code));
+                }
+                return err;
             },
             404 => {
                 return build_error(
@@ -509,6 +513,22 @@ mod tests {
         assert_eq!(result["icon"], "\u{1F512}");
         assert_eq!(result["title_key"], "errors:chat.authError.title");
         assert_eq!(result["detail_key"], "errors:chat.authError.detail");
+        assert_eq!(result["status"], 401);
+    }
+
+    #[test]
+    fn mcp_unauthorized_is_an_auth_error_with_its_status() {
+        // `McpTransportError::Unauthorized` as the agent runner reports it.
+        let result = parse_chat_error("MCP server returned HTTP 401 Unauthorized", None);
+        assert_eq!(result["type"], "auth_error");
+        assert_eq!(result["status"], 401);
+    }
+
+    #[test]
+    fn test_http_403_keeps_its_status() {
+        let result = parse_chat_error("MCP server returned HTTP 403: forbidden", None);
+        assert_eq!(result["type"], "auth_error");
+        assert_eq!(result["status"], 403);
     }
 
     #[test]

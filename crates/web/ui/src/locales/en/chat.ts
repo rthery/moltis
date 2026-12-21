@@ -225,6 +225,14 @@ export default {
 		connected: "Connected",
 		suggestions: "Suggestions",
 		usingProvider: "Using {{name}} for this one",
+		reconnect: {
+			title: "{{label}} is disconnected",
+			body: "{{name}} can't use {{label}} until you reconnect it. This happens after you sign out everywhere or turn it off in Settings.",
+			button: "Reconnect {{label}}",
+			busy: "Reconnecting\u2026",
+			done: "{{label}} is connected again.",
+			failed: "Couldn't reconnect {{label}}. Try again from Settings.",
+		},
 		tool: {
 			running: "{{title}}\u2026",
 			done: "{{title}} \u00b7 done",

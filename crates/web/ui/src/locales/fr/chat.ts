@@ -226,6 +226,14 @@ export default {
 		connected: "Connecté",
 		suggestions: "Suggestions",
 		usingProvider: "{{name}} répond cette fois",
+		reconnect: {
+			title: "{{label}} est déconnecté",
+			body: "{{name}} ne peut pas utiliser {{label}} tant que vous ne le reconnectez pas. Cela arrive après une déconnexion partout ou si vous l'avez désactivé dans les Réglages.",
+			button: "Reconnecter {{label}}",
+			busy: "Reconnexion\u2026",
+			done: "{{label}} est de nouveau connecté.",
+			failed: "Impossible de reconnecter {{label}}. Réessayez depuis les Réglages.",
+		},
 		tool: {
 			running: "{{title}}\u2026",
 			done: "{{title}} \u00b7 terminé",

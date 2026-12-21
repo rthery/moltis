@@ -45,6 +45,7 @@ import { EnvironmentSection } from "./sections/EnvironmentSection";
 import { FamilyAboutSection } from "./sections/FamilyAboutSection";
 import { FamilyMemoriesSection } from "./sections/FamilyMemoriesSection";
 import { FamilyProfileSection } from "./sections/FamilyProfileSection";
+import { FamilyServicesSection } from "./sections/FamilyServicesSection";
 import { FilesSection } from "./sections/FilesSection";
 import { IdentitySection } from "./sections/IdentitySection";
 import { ImportSection } from "./sections/ImportSection";
@@ -236,6 +237,7 @@ function getVisibleSections(): SectionItem[] {
 			.map((s) => {
 				if (s.id === "memory") return { ...s, label: t("settings:familyMemories.title") };
 				if (s.id === "profile") return { ...s, label: t("settings:familyProfile.title") };
+				if (s.id === "mcp") return { ...s, label: t("settings:familyServices.title") };
 				return s;
 			});
 		return [...family, { id: "about", label: t("settings:familyAbout.title") }];
@@ -371,7 +373,7 @@ function SettingsPage(): VNode {
 
 	const section = activeSection.value;
 	const subPath = activeSubPath.value;
-	const ps = pageSectionHandlers[section];
+	const ps = gon.familyMode() && section === "mcp" ? undefined : pageSectionHandlers[section];
 	const mobile = isMobileViewport();
 	const showSidebar = !mobile || mobileSidebarVisible.value;
 	const showContent = !(mobile && showSidebar);
@@ -417,6 +419,7 @@ function SettingsPage(): VNode {
 					) : null}
 					{section === "profile" ? gon.familyMode() ? <FamilyProfileSection /> : <IdentitySection /> : null}
 					{section === "about" && gon.familyMode() ? <FamilyAboutSection /> : null}
+					{section === "mcp" && gon.familyMode() ? <FamilyServicesSection /> : null}
 					{section === "files" ? <FilesSection /> : null}
 					{section === "memory" ? gon.familyMode() ? <FamilyMemoriesSection /> : <MemorySection /> : null}
 					{section === "environment" ? <EnvironmentSection /> : null}
