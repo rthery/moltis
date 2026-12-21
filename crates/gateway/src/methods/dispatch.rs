@@ -325,6 +325,88 @@ fn is_in(method: &str, list: &[&str]) -> bool {
     list.contains(&method)
 }
 
+// Denylist of features family mode hides, so new upstream chat methods keep working.
+const FAMILY_HIDDEN_PREFIXES: &[&str] = &[
+    "agents.",
+    "node.",
+    "nodes.",
+    "projects.",
+    "cron.",
+    "webhooks.",
+    "heartbeat.",
+    "channels.",
+    "hooks.",
+    "providers.",
+    "models.",
+    "skills.",
+    "mcp.",
+    "claude.",
+    "codex.",
+    "hermes.",
+    "openclaw.",
+    "voice.",
+    "phone.",
+    "voicecall.",
+    "config.",
+    "connectors.",
+    "graphql.",
+    "instrumentation.",
+    "network.audit.",
+    "exec.approvals.",
+    "wizard.",
+    "logs.",
+    "usage.",
+    "sessions.share.",
+    "external_agents.",
+];
+
+const FAMILY_HIDDEN_METHODS: &[&str] = &[
+    "agent.identity.update_soul",
+    "set-heartbeats",
+    "last-heartbeat",
+    "update.run",
+    "tts.enable",
+    "tts.disable",
+    "tts.setProvider",
+    "stt.setProvider",
+];
+
+// Reads and actions the family chat, profile and MCP pages still call.
+const FAMILY_ALLOWED_METHODS: &[&str] = &[
+    "agents.list",
+    "agents.identity.get",
+    "agents.identity.update",
+    "node.list",
+    "projects.list",
+    "models.list",
+    "mcp.list",
+    "mcp.status",
+    "mcp.tools",
+    "mcp.config.get",
+    "mcp.enable",
+    "mcp.disable",
+    "mcp.restart",
+    "mcp.reauth",
+    "mcp.oauth.start",
+    "mcp.oauth.complete",
+    "voice.providers.all",
+    "logs.status",
+    "logs.ack",
+    "external_agents.list",
+    "external_agents.status",
+];
+
+/// True when family mode refuses `method`.
+fn family_refuses(method: &str) -> bool {
+    if is_in(method, FAMILY_ALLOWED_METHODS) {
+        return false;
+    }
+    is_in(method, FAMILY_HIDDEN_METHODS)
+        || FAMILY_HIDDEN_PREFIXES
+            .iter()
+            .any(|prefix| method.starts_with(prefix))
+}
+
 /// Check role + scopes for a method. Returns None if authorized, Some(error) if not.
 pub fn authorize_method(method: &str, role: &str, scopes: &[String]) -> Option<ErrorShape> {
     use moltis_protocol::scopes as s;
@@ -415,6 +497,11 @@ impl MethodRegistry {
     }
 
     pub async fn dispatch(&self, ctx: MethodContext) -> ResponseFrame {
+        self.dispatch_in(ctx, moltis_auth::front_door::enabled())
+            .await
+    }
+
+    async fn dispatch_in(&self, ctx: MethodContext, family_mode: bool) -> ResponseFrame {
         let method = ctx.method.clone();
         let request_id = ctx.request_id.clone();
         let conn_id = ctx.client_conn_id.clone();
@@ -422,6 +509,14 @@ impl MethodRegistry {
         if let Some(err) = authorize_method(&method, &ctx.client_role, &ctx.client_scopes) {
             warn!(method, conn_id = %conn_id, code = %err.code, "method auth denied");
             return ResponseFrame::err(&request_id, err);
+        }
+
+        if family_mode && family_refuses(&method) {
+            debug!(method, conn_id = %conn_id, "method refused in family mode");
+            return ResponseFrame::err(
+                &request_id,
+                ErrorShape::new(error_codes::FORBIDDEN, "not available in family mode"),
+            );
         }
 
         let Some(handler) = self.handlers.get(&method) else {
@@ -983,6 +1078,137 @@ mod tests {
     fn channel_join_authorized_with_write() {
         assert!(
             authorize_method("channel.join", "operator", &scopes(&["operator.write"])).is_none()
+        );
+    }
+
+    #[test]
+    fn family_mode_refuses_hidden_features() {
+        for method in [
+            "agents.create",
+            "agents.identity.update_soul",
+            "agent.identity.update_soul",
+            "node.invoke",
+            "nodes.set_session",
+            "projects.upsert",
+            "cron.add",
+            "webhooks.create",
+            "heartbeat.update",
+            "set-heartbeats",
+            "channels.add",
+            "hooks.save",
+            "providers.save_key",
+            "models.test",
+            "skills.install",
+            "mcp.add",
+            "mcp.update",
+            "mcp.remove",
+            "mcp.config.update",
+            "openclaw.import",
+            "claude.import",
+            "voice.config.save_settings",
+            "tts.setProvider",
+            "config.set",
+            "exec.approvals.set",
+            "logs.tail",
+            "update.run",
+        ] {
+            assert!(family_refuses(method), "family mode should refuse {method}");
+        }
+    }
+
+    #[test]
+    fn family_mode_allows_chat_and_sessions() {
+        for method in [
+            "chat.send",
+            "chat.abort",
+            "chat.clear",
+            "chat.history",
+            "chat.context",
+            "sessions.list",
+            "sessions.switch",
+            "sessions.search",
+            "sessions.patch",
+            "sessions.delete",
+            "sessions.reset",
+            "memory.status",
+            "memory.search",
+            "memory.config.get",
+            "exec.approval.request",
+            "exec.approval.resolve",
+            "subscribe",
+            "unsubscribe",
+            "system-event",
+            "health",
+            "status",
+            "location.result",
+            "models.list",
+            "agents.identity.update",
+            "mcp.list",
+            "mcp.reauth",
+            "logs.status",
+            "tts.convert",
+            "voice.providers.all",
+        ] {
+            assert!(!family_refuses(method), "family mode should allow {method}");
+        }
+    }
+
+    fn admin_ctx(method: &str) -> MethodContext {
+        use crate::{
+            auth::{AuthMode, ResolvedAuth},
+            services::GatewayServices,
+            state::GatewayState,
+        };
+
+        MethodContext {
+            request_id: "test".into(),
+            method: method.into(),
+            params: serde_json::json!({}),
+            client_conn_id: "conn-1".into(),
+            client_role: "operator".into(),
+            client_scopes: scopes(&["operator.admin"]),
+            state: GatewayState::new(
+                ResolvedAuth {
+                    mode: AuthMode::Token,
+                    token: None,
+                    password: None,
+                },
+                GatewayServices::noop(),
+            ),
+            channel: None,
+        }
+    }
+
+    #[test]
+    fn family_mode_dispatch_refuses_hidden_method() {
+        let reg = MethodRegistry::new();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let resp = rt.block_on(reg.dispatch_in(admin_ctx("cron.list"), true));
+        assert!(!resp.ok);
+        let err = resp.error.expect("error");
+        assert_eq!(err.code, "FORBIDDEN");
+        assert_eq!(err.message, "not available in family mode");
+
+        let resp = rt.block_on(reg.dispatch_in(admin_ctx("cron.list"), false));
+        assert_ne!(
+            resp.error.as_ref().map(|e| e.message.as_str()),
+            Some("not available in family mode")
+        );
+    }
+
+    #[test]
+    fn family_mode_dispatch_runs_allowed_method() {
+        let reg = MethodRegistry::new();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let resp = rt.block_on(reg.dispatch_in(admin_ctx("health"), true));
+        assert!(
+            resp.ok,
+            "health should pass in family mode: {:?}",
+            resp.error
         );
     }
 
