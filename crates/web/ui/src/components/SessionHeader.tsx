@@ -6,6 +6,7 @@
 import type { VNode } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { onEvent } from "../events";
+import { familyChatTitle } from "../family-chats";
 import * as gon from "../gon";
 import { parseAgentsListPayload, sendRpc } from "../helpers";
 import {
@@ -156,14 +157,16 @@ export function SessionHeader({
 	const [switchingNode, setSwitchingNode] = useState(false);
 	const inputRef = useRef<HTMLInputElement>(null);
 
-	const fullName = session ? session.label || session.key : currentKey;
-	const displayName = nameOwnLine ? fullName : fullName.length > 20 ? `${fullName.slice(0, 20)}\u2026` : fullName;
+	const family = gon.familyMode();
+	const fullName = family ? familyChatTitle(session) : session ? session.label || session.key : currentKey;
+	const displayName =
+		nameOwnLine || family ? fullName : fullName.length > 20 ? `${fullName.slice(0, 20)}\u2026` : fullName;
 	const replying = session?.replying.value;
 	const activeRunId = session?.activeRunId.value || null;
 
 	const isMain = currentKey === "main";
 	const isCron = currentKey.startsWith("cron:");
-	const canRename = !(isMain || isCron);
+	const canRename = !(isMain || isCron || family);
 	const canStop = !isCron && replying;
 	const canArchive = !!session && isArchivableSession(session.toMeta());
 	const canUnbindChannel = !!session && isChannelUnbindableSession(session.toMeta());

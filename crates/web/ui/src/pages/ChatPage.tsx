@@ -18,6 +18,7 @@ import {
 } from "../chat-ui";
 import { ChannelBoundBanner } from "../components/ChannelBoundBanner";
 import { SessionHeader } from "../components/SessionHeader";
+import { mountFamilyChatHeader } from "../family-chats";
 import * as gon from "../gon";
 import { formatTokens, sendRpc } from "../helpers";
 import { initMediaDrop, teardownMediaDrop } from "../media-drop";
@@ -641,7 +642,7 @@ function mountSessionHeaderControls(): void {
 			<SessionHeader
 				showSelectors={false}
 				showName={true}
-				showRenameButton={true}
+				showRenameButton={!family}
 				showShare={false}
 				showFork={false}
 				showStop={false}
@@ -678,6 +679,8 @@ function mountSessionHeaderControls(): void {
 				showFork={!family}
 				showShare={!family}
 				showClear={!family}
+				showDelete={!family}
+				showArchive={!family}
 				showStop={false}
 				actionButtonClass={
 					"text-xs border border-[var(--border)] px-2 py-1 rounded-md transition-colors cursor-pointer bg-transparent font-[var(--font-body)] text-[var(--muted)]"
@@ -686,6 +689,8 @@ function mountSessionHeaderControls(): void {
 			sessionActionsMount,
 		);
 	}
+	const toolbar = sessionNameMount?.closest<HTMLElement>(".chat-toolbar");
+	if (family && toolbar) mountFamilyChatHeader(toolbar);
 	const channelBoundBannerMount = S.$("channelBoundBannerMount");
 	if (channelBoundBannerMount) {
 		render(<ChannelBoundBanner />, channelBoundBannerMount);

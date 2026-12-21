@@ -11,6 +11,7 @@ import * as _events from "./events";
 import { onEvent } from "./events";
 import * as gon from "./gon";
 import "./github-stats";
+import { initFamilySidebar } from "./family-chats";
 import * as _helpers from "./helpers";
 import * as _i18n from "./i18n";
 import { init as initI18n, translateStaticElements } from "./i18n";
@@ -717,6 +718,7 @@ function startApp(): void {
 	// Mount the reactive SessionList once — signals drive all re-renders.
 	const sessionListEl = S.$("sessionList");
 	if (sessionListEl) render(<SessionList />, sessionListEl);
+	initFamilySidebar();
 
 	// Mount global signal-driven dialogs (confirm, share visibility, share link).
 	const dialogRoot = document.createElement("div");

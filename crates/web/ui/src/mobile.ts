@@ -1,5 +1,7 @@
 // Mobile navigation and panel handling
 
+import { familyMode } from "./gon";
+
 let navPanel: HTMLElement | null = null;
 let navOverlay: HTMLElement | null = null;
 let sessionsPanel: HTMLElement | null = null;
@@ -116,9 +118,12 @@ function handleResize(): void {
 export function initMobile(): void {
 	navPanel = document.getElementById("navPanel");
 	navOverlay = document.getElementById("navOverlay");
-	sessionsPanel = document.getElementById("sessionsPanel");
-	sessionsOverlay = document.getElementById("sessionsOverlay");
-	sessionsToggle = document.getElementById("sessionsToggle");
+	// Family mode drives the sessions panel as a drawer (family-chats.ts).
+	if (!familyMode()) {
+		sessionsPanel = document.getElementById("sessionsPanel");
+		sessionsOverlay = document.getElementById("sessionsOverlay");
+		sessionsToggle = document.getElementById("sessionsToggle");
+	}
 	burgerBtn = document.getElementById("burgerBtn");
 
 	// Burger button toggles nav

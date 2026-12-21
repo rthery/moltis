@@ -633,3 +633,484 @@ html[data-family] .family-tool-retry:hover {
 		animation: none;
 	}
 }
+
+/* Chat list sidebar and phone drawer, boards "Chat" desktop and phone. */
+html[data-family] #archivedSessionsRow,
+html[data-family] #sessionsToggle {
+	display: none !important;
+}
+
+html[data-family] #sessionsPanel {
+	width: 256px;
+	padding: 8px 12px 16px 0;
+	border-right: 0;
+	background: var(--bg);
+}
+
+.family-icon {
+	display: block;
+	flex: none;
+	width: 24px;
+	height: 24px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.family-icon-sm {
+	width: 18px;
+	height: 18px;
+}
+
+.family-icon-btn {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 0;
+	border-radius: 9999px;
+	background: transparent;
+	color: var(--text);
+	cursor: pointer;
+}
+
+.family-icon-btn:hover {
+	background: var(--surface2);
+}
+
+.family-drawer-head,
+.family-sidebar-foot {
+	display: none;
+}
+
+html[data-family] .family-sidebar-top {
+	display: block;
+	padding: 0 0 8px;
+	border-bottom: 0;
+}
+
+html[data-family] .family-sidebar-actions {
+	position: relative;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 4px;
+}
+
+.family-nav {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	height: 44px;
+	padding: 0 16px 0 24px;
+	border: 0;
+	border-radius: 0 9999px 9999px 0;
+	background: transparent;
+	color: var(--text);
+	font: 500 14px/20px var(--font-body);
+	text-align: left;
+	cursor: pointer;
+}
+
+.family-nav:hover {
+	background: var(--surface2);
+}
+
+html[data-family] #newSessionBtn {
+	order: -1;
+}
+
+html[data-family] #sessionSearch {
+	flex: none;
+	height: 44px;
+	margin-left: 12px;
+	padding: 0 16px 0 44px;
+	border: 0;
+	border-radius: 24px;
+	background: var(--surface2);
+	color: var(--text);
+	font: 400 14px/20px var(--font-body);
+}
+
+html[data-family] #sessionSearch::placeholder {
+	color: var(--muted);
+}
+
+html[data-family] #sessionSearch:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+
+.family-search-icon {
+	position: absolute;
+	left: 28px;
+	bottom: 13px;
+	color: var(--muted);
+	pointer-events: none;
+}
+
+html[data-family] .family-sidebar-top .search-dropdown {
+	top: calc(100% - 4px);
+	left: 12px;
+	border-radius: 12px;
+	background: var(--bg);
+}
+
+html[data-family] .search-hit {
+	padding: 10px 16px;
+}
+
+html[data-family] .search-hit-label {
+	font-size: 14px;
+}
+
+html[data-family] .search-hit-snippet {
+	font-size: 12px;
+}
+
+html[data-family] .search-hit-role {
+	display: none;
+}
+
+.family-chat-group-title {
+	margin: 0;
+	padding: 16px 24px 4px;
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 500;
+}
+
+.family-chat-group:first-child .family-chat-group-title {
+	padding-top: 8px;
+}
+
+.family-chat-row {
+	position: relative;
+	margin-bottom: 2px;
+}
+
+html[data-family] .session-item.family-chat {
+	display: flex;
+	align-items: center;
+	height: 44px;
+	min-height: 0;
+	padding: 0 44px 0 24px;
+	border: 0;
+	border-radius: 0 9999px 9999px 0;
+	color: var(--text);
+	font-size: 14px;
+	line-height: 20px;
+	font-weight: 500;
+}
+
+html[data-family] .session-item.family-chat:hover {
+	background: var(--surface2);
+}
+
+html[data-family] .session-item.family-chat.active {
+	border-left: 0;
+	background: var(--accent-subtle);
+	font-weight: 600;
+}
+
+html[data-family] .session-item.family-chat:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: -2px;
+}
+
+.family-chat-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.family-chat-more {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 0;
+	border-radius: 9999px;
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+	opacity: 0;
+}
+
+.family-chat-more:hover,
+.family-chat-more[aria-expanded="true"] {
+	background: var(--border);
+	color: var(--text);
+}
+
+.family-chat-more .family-icon {
+	stroke-width: 2.5;
+}
+
+.family-chat-row:hover .family-chat-more,
+.family-chat-row:focus-within .family-chat-more,
+.family-chat-row.is-menu-open .family-chat-more,
+.family-chat.active + .family-chat-more {
+	opacity: 1;
+}
+
+@media (hover: none) {
+	.family-chat-more {
+		opacity: 1;
+	}
+}
+
+.family-chat-menu {
+	position: absolute;
+	top: 40px;
+	right: 8px;
+	z-index: 20;
+	min-width: 180px;
+	padding: 6px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--bg);
+	box-shadow: var(--shadow-md);
+}
+
+.family-chat-menu.is-up {
+	top: auto;
+	bottom: 40px;
+}
+
+.family-chat-menu [role="menuitem"] {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	height: 40px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--text);
+	font: 500 14px/20px var(--font-body);
+	text-align: left;
+	cursor: pointer;
+}
+
+.family-chat-menu [role="menuitem"]:hover,
+.family-chat-menu [role="menuitem"]:focus-visible {
+	background: var(--surface2);
+	outline: 0;
+}
+
+.family-chat-rename {
+	display: block;
+	width: calc(100% - 12px);
+	height: 44px;
+	margin-left: 12px;
+	padding: 0 12px;
+	border: 1px solid var(--border-strong);
+	border-radius: 12px;
+	background: var(--bg);
+	color: var(--text);
+	font: 500 14px/20px var(--font-body);
+}
+
+.family-chat-rename:focus {
+	outline: 2px solid var(--text);
+	outline-offset: 1px;
+}
+
+@media (min-width: 850px) {
+	html[data-family] .chat-toolbar.family-chat-header {
+		display: none;
+	}
+}
+
+@media (max-width: 849.98px) {
+	html[data-family] #sessionsPanel {
+		position: fixed;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		right: auto;
+		z-index: 90;
+		width: min(300px, calc(100vw - 56px));
+		height: auto;
+		max-height: none;
+		padding: var(--safe-top) 12px var(--safe-bottom) var(--safe-left);
+		border: 0;
+		border-radius: 0;
+		transform: translateX(-100%);
+		transition:
+			transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+			visibility 0.25s;
+		visibility: hidden;
+		pointer-events: none;
+	}
+
+	html[data-family] #sessionsPanel::before {
+		display: none;
+	}
+
+	html[data-family] #sessionsPanel.family-open {
+		transform: none;
+		transition:
+			transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+			visibility 0s;
+		visibility: visible;
+		pointer-events: auto;
+		box-shadow: var(--shadow-lg);
+	}
+
+	html[data-family] #sessionsOverlay {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: 89;
+		background: rgba(0, 0, 0, 0.4);
+		opacity: 0;
+		visibility: hidden;
+		pointer-events: none;
+		transition:
+			opacity 0.25s,
+			visibility 0.25s;
+	}
+
+	html[data-family] #sessionsOverlay.family-visible {
+		opacity: 1;
+		visibility: visible;
+		pointer-events: auto;
+	}
+
+	html[data-family] .provider-modal-backdrop {
+		z-index: 95;
+	}
+
+	html[data-family] .family-drawer-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 56px;
+		padding: 4px 0 4px 24px;
+	}
+
+	.family-drawer-brand {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+		font-size: 18px;
+		line-height: 28px;
+		font-weight: 600;
+	}
+
+	html[data-family] .family-sidebar-foot {
+		display: block;
+		padding: 8px 0 8px;
+		border-top: 1px solid var(--border);
+	}
+
+	html[data-family] .session-item.family-chat {
+		padding-right: 48px;
+	}
+
+	html[data-family] body:has(#sessionsPanel:not(.hidden)) > header {
+		display: none;
+	}
+
+	html[data-family] .chat-toolbar.family-chat-header {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		height: 56px !important;
+		padding: 0 calc(4px + var(--safe-right)) 0 calc(4px + var(--safe-left)) !important;
+		border-bottom: 0;
+		background: var(--bg);
+	}
+
+	html[data-family] .chat-toolbar.family-chat-header > :not(#familyDrawerBtn, #sessionNameMount, .family-header-new) {
+		display: none !important;
+	}
+
+	html[data-family] .family-chat-header #sessionNameMount {
+		flex: 1;
+		min-width: 0;
+		margin-left: 0;
+	}
+
+	html[data-family] .family-chat-header #sessionNameMount > div {
+		min-width: 0;
+	}
+
+	html[data-family] .family-chat-header .chat-session-name {
+		font-size: 16px;
+		line-height: 24px;
+		font-weight: 600;
+		color: var(--text);
+	}
+
+	html[data-family] :is(input, textarea, select) {
+		font-size: 16px !important;
+	}
+
+	html[data-family] .chat-input-row {
+		padding: 8px calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left)) !important;
+	}
+
+	html[data-family] .chat-composer {
+		display: flex;
+		align-items: flex-end;
+		gap: 8px;
+		padding: 6px 6px 6px 16px;
+		border: 0;
+		border-radius: 24px;
+		box-shadow: none;
+	}
+
+	html[data-family] .chat-composer-input-line {
+		flex: 1;
+		min-width: 0;
+		align-self: center;
+	}
+
+	html[data-family] .chat-composer-textarea {
+		min-height: 24px;
+		padding: 0;
+	}
+
+	html[data-family] .chat-composer-footer {
+		flex: none;
+		flex-wrap: nowrap;
+		margin-top: 0;
+	}
+
+	html[data-family] .chat-composer-actions {
+		flex: none;
+		gap: 4px;
+	}
+
+	html[data-family] #sendBtn {
+		display: inline-flex !important;
+		flex: none;
+		width: 44px;
+		height: 44px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html[data-family] :is(#sessionsPanel, #sessionsOverlay) {
+		transition: none;
+	}
+}

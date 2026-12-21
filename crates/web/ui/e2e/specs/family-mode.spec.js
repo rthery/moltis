@@ -318,3 +318,154 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(page.locator("#messages .exec-card")).toHaveCount(0);
 	});
 });
+
+test.describe("Family chat list and phone layout", () => {
+	const { createSession } = require("../helpers");
+	const activeKey = (page) => page.evaluate(() => window.__moltis_stores.sessionStore.activeSessionKey.value);
+	const row = (page, key) => page.locator(`.family-chat-row:has(a[data-session-key="${key}"])`);
+
+	async function newLabeledChat(page, label) {
+		await createSession(page);
+		const key = await activeKey(page);
+		await expectRpcOk(page, "sessions.patch", { key, label });
+		await expect(row(page, key).locator(".family-chat-title")).toHaveText(label);
+		return key;
+	}
+
+	async function openRowMenu(page, key) {
+		const r = row(page, key);
+		await r.hover();
+		await r.locator(".family-chat-more").click();
+		const menu = r.getByRole("menu");
+		await expect(menu).toBeVisible();
+		return menu;
+	}
+
+	test("chats are grouped by day and never titled with a session key", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		const older = await newLabeledChat(page, "Recette des cr\u00eapes");
+		const oldest = await newLabeledChat(page, "Photos de No\u00ebl");
+		await createSession(page);
+		const untitled = await activeKey(page);
+
+		await page.evaluate(
+			({ older, oldest }) => {
+				const store = window.__moltis_stores.sessionStore;
+				const day = 24 * 60 * 60 * 1000;
+				for (const [key, ago] of [
+					[older, day],
+					[oldest, 10 * day],
+				]) {
+					const s = store.getByKey(key);
+					s.updatedAt = Date.now() - ago;
+					s.createdAt = s.updatedAt;
+					s.dataVersion.value++;
+				}
+				store.notify();
+			},
+			{ older, oldest },
+		);
+		await expect(page.locator(".family-chat-group-title")).toHaveText(["Today", "Yesterday", "Earlier"]);
+		await expect(page.locator('.family-chat-group:has([data-group="yesterday"]) .family-chat-title')).toHaveText([
+			"Recette des cr\u00eapes",
+		]);
+		await expect(row(page, untitled).locator(".family-chat-title")).toHaveText("New chat");
+		await expect(row(page, "main").locator(".family-chat-title")).toHaveText("New chat");
+		for (const title of await page.locator(".family-chat-title").allTextContents()) {
+			expect(title).not.toMatch(/^(main|session:|cron:)/);
+		}
+		await expect(page.locator("#sessionList")).not.toContainText("session:");
+		await expect(page.locator("#archivedSessionsRow")).toBeHidden();
+		await expect(page.locator("#sessionSearch")).toHaveAttribute("placeholder", "Search chats");
+		await expect(page.locator("#newSessionBtn")).toHaveText("New chat");
+		await expect(page.locator(".family-chat .session-icon, .family-chat .session-badge")).toHaveCount(0);
+	});
+
+	test("rename from the row menu updates the title", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		const key = await newLabeledChat(page, "Before rename");
+		const menu = await openRowMenu(page, key);
+		await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Archive", "Delete"]);
+		await menu.getByRole("menuitem", { name: "Rename" }).click();
+		const input = page.getByRole("textbox", { name: "Chat name" });
+		await expect(input).toBeFocused();
+		await expect(input).toHaveValue("Before rename");
+		await input.fill("Vacances \u00e0 la mer");
+		await input.press("Enter");
+		await expect(row(page, key).locator(".family-chat-title")).toHaveText("Vacances \u00e0 la mer");
+		await page.reload();
+		await expect(row(page, key).locator(".family-chat-title")).toHaveText("Vacances \u00e0 la mer");
+	});
+
+	test("delete asks for confirmation, archive hides the chat", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		const doomed = await newLabeledChat(page, "To delete");
+		const shelved = await newLabeledChat(page, "To archive");
+
+		await (await openRowMenu(page, doomed)).getByRole("menuitem", { name: "Delete" }).click();
+		const dialog = page.locator(".provider-modal", { hasText: "Delete this chat?" });
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole("button", { name: "Cancel" }).click();
+		await expect(dialog).toBeHidden();
+		await expect(row(page, doomed)).toHaveCount(1);
+
+		await (await openRowMenu(page, doomed)).getByRole("menuitem", { name: "Delete" }).click();
+		await dialog.getByRole("button", { name: "Delete" }).click();
+		await expect(row(page, doomed)).toHaveCount(0);
+
+		await (await openRowMenu(page, shelved)).getByRole("menuitem", { name: "Archive" }).click();
+		await expect(row(page, shelved)).toHaveCount(0);
+		await expect(page).not.toHaveURL(new RegExp(shelved.replace(/:/g, "/")));
+	});
+
+	test("phone: drawer opens and closes with the scrim and Esc, send stays visible", async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		const panel = page.locator("#sessionsPanel");
+		const scrim = page.locator("#sessionsOverlay");
+		const menuBtn = page.getByRole("button", { name: "Open chats" });
+
+		await expect(page.locator("body > header")).toBeHidden();
+		await expect(menuBtn).toBeVisible();
+		const headerBox = await page.locator(".family-chat-header").boundingBox();
+		expect(headerBox?.height).toBe(56);
+		await expect(page.locator(".family-chat-header #sessionNameMount")).toHaveText("New chat");
+		await expect(page.locator(".family-chat-header .family-header-new")).toBeVisible();
+		await expect(panel).toBeHidden();
+
+		await menuBtn.click();
+		await expect(panel).toBeVisible();
+		await expect(scrim).toBeVisible();
+		await expect(menuBtn).toHaveAttribute("aria-expanded", "true");
+		await expect(page.getByRole("button", { name: "Close chats" })).toBeFocused();
+		await expect(panel.locator(".family-chat-group-title").first()).toHaveText("Today");
+
+		await scrim.click({ position: { x: 370, y: 420 } });
+		await expect(panel).toBeHidden();
+		await expect(scrim).toBeHidden();
+		await expect(menuBtn).toBeFocused();
+
+		await menuBtn.click();
+		await expect(panel).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(panel).toBeHidden();
+		await expect(menuBtn).toBeFocused();
+		await expect(menuBtn).toHaveAttribute("aria-expanded", "false");
+
+		const send = page.locator("#sendBtn");
+		await expect(send).toBeVisible();
+		await page
+			.locator("#chatInput")
+			.fill("Un message assez long pour remplir toute la ligne du compositeur sur un t\u00e9l\u00e9phone");
+		const box = await send.boundingBox();
+		expect(box).not.toBeNull();
+		expect(box.x + box.width).toBeLessThanOrEqual(390);
+		expect(box.y + box.height).toBeLessThanOrEqual(844);
+		const fontSize = await page.locator("#chatInput").evaluate((el) => getComputedStyle(el).fontSize);
+		expect(fontSize).toBe("16px");
+	});
+});

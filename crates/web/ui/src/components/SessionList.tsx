@@ -4,7 +4,11 @@
 // component that auto-rerenders from sessionStore signals.
 
 import type { VNode } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { FAMILY_ICONS, type FamilyIconName, familyChatTitle } from "../family-chats";
+import { familyMode } from "../gon";
+import { sendRpc } from "../helpers";
+import { t } from "../i18n";
 import {
 	makeBranchIcon,
 	makeChatIcon,
@@ -17,10 +21,11 @@ import {
 	makeTelegramIcon,
 } from "../icons";
 import { currentPrefix, navigate, sessionPath } from "../router";
-import { switchSession } from "../sessions";
+import { fetchSessions, removeSessionFromClientState, switchSession } from "../sessions";
 import * as projectStore from "../stores/project-store";
 import { type Session, sessionStore } from "../stores/session-store";
 import { ChannelType } from "../types";
+import { confirmDialog, showToast } from "../ui";
 
 // ── Braille spinner ───────────��─────────────────────────────
 const spinnerFrames: string[] = [
@@ -282,6 +287,307 @@ function SessionItem({ session, activeKey, depth, keyMap, nowMs, refreshing }: S
 	);
 }
 
+// ── Family chat list (Vesta) ─────────────────────────────────
+
+type FamilyGroup = "today" | "yesterday" | "earlier";
+const FAMILY_GROUPS: readonly FamilyGroup[] = ["today", "yesterday", "earlier"];
+
+function familyActivity(s: Session): number {
+	return s.updatedAt || s.createdAt || 0;
+}
+
+function familyGroup(ts: number, nowMs: number): FamilyGroup {
+	if (!ts) return "today";
+	const days = Math.round((startOfLocalDay(new Date(nowMs)) - startOfLocalDay(new Date(ts))) / MILLISECONDS_PER_DAY);
+	if (days <= 0) return "today";
+	return days === 1 ? "yesterday" : "earlier";
+}
+
+function FamilyIcon({ name, small }: { name: FamilyIconName; small?: boolean }): VNode {
+	return (
+		<svg className={small ? "family-icon family-icon-sm" : "family-icon"} viewBox="0 0 24 24" aria-hidden="true">
+			<path d={FAMILY_ICONS[name]} />
+		</svg>
+	);
+}
+
+function rpcError(res: { error?: unknown } | null | undefined, fallback: string): string {
+	const err = res?.error as { message?: string } | string | undefined;
+	return (typeof err === "string" ? err : err?.message) || fallback;
+}
+
+interface FamilyChatRowProps {
+	session: Session;
+	active: boolean;
+	refreshing: boolean;
+	menuOpen: boolean;
+	renaming: boolean;
+	onMenu: (key: string | null) => void;
+	onRename: (key: string | null) => void;
+	onArchive: (session: Session) => void;
+	onDelete: (session: Session) => void;
+}
+
+function FamilyChatRow(props: FamilyChatRowProps): VNode {
+	const { session, active, menuOpen, renaming } = props;
+	void session.dataVersion.value;
+	const title = familyChatTitle(session);
+	const href = sessionPath(session.key);
+	const moreRef = useRef<HTMLButtonElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const [menuUp, setMenuUp] = useState(false);
+
+	useLayoutEffect(() => {
+		if (!(menuOpen && menuRef.current && moreRef.current)) return;
+		const list = moreRef.current.closest("#sessionList");
+		const bottom = list ? list.getBoundingClientRect().bottom : window.innerHeight;
+		setMenuUp(moreRef.current.getBoundingClientRect().bottom + menuRef.current.offsetHeight + 8 > bottom);
+		menuRef.current.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+	}, [menuOpen]);
+
+	useEffect(() => {
+		if (!menuOpen) return;
+		const onDown = (e: Event): void => {
+			const target = e.target as Node;
+			if (menuRef.current?.contains(target) || moreRef.current?.contains(target)) return;
+			props.onMenu(null);
+		};
+		document.addEventListener("pointerdown", onDown);
+		return () => document.removeEventListener("pointerdown", onDown);
+	}, [menuOpen]);
+
+	useLayoutEffect(() => {
+		if (!(renaming && inputRef.current)) return;
+		inputRef.current.value = (session.label || "").trim() ? title : "";
+		inputRef.current.focus();
+		inputRef.current.select();
+	}, [renaming]);
+
+	function onClick(event: MouseEvent): void {
+		if (event.defaultPrevented || event.button !== 0) return;
+		if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		if (currentPrefix === "/chats") switchSession(session.key);
+		else navigate(href);
+	}
+
+	function closeMenu(): void {
+		props.onMenu(null);
+		moreRef.current?.focus();
+	}
+
+	function onMenuKeyDown(e: KeyboardEvent): void {
+		const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]") || []);
+		const idx = items.indexOf(document.activeElement as HTMLElement);
+		if (e.key === "Escape") {
+			e.preventDefault();
+			e.stopPropagation();
+			closeMenu();
+		} else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+			e.preventDefault();
+			const step = e.key === "ArrowDown" ? 1 : -1;
+			items[(idx + step + items.length) % items.length]?.focus();
+		} else if (e.key === "Tab") {
+			props.onMenu(null);
+		}
+	}
+
+	function commitRename(): void {
+		if (!renaming) return;
+		const value = inputRef.current?.value.trim() || "";
+		props.onRename(null);
+		if (!value || value === session.label) return;
+		const previous = session.label;
+		session.label = value;
+		session.dataVersion.value++;
+		sendRpc("sessions.patch", { key: session.key, label: value }).then((res) => {
+			if (!res?.ok) {
+				session.label = previous;
+				session.dataVersion.value++;
+				showToast(rpcError(res, t("chat:familyChats.renameFailed")), "error");
+				return;
+			}
+			fetchSessions();
+		});
+	}
+
+	function onRenameKeyDown(e: KeyboardEvent): void {
+		e.stopPropagation();
+		if (e.key === "Enter" && !e.isComposing) {
+			e.preventDefault();
+			commitRename();
+		} else if (e.key === "Escape") {
+			e.preventDefault();
+			props.onRename(null);
+		}
+	}
+
+	let className = "session-item family-chat";
+	if (active) className += " active";
+	if (props.refreshing) className += " loading";
+
+	return (
+		<div className={menuOpen ? "family-chat-row is-menu-open" : "family-chat-row"}>
+			{renaming ? (
+				<input
+					ref={inputRef}
+					className="family-chat-rename"
+					aria-label={t("chat:familyChats.renameLabel")}
+					placeholder={t("chat:familyChats.newChat")}
+					maxLength={200}
+					onBlur={commitRename}
+					onKeyDown={onRenameKeyDown}
+				/>
+			) : (
+				<a
+					href={href}
+					className={className}
+					data-session-key={session.key}
+					aria-current={active ? "page" : undefined}
+					onClick={onClick}
+				>
+					<span className="family-chat-title">{title}</span>
+				</a>
+			)}
+			{!renaming && (
+				<button
+					ref={moreRef}
+					type="button"
+					className="family-chat-more"
+					aria-label={t("chat:familyChats.actions", { title })}
+					aria-haspopup="menu"
+					aria-expanded={menuOpen ? "true" : "false"}
+					onClick={() => props.onMenu(menuOpen ? null : session.key)}
+				>
+					<FamilyIcon name="more" small />
+				</button>
+			)}
+			{menuOpen && (
+				<div
+					ref={menuRef}
+					className={menuUp ? "family-chat-menu is-up" : "family-chat-menu"}
+					role="menu"
+					aria-label={t("chat:familyChats.actions", { title })}
+					onKeyDown={onMenuKeyDown}
+				>
+					<button
+						type="button"
+						role="menuitem"
+						onClick={() => {
+							props.onMenu(null);
+							props.onRename(session.key);
+						}}
+					>
+						<FamilyIcon name="pencil" small />
+						{t("chat:familyChats.rename")}
+					</button>
+					<button type="button" role="menuitem" onClick={() => props.onArchive(session)}>
+						<FamilyIcon name="archive" small />
+						{t("chat:familyChats.archive")}
+					</button>
+					<button type="button" role="menuitem" onClick={() => props.onDelete(session)}>
+						<FamilyIcon name="trash" small />
+						{t("chat:familyChats.delete")}
+					</button>
+				</div>
+			)}
+		</div>
+	);
+}
+
+interface FamilyChatListProps {
+	sessions: Session[];
+	activeKey: string;
+	refreshingKey: string;
+	nowMs: number;
+}
+
+function FamilyChatList({ sessions, activeKey, refreshingKey, nowMs }: FamilyChatListProps): VNode {
+	const [menuKey, setMenuKey] = useState<string | null>(null);
+	const [renameKey, setRenameKey] = useState<string | null>(null);
+
+	const visible = sessions
+		.filter((s) => !(s.archived || (s.key || "").startsWith("cron:")))
+		.sort((a, b) => familyActivity(b) - familyActivity(a) || a.key.localeCompare(b.key));
+
+	function nextKey(key: string): string {
+		const rest = visible.filter((s) => s.key !== key);
+		return rest[0]?.key || "main";
+	}
+
+	function leave(session: Session): string {
+		const next = nextKey(session.key);
+		if (session.key === activeKey) switchSession(next);
+		return next;
+	}
+
+	function onArchive(session: Session): void {
+		setMenuKey(null);
+		sendRpc("sessions.patch", { key: session.key, archived: true }).then((res) => {
+			if (!res?.ok) {
+				showToast(rpcError(res, t("chat:familyChats.archiveFailed")), "error");
+				return;
+			}
+			session.archived = true;
+			session.dataVersion.value++;
+			sessionStore.notify();
+			leave(session);
+			fetchSessions();
+		});
+	}
+
+	function onDelete(session: Session): void {
+		setMenuKey(null);
+		confirmDialog(t("chat:familyChats.deleteConfirm")).then((yes) => {
+			if (!yes) return;
+			sendRpc("sessions.delete", { key: session.key }).then((res) => {
+				if (!res?.ok) {
+					showToast(rpcError(res, t("chat:familyChats.deleteFailed")), "error");
+					fetchSessions();
+					return;
+				}
+				const wasActive = session.key === activeKey;
+				const next = nextKey(session.key);
+				removeSessionFromClientState(session.key, { nextKey: next });
+				if (wasActive) switchSession(next);
+				fetchSessions();
+			});
+		});
+	}
+
+	const groups: Record<FamilyGroup, Session[]> = { today: [], yesterday: [], earlier: [] };
+	for (const s of visible) groups[familyGroup(familyActivity(s), nowMs)].push(s);
+
+	return (
+		<div className="family-chat-list">
+			{FAMILY_GROUPS.map((group) =>
+				groups[group].length === 0 ? null : (
+					<section key={group} className="family-chat-group" aria-labelledby={`familyGroup-${group}`}>
+						<h2 id={`familyGroup-${group}`} className="family-chat-group-title" data-group={group}>
+							{t(`chat:familyChats.${group}`)}
+						</h2>
+						{groups[group].map((s) => (
+							<FamilyChatRow
+								key={s.key}
+								session={s}
+								active={s.key === activeKey}
+								refreshing={s.key === refreshingKey}
+								menuOpen={menuKey === s.key}
+								renaming={renameKey === s.key}
+								onMenu={setMenuKey}
+								onRename={setRenameKey}
+								onArchive={onArchive}
+								onDelete={onDelete}
+							/>
+						))}
+					</section>
+				),
+			)}
+		</div>
+	);
+}
+
 // ── SessionList component ──────────────────���────────────────
 export function SessionList(): VNode {
 	const allSessions = sessionStore.sessions.value;
@@ -321,6 +627,10 @@ export function SessionList(): VNode {
 		scheduleNextDay();
 		return () => clearTimeout(timer);
 	}, []);
+
+	if (familyMode()) {
+		return <FamilyChatList sessions={allSessions} activeKey={activeKey} refreshingKey={refreshingKey} nowMs={nowMs} />;
+	}
 
 	let filtered = filterId ? allSessions.filter((s) => s.projectId === filterId) : allSessions;
 	if (tab === "sessions") {

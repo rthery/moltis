@@ -1,6 +1,9 @@
 // ── Session search ──────────────────────────────────────────
 
+import { familyChatTitle } from "./family-chats";
+import { familyMode } from "./gon";
 import { esc, sendRpc } from "./helpers";
+import { t } from "./i18n";
 import { currentPrefix, navigate, sessionPath } from "./router";
 import { switchSession } from "./sessions";
 import * as S from "./state";
@@ -62,7 +65,7 @@ function renderSearchResults(query: string): void {
 	if (searchHits.length === 0) {
 		const empty = document.createElement("div");
 		empty.className = "search-hit-empty";
-		empty.textContent = "No results";
+		empty.textContent = familyMode() ? t("chat:familyChats.noResults") : "No results";
 		searchResults.appendChild(empty);
 		searchResults.classList.remove("hidden");
 		return;
@@ -74,7 +77,9 @@ function renderSearchResults(query: string): void {
 
 		const lbl = document.createElement("div");
 		lbl.className = "search-hit-label";
-		lbl.textContent = hit.label || hit.sessionKey;
+		lbl.textContent = familyMode()
+			? familyChatTitle({ key: hit.sessionKey, label: hit.label })
+			: hit.label || hit.sessionKey;
 		el.appendChild(lbl);
 
 		// Safe: esc() escapes all HTML entities first, then we only wrap
