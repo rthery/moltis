@@ -276,6 +276,8 @@ export default {
 		delete: "删除",
 		deleteConfirm: "删除此对话？",
 		renameFailed: "无法重命名此对话",
+		archived: "已归档",
+		unarchiveChat: "取消归档 {{title}}",
 		archiveFailed: "无法归档此对话",
 		deleteFailed: "无法删除此对话",
 		settings: "设置",

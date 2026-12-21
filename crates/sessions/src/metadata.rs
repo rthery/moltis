@@ -186,7 +186,6 @@ impl SessionMetadata {
     pub fn set_archived(&mut self, key: &str, archived: bool) {
         if let Some(entry) = self.entries.get_mut(key) {
             entry.archived = archived;
-            entry.updated_at = now_ms();
             entry.version += 1;
         }
     }
@@ -652,21 +651,18 @@ impl SqliteSessionMetadata {
     }
 
     pub async fn set_archived(&self, key: &str, archived: bool) {
-        let now = now_ms() as i64;
         let val = if archived {
             1
         } else {
             0
         };
-        sqlx::query(
-            "UPDATE sessions SET archived = ?, updated_at = ?, version = version + 1 WHERE key = ?",
-        )
-        .bind(val)
-        .bind(now)
-        .bind(key)
-        .execute(&self.pool)
-        .await
-        .ok();
+        // updated_at is the chat's last activity, which archiving must not move.
+        sqlx::query("UPDATE sessions SET archived = ?, version = version + 1 WHERE key = ?")
+            .bind(val)
+            .bind(key)
+            .execute(&self.pool)
+            .await
+            .ok();
         self.emit(crate::session_events::SessionEvent::Patched {
             session_key: key.to_string(),
         });

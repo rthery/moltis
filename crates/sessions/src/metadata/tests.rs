@@ -389,12 +389,16 @@ async fn test_sqlite_archived() {
 
     meta.upsert("main", None).await.unwrap();
     assert!(!meta.get("main").await.unwrap().archived);
+    let last_activity = meta.get("main").await.unwrap().updated_at;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 
     meta.set_archived("main", true).await;
     assert!(meta.get("main").await.unwrap().archived);
 
     meta.set_archived("main", false).await;
-    assert!(!meta.get("main").await.unwrap().archived);
+    let restored = meta.get("main").await.unwrap();
+    assert!(!restored.archived);
+    assert_eq!(restored.updated_at, last_activity);
 }
 
 #[test]

@@ -278,6 +278,8 @@ export default {
 		delete: "Delete",
 		deleteConfirm: "Delete this chat?",
 		renameFailed: "Couldn't rename this chat",
+		archived: "Archived",
+		unarchiveChat: "Unarchive {{title}}",
 		archiveFailed: "Couldn't archive this chat",
 		deleteFailed: "Couldn't delete this chat",
 		settings: "Settings",

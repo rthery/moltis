@@ -276,6 +276,8 @@ export default {
 		delete: "刪除",
 		deleteConfirm: "刪除此對話？",
 		renameFailed: "無法重新命名此對話",
+		archived: "已封存",
+		unarchiveChat: "取消封存 {{title}}",
 		archiveFailed: "無法封存此對話",
 		deleteFailed: "無法刪除此對話",
 		settings: "設定",

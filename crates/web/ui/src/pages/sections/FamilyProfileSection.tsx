@@ -2,7 +2,7 @@
 
 import type { VNode } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { familyChatTitle } from "../../family-chats";
+import { familyChatTitle, unarchiveFamilyChat } from "../../family-chats";
 import * as gon from "../../gon";
 import { sendRpc } from "../../helpers";
 import { t } from "../../i18n";
@@ -91,19 +91,6 @@ export function FamilyProfileSection(): VNode {
 		saveMode(next);
 		applyTheme(next);
 		setTheme(next);
-	}
-
-	function unarchive(session: Session): void {
-		sendRpc("sessions.patch", { key: session.key, archived: false }).then((res) => {
-			if (!res?.ok) {
-				showToast(t("settings:familyProfile.unarchiveFailed"), "error");
-				return;
-			}
-			session.archived = false;
-			session.dataVersion.value++;
-			sessionStore.notify();
-			fetchSessions();
-		});
 	}
 
 	function remove(session: Session): void {
@@ -196,7 +183,7 @@ export function FamilyProfileSection(): VNode {
 					? archived.map((s) => (
 							<div key={s.key} className="family-settings-row family-archived-row" data-session-key={s.key}>
 								<div className="family-settings-text family-settings-chat">{familyChatTitle(s)}</div>
-								<button type="button" className="family-settings-btn" onClick={() => unarchive(s)}>
+								<button type="button" className="family-settings-btn" onClick={() => unarchiveFamilyChat(s)}>
 									{t("settings:familyProfile.unarchive")}
 								</button>
 								<button type="button" className="family-settings-btn is-ghost" onClick={() => remove(s)}>

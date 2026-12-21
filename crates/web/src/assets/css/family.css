@@ -824,6 +824,78 @@ html[data-family] .session-item.family-chat:focus-visible {
 	outline-offset: -2px;
 }
 
+.family-archived {
+	margin-top: 12px;
+}
+
+.family-archived-toggle {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	height: 44px;
+	padding: 0 16px 0 24px;
+	border: 0;
+	border-radius: 0 9999px 9999px 0;
+	background: transparent;
+	color: var(--muted);
+	font: 500 14px/20px var(--font-body);
+	text-align: left;
+	cursor: pointer;
+}
+
+.family-archived-toggle:hover {
+	background: var(--surface2);
+	color: var(--text);
+}
+
+.family-archived-toggle:focus-visible,
+.family-unarchive:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: -2px;
+}
+
+.family-archived-toggle[aria-expanded="true"] .family-icon:last-child {
+	transform: rotate(180deg);
+}
+
+.family-archived-chat {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 44px;
+	padding: 0 6px 0 24px;
+	color: var(--muted);
+	font: 500 14px/20px var(--font-body);
+}
+
+.family-unarchive {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 0;
+	border-radius: 9999px;
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+
+.family-unarchive:hover {
+	background: var(--surface2);
+	color: var(--text);
+}
+
+@media (hover: none) {
+	.family-unarchive {
+		width: 44px;
+		height: 44px;
+	}
+}
+
 .family-chat-title {
 	flex: 1;
 	min-width: 0;

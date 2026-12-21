@@ -279,6 +279,8 @@ export default {
 		delete: "Supprimer",
 		deleteConfirm: "Supprimer cette conversation ?",
 		renameFailed: "Impossible de renommer cette conversation",
+		archived: "Archivées",
+		unarchiveChat: "Désarchiver {{title}}",
 		archiveFailed: "Impossible d'archiver cette conversation",
 		deleteFailed: "Impossible de supprimer cette conversation",
 		settings: "Paramètres",

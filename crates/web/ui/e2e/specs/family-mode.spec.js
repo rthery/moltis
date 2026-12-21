@@ -513,6 +513,26 @@ test.describe("Family chat list and phone layout", () => {
 		await expect(page).not.toHaveURL(new RegExp(shelved.replace(/:/g, "/")));
 	});
 
+	test("Archived at the bottom of the list brings a chat back to its day group", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		const key = await newLabeledChat(page, "Liste de courses");
+		const toggle = page.getByRole("button", { name: "Archived", exact: true });
+		const group = page.locator('.family-chat-group:has([data-group="today"]) .family-chat-title');
+
+		await (await openRowMenu(page, key)).getByRole("menuitem", { name: "Archive" }).click();
+		await expect(row(page, key)).toHaveCount(0);
+		await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+		await toggle.click();
+		const archived = page.locator(`.family-archived-chat[data-session-key="${key}"]`);
+		await expect(archived).toHaveText("Liste de courses");
+		await archived.getByRole("button", { name: "Unarchive Liste de courses" }).click();
+		await expect(archived).toHaveCount(0);
+		await expect(group.filter({ hasText: "Liste de courses" })).toHaveCount(1);
+		if ((await page.locator(".family-archived-chat").count()) === 0) await expect(toggle).toHaveCount(0);
+	});
+
 	test("phone: drawer opens and closes with the scrim and Esc, send stays visible", async ({ page }) => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.goto("/chats/main");

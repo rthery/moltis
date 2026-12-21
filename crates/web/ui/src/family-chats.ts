@@ -1,10 +1,13 @@
 // ── Vesta family chat list chrome: sidebar, phone drawer, phone header ──
 
 import { familyMode, get } from "./gon";
+import { sendRpc } from "./helpers";
 import { t } from "./i18n";
 import { navigate } from "./router";
 import { routes } from "./routes";
-import { startNewSession } from "./sessions";
+import { fetchSessions, startNewSession } from "./sessions";
+import { type Session, sessionStore } from "./stores/session-store";
+import { showToast } from "./ui";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PHONE_QUERY = "(max-width: 849.98px)";
@@ -20,6 +23,9 @@ export const FAMILY_ICONS = {
 		"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z M15 5l4 4",
 	archive:
 		"M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8 M10 12h4",
+	archiveRestore:
+		"M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M4 8v11a2 2 0 0 0 2 2h2 M20 8v11a2 2 0 0 1-2 2h-2 M9 15l3-3 3 3 M12 12v9",
+	chevronDown: "m6 9 6 6 6-6",
 	trash: "M3 6h18 M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6 M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2",
 	search: "M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0z M21 21l-4.3-4.3",
 	settings:
@@ -41,6 +47,19 @@ export function familyChatTitle(session: { key: string; label?: string | null } 
 	const label = (session?.label || "").trim();
 	if (label && label !== session?.key && !RAW_KEY.test(label)) return label;
 	return t("chat:familyChats.newChat");
+}
+
+export function unarchiveFamilyChat(session: Session): void {
+	sendRpc("sessions.patch", { key: session.key, archived: false }).then((res) => {
+		if (!res?.ok) {
+			showToast(t("settings:familyProfile.unarchiveFailed"), "error");
+			return;
+		}
+		session.archived = false;
+		session.dataVersion.value++;
+		sessionStore.notify();
+		fetchSessions();
+	});
 }
 
 /** Display name, then the front-door user name. */

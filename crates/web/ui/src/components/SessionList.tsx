@@ -5,7 +5,7 @@
 
 import type { VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { FAMILY_ICONS, type FamilyIconName, familyChatTitle } from "../family-chats";
+import { FAMILY_ICONS, type FamilyIconName, familyChatTitle, unarchiveFamilyChat } from "../family-chats";
 import { familyMode } from "../gon";
 import { sendRpc } from "../helpers";
 import { t } from "../i18n";
@@ -496,6 +496,46 @@ function FamilyChatRow(props: FamilyChatRowProps): VNode {
 	);
 }
 
+interface FamilyArchivedProps {
+	sessions: readonly Session[];
+}
+
+function FamilyArchived({ sessions }: FamilyArchivedProps): VNode {
+	const [open, setOpen] = useState(false);
+	return (
+		<section className="family-archived">
+			<button
+				type="button"
+				className="family-archived-toggle"
+				aria-expanded={open ? "true" : "false"}
+				onClick={() => setOpen(!open)}
+			>
+				<FamilyIcon name="archive" small />
+				<span className="family-chat-title">{t("chat:familyChats.archived")}</span>
+				<FamilyIcon name="chevronDown" small />
+			</button>
+			{open &&
+				sessions.map((s) => {
+					const title = familyChatTitle(s);
+					return (
+						<div key={s.key} className="family-archived-chat" data-session-key={s.key}>
+							<span className="family-chat-title">{title}</span>
+							<button
+								type="button"
+								className="family-unarchive"
+								aria-label={t("chat:familyChats.unarchiveChat", { title })}
+								title={t("settings:familyProfile.unarchive")}
+								onClick={() => unarchiveFamilyChat(s)}
+							>
+								<FamilyIcon name="archiveRestore" small />
+							</button>
+						</div>
+					);
+				})}
+		</section>
+	);
+}
+
 interface FamilyChatListProps {
 	sessions: Session[];
 	activeKey: string;
@@ -507,10 +547,11 @@ function FamilyChatList({ sessions, activeKey, refreshingKey, nowMs }: FamilyCha
 	const [menuKey, setMenuKey] = useState<string | null>(null);
 	const [renameKey, setRenameKey] = useState<string | null>(null);
 
-	const visible = sessions
-		.filter((s) => !(s.archived || (s.key || "").startsWith("cron:")))
-		.filter((s) => s.messageCount > 0 || s.label || s.replying.value)
+	const chats = sessions
+		.filter((s) => !(s.key || "").startsWith("cron:"))
 		.sort((a, b) => familyActivity(b) - familyActivity(a) || a.key.localeCompare(b.key));
+	const visible = chats.filter((s) => !s.archived && (s.messageCount > 0 || s.label || s.replying.value));
+	const archived = chats.filter((s) => s.archived);
 
 	function nextKey(key: string): string {
 		const rest = visible.filter((s) => s.key !== key);
@@ -560,16 +601,9 @@ function FamilyChatList({ sessions, activeKey, refreshingKey, nowMs }: FamilyCha
 	const groups: Record<FamilyGroup, Session[]> = { today: [], yesterday: [], earlier: [] };
 	for (const s of visible) groups[familyGroup(familyActivity(s), nowMs)].push(s);
 
-	if (visible.length === 0) {
-		return (
-			<div className="family-chat-list">
-				<p className="family-chat-empty">{t("chat:familyChats.empty")}</p>
-			</div>
-		);
-	}
-
 	return (
 		<div className="family-chat-list">
+			{visible.length === 0 && <p className="family-chat-empty">{t("chat:familyChats.empty")}</p>}
 			{FAMILY_GROUPS.map((group) =>
 				groups[group].length === 0 ? null : (
 					<section key={group} className="family-chat-group" aria-labelledby={`familyGroup-${group}`}>
@@ -593,6 +627,7 @@ function FamilyChatList({ sessions, activeKey, refreshingKey, nowMs }: FamilyCha
 					</section>
 				),
 			)}
+			{archived.length > 0 && <FamilyArchived sessions={archived} />}
 		</div>
 	);
 }

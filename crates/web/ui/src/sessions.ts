@@ -1,5 +1,6 @@
 // ── Sessions: list, switch, status helpers ──────────────────
 
+import { familyMode } from "./gon";
 import { sendRpc } from "./helpers";
 import { currentPrefix, navigate, sessionPath } from "./router";
 import { clearSessionHistoryCache } from "./sessions/session-history";
@@ -218,7 +219,8 @@ async function fetchSessionListPage(options?: { cursor?: number; limit?: number 
 	if (Number.isInteger(opts.cursor) && (opts.cursor as number) >= 0) {
 		query.set("cursor", String(opts.cursor));
 	}
-	if (Number.isInteger(opts.limit) && (opts.limit as number) > 0) {
+	// Family mode takes the whole list: old archived chats sort past the first page.
+	if (!familyMode() && Number.isInteger(opts.limit) && (opts.limit as number) > 0) {
 		query.set("limit", String(opts.limit));
 	}
 
