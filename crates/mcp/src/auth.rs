@@ -97,6 +97,8 @@ pub struct McpOAuthProvider {
     registration_store: RegistrationStore,
     state: RwLock<McpAuthState>,
     cached_token: RwLock<Option<OAuthTokens>>,
+    /// Held while refreshing, so a rotating refresh token is spent only once.
+    refresh_lock: tokio::sync::Mutex<()>,
     pending_oauth: RwLock<Option<PendingOAuthFlow>>,
     last_www_authenticate: RwLock<Option<String>>,
     /// Optional manual override (skip discovery).
@@ -122,6 +124,7 @@ impl McpOAuthProvider {
             registration_store: RegistrationStore::new(),
             state: RwLock::new(McpAuthState::NotRequired),
             cached_token: RwLock::new(None),
+            refresh_lock: tokio::sync::Mutex::new(()),
             pending_oauth: RwLock::new(None),
             last_www_authenticate: RwLock::new(None),
             oauth_override: None,
@@ -144,6 +147,7 @@ impl McpOAuthProvider {
             registration_store,
             state: RwLock::new(McpAuthState::NotRequired),
             cached_token: RwLock::new(None),
+            refresh_lock: tokio::sync::Mutex::new(()),
             pending_oauth: RwLock::new(None),
             last_www_authenticate: RwLock::new(None),
             oauth_override: None,
@@ -581,7 +585,18 @@ impl McpAuthProvider for McpOAuthProvider {
         // Try loading from store
         if let Some(tokens) = self.token_store.load(&self.store_key()) {
             if Self::is_token_expired(&tokens) {
-                // Try refresh
+                let _refreshing = self.refresh_lock.lock().await;
+                // Another caller may have refreshed while this one waited.
+                if let Some(fresh) = self
+                    .token_store
+                    .load(&self.store_key())
+                    .filter(|t| !Self::is_token_expired(t))
+                {
+                    let token = fresh.access_token.clone();
+                    *self.cached_token.write().await = Some(fresh);
+                    *self.state.write().await = McpAuthState::Authenticated;
+                    return Ok(Some(token));
+                }
                 if let Some(new_tokens) = self.try_refresh(&tokens).await? {
                     let token = new_tokens.access_token.clone();
                     *self.cached_token.write().await = Some(new_tokens);
@@ -871,6 +886,54 @@ mod tests {
         );
 
         assert!(provider.access_token().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn concurrent_callers_spend_the_refresh_token_once() {
+        let mut server = mockito::Server::new_async().await;
+        let token_endpoint = server
+            .mock("POST", "/token")
+            .match_body(mockito::Matcher::UrlEncoded(
+                "refresh_token".into(),
+                "rt-1".into(),
+            ))
+            .with_header("content-type", "application/json")
+            .with_body(
+                r#"{"access_token":"at-2","token_type":"Bearer","expires_in":3600,"refresh_token":"rt-2"}"#,
+            )
+            .expect(1)
+            .create_async()
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let token_store = TokenStore::with_path(dir.path().join("tokens.json"));
+        token_store
+            .save("mcp:test-server", &OAuthTokens {
+                access_token: Secret::new("at-1".to_string()),
+                refresh_token: Some(Secret::new("rt-1".to_string())),
+                id_token: None,
+                account_id: None,
+                expires_at: Some(0),
+            })
+            .unwrap();
+        let provider = McpOAuthProvider::with_stores(
+            "test-server",
+            "https://mcp.example.com",
+            token_store,
+            RegistrationStore::with_path(dir.path().join("registrations.json")),
+        )
+        .with_oauth_override(McpOAuthOverride {
+            client_id: "client".into(),
+            client_secret: None,
+            auth_url: format!("{}/authorize", server.url()),
+            token_url: format!("{}/token", server.url()),
+            scopes: Vec::new(),
+        });
+
+        let (a, b) = tokio::join!(provider.access_token(), provider.access_token());
+        for token in [a, b] {
+            assert_eq!(token.unwrap().unwrap().expose_secret(), "at-2");
+        }
+        token_endpoint.assert_async().await;
     }
 
     #[tokio::test]
