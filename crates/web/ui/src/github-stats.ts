@@ -4,6 +4,8 @@
 // (unauthenticated, public repo) and caches them in localStorage
 // for one hour. Badges are rendered next to the header links.
 
+import { familyMode } from "./gon";
+
 const REPO = "moltis-org/moltis";
 const CACHE_KEY = "moltis-github-stats";
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -88,10 +90,10 @@ async function fetchAndCache(): Promise<void> {
 }
 
 // On load: apply cached values immediately, then refresh if stale.
-const cached = readCache();
+const cached = familyMode() ? null : readCache();
 if (cached) {
 	applyStats(cached);
-} else {
+} else if (!familyMode()) {
 	// No cache — fetch in the background.
 	fetchAndCache();
 }

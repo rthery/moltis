@@ -1,5 +1,42 @@
 // ── Theme ────────────────────────────────────────────────────
+import { familyMode } from "./gon";
 import { $ } from "./state";
+
+const THEMES = ["system", "light", "dark"];
+
+/** Penates `penates_prefs` cookie, shared by every service on the parent domain. */
+function readPrefs(): Record<string, string> {
+	const prefs: Record<string, string> = {};
+	for (const part of document.cookie.split("; ")) {
+		if (!part.startsWith("penates_prefs=")) continue;
+		for (const pair of part.slice("penates_prefs=".length).split("&")) {
+			const [k, v] = pair.split("=");
+			if (k && v) prefs[k] = v;
+		}
+	}
+	return prefs;
+}
+
+function savedMode(): string {
+	if (familyMode()) {
+		const theme = readPrefs().theme;
+		return theme && THEMES.includes(theme) ? theme : "system";
+	}
+	return localStorage.getItem("moltis-theme") || "system";
+}
+
+function saveMode(mode: string): void {
+	if (!familyMode()) {
+		localStorage.setItem("moltis-theme", mode);
+		return;
+	}
+	const lang = readPrefs().lang || document.documentElement.lang || "en";
+	const host = location.hostname;
+	const labels = host.split(".");
+	const domain = labels.length > 2 && !/^[\d.]+$/.test(host) ? `; Domain=${labels.slice(1).join(".")}` : "";
+	const secure = location.protocol === "https:" ? "; Secure" : "";
+	document.cookie = `penates_prefs=theme=${mode}&lang=${lang}; Path=/; Max-Age=31536000; SameSite=Lax${domain}${secure}`;
+}
 
 function getSystemTheme(): "dark" | "light" {
 	return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -20,12 +57,10 @@ function updateThemeButtons(activeMode: string): void {
 }
 
 export function initTheme(): void {
-	const saved = localStorage.getItem("moltis-theme") || "system";
-	applyTheme(saved);
+	applyTheme(savedMode());
 	const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 	const onSystemThemeChange = (): void => {
-		const current = localStorage.getItem("moltis-theme") || "system";
-		if (current === "system") applyTheme("system");
+		if (savedMode() === "system") applyTheme("system");
 	};
 	if (typeof mediaQuery.addEventListener === "function") {
 		mediaQuery.addEventListener("change", onSystemThemeChange);
@@ -43,7 +78,7 @@ export function initTheme(): void {
 		if (!btn) return;
 		const mode = btn.getAttribute("data-theme-val");
 		if (!mode) return;
-		localStorage.setItem("moltis-theme", mode);
+		saveMode(mode);
 		applyTheme(mode);
 	});
 }
