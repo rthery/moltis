@@ -46,10 +46,21 @@ impl McpToolAdapter {
             return Ok(());
         }
         let Some(gate) = CALL_GATE.get() else {
-            return Ok(());
+            return without_gate(std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
         };
         approve_with(gate.as_ref(), McpAgentTool::name(&self.0), params).await
     }
+}
+
+/// Set by the Vesta front door; mirrors `moltis_auth::front_door::OWNER_ENV`.
+const FRONT_DOOR_OWNER_ENV: &str = "MOLTIS_FRONT_DOOR_OWNER";
+
+/// Behind the front door a write tool never runs unasked, even where no gate is set.
+fn without_gate(front_door: bool) -> anyhow::Result<()> {
+    if front_door {
+        anyhow::bail!("this tool needs the user's approval, which is not available here");
+    }
+    Ok(())
 }
 
 /// Shows the call without the runner's internal keys (`_session_key`, ...).
@@ -148,6 +159,12 @@ mod tests {
                 anyhow::bail!("denied by the user")
             }
         }
+    }
+
+    #[test]
+    fn front_door_refuses_without_gate() {
+        assert!(without_gate(true).is_err());
+        assert!(without_gate(false).is_ok());
     }
 
     #[tokio::test]
