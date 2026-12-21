@@ -1,5 +1,6 @@
 // ── Router ──────────────────────────────────────────────────
 
+import { familyMode } from "./gon";
 import { clearLogsAlert } from "./logs-alert";
 import { routes } from "./routes";
 import * as S from "./state";
@@ -108,7 +109,16 @@ function updateNavActiveState(path: string): void {
 	}
 }
 
+function familyAllows(path: string): boolean {
+	if (path === "/") return true;
+	return [routes.chats, routes.settings].some((p) => p != null && (path === p || path.indexOf(`${p}/`) === 0));
+}
+
 export function mount(path: string): void {
+	if (familyMode() && !familyAllows(path)) {
+		path = routes.chats as string;
+		history.replaceState(null, "", path);
+	}
 	const route = findPageRoute(path);
 	const page = route.page;
 	const samePrefixNav = route.matchedPrefix && route.matchedPrefix === currentPrefix;

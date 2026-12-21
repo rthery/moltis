@@ -223,7 +223,10 @@ const sections: SectionItem[] = [
 	{ id: "config", label: "Configuration" },
 ];
 
+const FAMILY_SECTIONS = ["profile", "memory", "mcp"];
+
 function getVisibleSections(): SectionItem[] {
+	if (gon.familyMode()) return sections.filter((s) => s.id != null && FAMILY_SECTIONS.includes(s.id));
 	const vs = gon.get("vault_status");
 	return sections.filter((s) => {
 		if (!s.id) return true;

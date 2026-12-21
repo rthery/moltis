@@ -99,6 +99,8 @@ pub(crate) struct GonData {
     webhooks: Vec<serde_json::Value>,
     webhook_profiles: Vec<serde_json::Value>,
     auth_has_password: bool,
+    /// Vesta family UI: set when the instance runs behind the front door.
+    family_mode: bool,
     #[cfg(feature = "vault")]
     vault_status: String,
 }
@@ -598,6 +600,7 @@ pub(crate) async fn build_gon_data(gw: &GatewayState) -> GonData {
             Some(store) => store.has_password().await.unwrap_or(false),
             None => false,
         },
+        family_mode: family_mode(),
         #[cfg(feature = "vault")]
         vault_status: {
             if let Some(ref vault) = gw.vault {
@@ -685,6 +688,12 @@ struct IndexHtmlTemplate<'a> {
     share_image_url: &'a str,
     share_image_alt: &'a str,
     routes: &'a SpaRoutes,
+    family_mode: bool,
+}
+
+/// Behind the Vesta front door every instance gets the family UI.
+pub(crate) fn family_mode() -> bool {
+    moltis_auth::front_door::enabled()
 }
 
 #[derive(Template)]
@@ -928,6 +937,7 @@ pub(crate) async fn render_spa_template(
                 share_image_url: SHARE_IMAGE_URL,
                 share_image_alt: &share_meta.image_alt,
                 routes: &SPA_ROUTES,
+                family_mode: gon.family_mode,
             };
             match template.render() {
                 Ok(html) => html,

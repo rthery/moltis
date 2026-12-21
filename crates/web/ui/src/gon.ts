@@ -25,6 +25,11 @@ export function get<K extends GonKey>(key: K): GonData[K] | null {
 	return (gon[key] as GonData[K]) ?? null;
 }
 
+/** Vesta family UI: chats and a few settings pages only. */
+export function familyMode(): boolean {
+	return gon.family_mode === true;
+}
+
 export function set<K extends GonKey>(key: K, value: GonData[K] | null): void {
 	(gon as Record<string, unknown>)[key] = value;
 	notify(key, value as GonData[K]);

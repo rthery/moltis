@@ -18,6 +18,7 @@ import {
 } from "../chat-ui";
 import { ChannelBoundBanner } from "../components/ChannelBoundBanner";
 import { SessionHeader } from "../components/SessionHeader";
+import * as gon from "../gon";
 import { formatTokens, sendRpc } from "../helpers";
 import { initMediaDrop, teardownMediaDrop } from "../media-drop";
 import { bindModelComboEvents, fetchModels, modelDisplayLabel, modelTitle } from "../models";
@@ -633,6 +634,7 @@ function handleChatCopy(e: ClipboardEvent): void {
 // ── Session header controls ──────────────────────────────────
 
 function mountSessionHeaderControls(): void {
+	const family = gon.familyMode();
 	const sessionNameMount = S.$("sessionNameMount");
 	if (sessionNameMount) {
 		render(
@@ -654,6 +656,7 @@ function mountSessionHeaderControls(): void {
 	if (headerToolbarMount) {
 		render(
 			<SessionHeader
+				showSelectors={!gon.familyMode()}
 				showName={false}
 				showFork={false}
 				showShare={false}
@@ -671,7 +674,10 @@ function mountSessionHeaderControls(): void {
 			<SessionHeader
 				showSelectors={false}
 				showName={false}
-				showSaveMarkdown={true}
+				showSaveMarkdown={!family}
+				showFork={!family}
+				showShare={!family}
+				showClear={!family}
 				showStop={false}
 				actionButtonClass={
 					"text-xs border border-[var(--border)] px-2 py-1 rounded-md transition-colors cursor-pointer bg-transparent font-[var(--font-body)] text-[var(--muted)]"

@@ -257,6 +257,8 @@ export interface GonData {
 	webhooks: unknown[];
 	webhook_profiles: unknown[];
 	auth_has_password: boolean;
+	/** Vesta family UI, set behind the front door. */
+	family_mode: boolean;
 	vault_status?: VaultStatus;
 }
 

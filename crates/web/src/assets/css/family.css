@@ -1,0 +1,11 @@
+/* Vesta family mode (PEN-218): chrome a family member does not use. */
+html[data-family] #memoryInfo,
+html[data-family] #statusText,
+html[data-family] #commandPaletteBtn,
+html[data-family] .header-actions a,
+html[data-family] #branchBanner,
+html[data-family] #updateBanner,
+html[data-family] #sessionTabBar,
+html[data-family] #projectSelectWrapper {
+	display: none !important;
+}
