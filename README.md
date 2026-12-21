@@ -1,3 +1,10 @@
+> **Vesta fork** (`rthery/moltis`, branch `vesta`). Moltis as the per-user engine of
+> Vesta, the Penates family assistant (Lific PEN-DOC-20). Build with
+> `scripts/build-vesta.sh`. Rules: upstream releases are taken on purpose, never
+> continuously: rebase `vesta` onto a release tag (`git rebase --onto <new-tag> <old-tag>
+> vesta`), then rebuild and rerun the fork's tests. Each fork patch stays one commit,
+> named `vesta: ...`, small enough to rebase by hand.
+
 <div align="center">
 
 <a href="https://moltis.org"><img src="https://raw.githubusercontent.com/moltis-org/moltis/main/website/favicon.svg" alt="Moltis" width="64"></a>
