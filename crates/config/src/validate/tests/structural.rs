@@ -81,6 +81,10 @@ label = "Find your photos"
 glyph = "visum"
 description = "By date, place or person."
 colour = "red"
+
+[[family.providers]]
+name = "custom-macbook"
+label = "the MacBook"
 "#;
     let result = validate_toml_str(toml);
     let unknown: Vec<_> = result

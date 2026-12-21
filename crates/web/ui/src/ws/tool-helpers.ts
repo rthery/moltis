@@ -9,6 +9,8 @@ import {
 	smartScrollToBottom,
 	stripChannelPrefix,
 } from "../chat-ui";
+import { prependFamilyProviderNote } from "../family";
+import { familyMode } from "../gon";
 import {
 	formatAssistantTokenUsage,
 	formatTokenSpeed,
@@ -296,7 +298,7 @@ export function resolveFinalMessageEl(p: ChatPayload): HTMLElement | null {
 // ── Final footer ──────────────────────────────────────────────
 
 function createFinalModelFooter(p: ChatPayload): HTMLElement | null {
-	if (!p.model) return null;
+	if (!p.model || familyMode()) return null;
 	const footer = document.createElement("div");
 	footer.className = "msg-model-footer";
 	let footerText = p.provider ? `${p.provider} / ${p.model}` : p.model;
@@ -328,6 +330,7 @@ function createFinalModelFooter(p: ChatPayload): HTMLElement | null {
 
 export function appendFinalFooter(msgEl: HTMLElement | null, p: ChatPayload, eventSession: string): void {
 	if (!msgEl) return;
+	prependFamilyProviderNote(msgEl, p.provider);
 	const footer = createFinalModelFooter(p);
 	if (footer) msgEl.appendChild(footer);
 

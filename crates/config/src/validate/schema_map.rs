@@ -727,6 +727,13 @@ pub(super) fn build_schema_map() -> KnownKeys {
                         ("description", Leaf),
                     ])))),
                 ),
+                (
+                    "providers",
+                    Array(Box::new(Struct(HashMap::from([
+                        ("name", Leaf),
+                        ("label", Leaf),
+                    ])))),
+                ),
             ])),
         ),
         (

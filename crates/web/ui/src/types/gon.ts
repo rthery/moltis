@@ -259,7 +259,7 @@ export interface GonData {
 	auth_has_password: boolean;
 	/** Vesta family UI, set behind the front door. */
 	family_mode: boolean;
-	family_welcome?: FamilyWelcome;
+	family?: FamilyGon;
 	vault_status?: VaultStatus;
 }
 
@@ -274,8 +274,14 @@ export interface FamilyService {
 	connected: boolean;
 }
 
-export interface FamilyWelcome {
+export interface FamilyProvider {
+	name: string;
+	label: string;
+}
+
+export interface FamilyGon {
 	intro: string | null;
 	suggestions: string[];
 	services: FamilyService[];
+	providers: FamilyProvider[];
 }

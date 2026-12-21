@@ -382,6 +382,14 @@ pub struct MoltisConfig {
 /// label = "Find your photos"
 /// glyph = "visum"
 /// description = "By date, place or person."
+///
+/// [[family.providers]]
+/// name = "custom-splash"
+/// label = "Flamma"
+///
+/// [[family.providers]]
+/// name = "custom-macbook"
+/// label = "the MacBook"
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -389,13 +397,26 @@ pub struct FamilyConfig {
     pub intro: Option<String>,
     pub suggestions: Vec<String>,
     pub services: Vec<FamilyService>,
+    /// The first is the default; replies from the others name their provider.
+    pub providers: Vec<FamilyProvider>,
 }
 
 impl FamilyConfig {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.intro.is_none() && self.suggestions.is_empty() && self.services.is_empty()
+        self.intro.is_none()
+            && self.suggestions.is_empty()
+            && self.services.is_empty()
+            && self.providers.is_empty()
     }
+}
+
+/// `name` is the `[providers.<name>]` key; `label` reads inside a sentence.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FamilyProvider {
+    pub name: String,
+    pub label: String,
 }
 
 /// One capability row; `mcp` names its `[mcp.servers]` entry, if any.

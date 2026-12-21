@@ -14,6 +14,7 @@ import {
 	updateTokenBar,
 } from "../chat-ui";
 import { highlightCodeBlocks } from "../code-highlight";
+import { prependFamilyProviderNote } from "../family";
 import * as gon from "../gon";
 import {
 	formatAssistantTokenUsage,
@@ -267,7 +268,8 @@ function renderHistoryAssistantMessage(msg: AssistantMsg): HTMLElement | null {
 			appendReasoningDisclosure(el, msg.reasoning);
 		}
 	}
-	if (el && msg.model) {
+	if (el) prependFamilyProviderNote(el, msg.provider);
+	if (el && msg.model && !gon.familyMode()) {
 		const footer = createModelFooter(msg);
 		el.appendChild(footer);
 		upsertTtsProviderFooter(el, msg.tts_provider);
@@ -618,7 +620,7 @@ function fillComposer(text: string): void {
 }
 
 function showFamilyWelcome(box: HTMLElement): void {
-	const welcome = gon.get("family_welcome");
+	const welcome = gon.get("family");
 	const botName = gon.get("identity")?.name || "Vesta";
 	const card = document.createElement("div");
 	card.id = "welcomeCard";

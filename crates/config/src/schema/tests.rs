@@ -1461,6 +1461,14 @@ description = "By date, place or person."
 
 [[family.services]]
 label = "Music"
+
+[[family.providers]]
+name = "custom-splash"
+label = "Flamma"
+
+[[family.providers]]
+name = "custom-macbook"
+label = "the MacBook"
 "#,
     )
     .unwrap();
@@ -1469,6 +1477,8 @@ label = "Music"
     assert_eq!(config.family.services[0].mcp.as_deref(), Some("visum"));
     assert_eq!(config.family.services[1].mcp, None);
     assert_eq!(config.family.services[1].label, "Music");
+    assert_eq!(config.family.providers[1].name, "custom-macbook");
+    assert_eq!(config.family.providers[1].label, "the MacBook");
 
     let serialized = toml::to_string(&MoltisConfig::default()).unwrap();
     assert!(!serialized.contains("[family]"));

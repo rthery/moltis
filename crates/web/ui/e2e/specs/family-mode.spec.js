@@ -1,4 +1,5 @@
 const { expect, test } = require("../base-test");
+const { expectRpcOk, waitForWsConnected } = require("../helpers");
 
 test.describe("Family mode (Vesta front door)", () => {
 	test("hidden pages redirect to the chat", async ({ page }) => {
@@ -84,5 +85,48 @@ test.describe("Family mode (Vesta front door)", () => {
 		await page.locator(".family-chip", { hasText: "Photos from last Christmas" }).click();
 		await expect(page.locator("#chatInput")).toHaveValue("Photos from last Christmas");
 		await expect(page.locator("#chatInput")).toBeFocused();
+	});
+
+	test("composer has no model picker or context bar", async ({ page }) => {
+		await page.goto("/chats/main");
+		await expect(page.locator("#chatInput")).toBeVisible();
+		await expect(page.locator("#modelCombo")).toBeHidden();
+		await expect(page.locator("#reasoningCombo")).toBeHidden();
+		await expect(page.locator("#tokenBar")).toBeHidden();
+	});
+
+	test("replies show no metadata, a second provider gets a status line", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "chat.clear", {});
+		const reply = (provider, text, messageIndex) =>
+			expectRpcOk(page, "system-event", {
+				event: "chat",
+				payload: {
+					sessionKey: "main",
+					state: "final",
+					text,
+					messageIndex,
+					model: "qwen",
+					provider,
+					inputTokens: 100,
+					outputTokens: 40,
+					durationMs: 2000,
+				},
+			});
+
+		await reply("custom-splash", "from flamma", 999801);
+		const first = page.locator("#messages .msg.assistant").last();
+		await expect(first).toContainText("from flamma");
+		await expect(first.locator(".msg-model-footer")).toBeHidden();
+		await expect(first).not.toContainText("tok/s");
+		await expect(first.locator(".msg-provider-note")).toHaveCount(0);
+
+		await reply("custom-macbook", "from the macbook", 999802);
+		const second = page.locator("#messages .msg.assistant").last();
+		await expect(second).toContainText("from the macbook");
+		await expect(second.locator(".msg-provider-note")).toHaveText("Using the MacBook for this one");
+		await expect(second.locator(":scope > :first-child")).toHaveClass(/msg-provider-note/);
+		await expect(second).not.toContainText("custom-macbook");
 	});
 });

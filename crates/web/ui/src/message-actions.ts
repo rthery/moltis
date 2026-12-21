@@ -242,6 +242,7 @@ function extractPlainText(messageEl: HTMLElement): string {
 	const clone = messageEl.cloneNode(true) as HTMLElement;
 	for (const sel of [
 		".msg-model-footer",
+		".msg-provider-note",
 		".msg-action-bar",
 		".msg-reasoning",
 		".msg-voice-player-slot",

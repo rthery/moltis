@@ -224,5 +224,6 @@ export default {
 		intro: "I'm {{name}}, the family assistant.",
 		connected: "Connected",
 		suggestions: "Suggestions",
+		usingProvider: "Using {{name}} for this one",
 	},
 };

@@ -102,17 +102,18 @@ pub(crate) struct GonData {
     /// Vesta family UI: set when the instance runs behind the front door.
     family_mode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    family_welcome: Option<FamilyWelcome>,
+    family: Option<FamilyGon>,
     #[cfg(feature = "vault")]
     vault_status: String,
 }
 
 /// `[family]` config resolved against the running MCP servers.
 #[derive(serde::Serialize)]
-struct FamilyWelcome {
+struct FamilyGon {
     intro: Option<String>,
     suggestions: Vec<String>,
     services: Vec<FamilyServiceGon>,
+    providers: Vec<moltis_config::schema::FamilyProvider>,
 }
 
 #[derive(serde::Serialize)]
@@ -127,7 +128,7 @@ struct FamilyServiceGon {
 
 const FAMILY_SUGGESTIONS_MAX: usize = 3;
 
-async fn build_family_welcome(gw: &GatewayState) -> FamilyWelcome {
+async fn build_family_gon(gw: &GatewayState) -> FamilyGon {
     let family = &gw.config.family;
     let statuses = gw.services.mcp.list().await.unwrap_or_default();
     let status_of = |name: &str| {
@@ -158,7 +159,7 @@ async fn build_family_welcome(gw: &GatewayState) -> FamilyWelcome {
             }
         })
         .collect();
-    FamilyWelcome {
+    FamilyGon {
         intro: family.intro.clone(),
         suggestions: family
             .suggestions
@@ -167,6 +168,7 @@ async fn build_family_welcome(gw: &GatewayState) -> FamilyWelcome {
             .cloned()
             .collect(),
         services,
+        providers: family.providers.clone(),
     }
 }
 
@@ -666,8 +668,8 @@ pub(crate) async fn build_gon_data(gw: &GatewayState) -> GonData {
             None => false,
         },
         family_mode: family_mode(),
-        family_welcome: if family_mode() {
-            Some(build_family_welcome(gw).await)
+        family: if family_mode() {
+            Some(build_family_gon(gw).await)
         } else {
             None
         },

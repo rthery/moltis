@@ -11,7 +11,11 @@ html[data-family] #sandboxToggle,
 html[data-family] #sandboxImageBtn,
 html[data-family] #mcpToggleBtn,
 html[data-family] #debugPanelBtn,
-html[data-family] #fullContextBtn {
+html[data-family] #fullContextBtn,
+html[data-family] #modelCombo,
+html[data-family] #reasoningCombo,
+html[data-family] #tokenBar,
+html[data-family] .msg-model-footer {
 	display: none !important;
 }
 
@@ -311,4 +315,13 @@ html[data-family] .chat-messages-empty > .family-welcome {
 		padding: 8px 14px;
 		text-align: left;
 	}
+}
+
+/* Reply from a provider other than the default (PEN-222). */
+.msg-provider-note {
+	margin-bottom: 8px;
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 500;
 }

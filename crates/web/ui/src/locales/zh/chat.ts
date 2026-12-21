@@ -222,5 +222,6 @@ export default {
 		intro: "我是 {{name}}，家庭助手。",
 		connected: "已连接",
 		suggestions: "建议",
+		usingProvider: "这次由 {{name}} 回答",
 	},
 };

@@ -27,6 +27,14 @@ mcp = "odeum"
 label = "Music"
 glyph = "odeum"
 description = "Coming with Odeum."
+
+[[family.providers]]
+name = "custom-splash"
+label = "Flamma"
+
+[[family.providers]]
+name = "custom-macbook"
+label = "the MacBook"
 EOF
 export MOLTIS_E2E_CONFIG_TOML="${CONFIG_TOML}"
 export MOLTIS_E2E_PORT="${MOLTIS_E2E_FAMILY_PORT}"
