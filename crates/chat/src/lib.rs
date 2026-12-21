@@ -1,4 +1,5 @@
 mod agent_loop;
+mod calendar;
 pub(crate) mod channel_acks;
 mod channel_compaction;
 mod channel_feedback;

@@ -249,21 +249,25 @@ pub fn prepend_datetime_to_user_content(
 pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) -> Option<String> {
     let runtime = runtime_context?;
 
-    if let Some(time) = runtime
+    let message = if let Some(time) = runtime
         .host
         .time
         .as_deref()
         .filter(|value| !value.is_empty())
     {
-        return Some(format!("The current user datetime is {time}."));
-    }
-
-    runtime
-        .host
-        .today
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .map(|today| format!("The current user date is {today}."))
+        format!("The current user datetime is {time}.")
+    } else {
+        runtime
+            .host
+            .today
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(|today| format!("The current user date is {today}."))?
+    };
+    Some(match runtime.host.calendar.as_deref() {
+        Some(calendar) if !calendar.is_empty() => format!("{message}\n{calendar}"),
+        _ => message,
+    })
 }
 
 fn build_system_prompt_full(

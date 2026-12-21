@@ -20,10 +20,10 @@ use {
 use crate::{
     runtime::ChatRuntime,
     types::{
-        PromptMemoryStatus, PromptPersona, default_user_prompt_timezone, detect_host_sudo_access,
-        detect_runtime_shell, memory_style_allows_prompt, normalized_iana_timezone,
-        prompt_now_for_timezone_at, prompt_sandbox_no_network_state, prompt_today_for_timezone_at,
-        refresh_runtime_prompt_time, server_prompt_timezone,
+        PromptMemoryStatus, PromptPersona, calendar_for, default_user_prompt_timezone,
+        detect_host_sudo_access, detect_runtime_shell, memory_style_allows_prompt,
+        normalized_iana_timezone, prompt_now_for_timezone_at, prompt_sandbox_no_network_state,
+        prompt_today_for_timezone_at, refresh_runtime_prompt_time, server_prompt_timezone,
     },
 };
 
@@ -495,6 +495,10 @@ pub(crate) async fn build_prompt_runtime_context(
         shell: detect_runtime_shell(),
         time: Some(prompt_now_for_timezone_at(now, timezone.as_deref())),
         today: Some(prompt_today_for_timezone_at(now, timezone.as_deref())),
+        calendar: config
+            .chat
+            .date_calendar
+            .then(|| calendar_for(now, timezone.as_deref())),
         provider: Some(provider.name().to_string()),
         model: Some(provider.id().to_string()),
         session_key: Some(session_key.to_string()),

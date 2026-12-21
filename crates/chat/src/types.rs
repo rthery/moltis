@@ -1238,6 +1238,21 @@ pub(crate) fn refresh_runtime_prompt_time(
     let now = chrono::Utc::now();
     host.time = Some(prompt_now_for_timezone_at(now, host.timezone.as_deref()));
     host.today = Some(prompt_today_for_timezone_at(now, host.timezone.as_deref()));
+    if host.calendar.is_some() {
+        host.calendar = Some(calendar_for(now, host.timezone.as_deref()));
+    }
+}
+
+/// [`crate::calendar::calendar_block`] for today in `timezone`.
+pub(crate) fn calendar_for(now: chrono::DateTime<chrono::Utc>, timezone: Option<&str>) -> String {
+    let today = timezone
+        .map(str::trim)
+        .and_then(|name| name.parse::<chrono_tz::Tz>().ok())
+        .map_or_else(
+            || now.with_timezone(&chrono::Local).date_naive(),
+            |tz| now.with_timezone(&tz).date_naive(),
+        );
+    crate::calendar::calendar_block(today)
 }
 
 pub fn memory_write_mode_allows_save(mode: AgentMemoryWriteMode) -> bool {

@@ -349,6 +349,7 @@ fn test_runtime_context_injected_when_provided() {
             shell: Some("zsh".into()),
             time: Some("2026-02-17 16:18:00 CET".into()),
             today: Some("2026-02-17".into()),
+            calendar: None,
             provider: Some("openai".into()),
             model: Some("gpt-5".into()),
             session_key: Some("main".into()),
@@ -1049,6 +1050,28 @@ fn test_runtime_datetime_message_returns_time_when_present() {
     assert_eq!(
         msg.as_deref(),
         Some("The current user datetime is 2026-02-17 16:18:00 CET.")
+    );
+}
+
+#[test]
+fn test_runtime_datetime_message_appends_the_calendar() {
+    let runtime = PromptRuntimeContext {
+        host: PromptHostRuntimeContext {
+            today: Some("2026-12-21".into()),
+            calendar: Some("Calendar: last summer 2026-06-21 to 2026-09-22".into()),
+            ..Default::default()
+        },
+        sandbox: None,
+        nodes: None,
+        mode: None,
+    };
+
+    let msg = runtime_datetime_message(Some(&runtime));
+    assert_eq!(
+        msg.as_deref(),
+        Some(
+            "The current user date is 2026-12-21.\nCalendar: last summer 2026-06-21 to 2026-09-22"
+        )
     );
 }
 

@@ -28,6 +28,10 @@ pub struct ChatConfig {
     /// external-agent context snapshots. Failures are logged and ignored.
     #[serde(default)]
     pub context_command: Option<String>,
+    /// Give the model explicit ranges for relative dates (last week, last
+    /// summer) with today's date on every turn.
+    #[serde(default)]
+    pub date_calendar: bool,
     /// Preferred model IDs to show first in selectors (full or raw model IDs).
     pub priority_models: Vec<String>,
     /// Legacy model allowlist. Kept for backward compatibility.
@@ -65,6 +69,7 @@ impl Default for ChatConfig {
             prompt_memory_mode: default_prompt_memory_mode(),
             workspace_file_max_chars: default_workspace_file_max_chars(),
             context_command: None,
+            date_calendar: false,
             priority_models: Vec::new(),
             allowed_models: Vec::new(),
             compaction: CompactionConfig::default(),

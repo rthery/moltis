@@ -44,6 +44,8 @@ pub struct PromptHostRuntimeContext {
     pub shell: Option<String>,
     pub time: Option<String>,
     pub today: Option<String>,
+    /// Explicit ranges for relative dates, given with today's date when enabled.
+    pub calendar: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub session_key: Option<String>,

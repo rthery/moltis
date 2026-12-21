@@ -411,6 +411,7 @@ pub(super) fn build_schema_map() -> KnownKeys {
                 ("prompt_memory_mode", Leaf),
                 ("workspace_file_max_chars", Leaf),
                 ("context_command", Leaf),
+                ("date_calendar", Leaf),
                 ("priority_models", Leaf),
                 ("allowed_models", Leaf),
                 (
