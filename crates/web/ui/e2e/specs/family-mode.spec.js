@@ -60,4 +60,29 @@ test.describe("Family mode (Vesta front door)", () => {
 		expect(cookie?.value).toMatch(/^theme=dark&lang=/);
 		expect(await page.evaluate(() => localStorage.getItem("moltis-theme"))).toBeNull();
 	});
+
+	test("welcome renders the family config", async ({ page }) => {
+		await page.goto("/chats/main");
+		const card = page.locator("#welcomeCard.family-welcome");
+		await expect(card).toBeVisible();
+		await expect(card.locator(".family-welcome-title")).toHaveText(/^Good (morning|afternoon|evening) e2e-user$/);
+		await expect(card.locator(".family-welcome-intro")).toHaveText("I'm Vesta, the family assistant. I run at home.");
+		const rows = card.locator(".family-service");
+		await expect(rows).toHaveCount(2);
+		await expect(rows.nth(0)).not.toHaveClass(/is-off/);
+		await expect(rows.nth(0).locator("use")).toHaveAttribute("href", "#fg-bookmark");
+		await expect(rows.nth(1)).toHaveClass(/is-off/);
+		await expect(rows.nth(1)).toContainText("Coming with Odeum.");
+		await expect(card.locator(".family-chip")).toHaveCount(3);
+		await expect(card).not.toContainText("Hatch a new agent");
+		await expect(card).not.toContainText("sandbox");
+		await expect(page.locator("[data-welcome-agents]")).toHaveCount(0);
+	});
+
+	test("a suggestion chip fills the composer", async ({ page }) => {
+		await page.goto("/chats/main");
+		await page.locator(".family-chip", { hasText: "Photos from last Christmas" }).click();
+		await expect(page.locator("#chatInput")).toHaveValue("Photos from last Christmas");
+		await expect(page.locator("#chatInput")).toBeFocused();
+	});
 });

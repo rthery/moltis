@@ -714,6 +714,22 @@ pub(super) fn build_schema_map() -> KnownKeys {
             ])),
         ),
         (
+            "family",
+            Struct(HashMap::from([
+                ("intro", Leaf),
+                ("suggestions", Array(Box::new(Leaf))),
+                (
+                    "services",
+                    Array(Box::new(Struct(HashMap::from([
+                        ("mcp", Leaf),
+                        ("label", Leaf),
+                        ("glyph", Leaf),
+                        ("description", Leaf),
+                    ])))),
+                ),
+            ])),
+        ),
+        (
             "home_assistant",
             Struct(HashMap::from([
                 ("enabled", Leaf),

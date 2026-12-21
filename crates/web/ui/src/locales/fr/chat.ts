@@ -217,4 +217,13 @@ export default {
 	queuedMessages: {
 		cancelAllTooltip: "Cancel all queued",
 	},
+	// ── Family welcome (Vesta) ───────────────────────────────
+	family: {
+		greetingMorning: "Bonjour {{name}}",
+		greetingAfternoon: "Bonjour {{name}}",
+		greetingEvening: "Bonsoir {{name}}",
+		intro: "Je suis {{name}}, l'assistant de la famille.",
+		connected: "Connecté",
+		suggestions: "Suggestions",
+	},
 };

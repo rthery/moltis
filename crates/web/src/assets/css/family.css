@@ -166,3 +166,149 @@ html[data-family] :is(a, button, [role="button"], input[type="checkbox"]):focus-
 	outline: 2px solid var(--text);
 	outline-offset: 2px;
 }
+
+/* Family welcome (PEN-221), board "First run". */
+html[data-family] .chat-messages-empty > .family-welcome {
+	align-self: center;
+	margin: auto 0;
+}
+
+.family-welcome {
+	width: 100%;
+	max-width: 760px;
+	padding: 24px;
+	text-align: left;
+	color: var(--text);
+}
+
+.family-welcome :is(.family-welcome-glyph, .family-glyph, .family-glyph-xs) {
+	display: block;
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.family-welcome-glyph {
+	width: 40px;
+	height: 40px;
+	stroke-width: 1.5 !important;
+}
+
+.family-glyph {
+	width: 24px;
+	height: 24px;
+}
+
+.family-glyph-xs {
+	width: 16px;
+	height: 16px;
+}
+
+.family-welcome-title {
+	margin: 16px 0 0;
+	font-size: 32px;
+	line-height: 40px;
+	font-weight: 700;
+}
+
+.family-welcome-intro {
+	margin: 8px 0 32px;
+	max-width: 560px;
+	color: var(--muted);
+	font-size: 16px;
+	line-height: 24px;
+}
+
+.family-services {
+	border: 1px solid var(--border);
+	border-radius: 16px;
+}
+
+.family-service {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	padding: 16px;
+	min-height: 64px;
+}
+
+.family-service + .family-service {
+	border-top: 1px solid var(--border);
+}
+
+.family-service-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.family-service-label {
+	font-size: 14px;
+	line-height: 20px;
+	font-weight: 500;
+}
+
+.family-service-desc,
+.family-service-badge {
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 500;
+}
+
+.family-service.is-off .family-service-label {
+	color: var(--muted);
+}
+
+.family-service-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+}
+
+.family-suggestions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 24px;
+}
+
+.family-chip {
+	height: 36px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 9999px;
+	background: var(--surface2);
+	color: var(--text);
+	font: 500 14px/20px var(--font-body);
+	cursor: pointer;
+}
+
+.family-chip:hover {
+	background: var(--accent-subtle);
+}
+
+@media (max-width: 639.98px) {
+	.family-welcome {
+		padding: 16px;
+	}
+
+	.family-welcome-title {
+		font-size: 24px;
+		line-height: 32px;
+	}
+
+	.family-welcome-intro {
+		margin-bottom: 24px;
+	}
+
+	.family-chip {
+		height: auto;
+		min-height: 36px;
+		padding: 8px 14px;
+		text-align: left;
+	}
+}

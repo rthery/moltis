@@ -259,8 +259,23 @@ export interface GonData {
 	auth_has_password: boolean;
 	/** Vesta family UI, set behind the front door. */
 	family_mode: boolean;
+	family_welcome?: FamilyWelcome;
 	vault_status?: VaultStatus;
 }
 
 /** Key of GonData for use with get/set/onChange. */
 export type GonKey = keyof GonData;
+
+export interface FamilyService {
+	label: string;
+	glyph: string | null;
+	description: string | null;
+	available: boolean;
+	connected: boolean;
+}
+
+export interface FamilyWelcome {
+	intro: string | null;
+	suggestions: string[];
+	services: FamilyService[];
+}

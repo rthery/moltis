@@ -11,6 +11,24 @@ SECRET_FILE="${REPO_ROOT}/target/e2e-family.secret"
 mkdir -p "${REPO_ROOT}/target"
 printf '%s' "${MOLTIS_E2E_FAMILY_SECRET}" > "${SECRET_FILE}"
 
+CONFIG_TOML="${REPO_ROOT}/target/e2e-family.toml"
+cat > "${CONFIG_TOML}" <<'EOF'
+[family]
+intro = "I'm Vesta, the family assistant. I run at home."
+suggestions = ["Photos from last Christmas", "Remember that Lea is allergic to nuts", "My beach photos", "A fourth one"]
+
+[[family.services]]
+label = "Remember what you tell me"
+glyph = "bookmark"
+description = "Only when you say so."
+
+[[family.services]]
+mcp = "odeum"
+label = "Music"
+glyph = "odeum"
+description = "Coming with Odeum."
+EOF
+export MOLTIS_E2E_CONFIG_TOML="${CONFIG_TOML}"
 export MOLTIS_E2E_PORT="${MOLTIS_E2E_FAMILY_PORT}"
 export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-family"
 export MOLTIS_FRONT_DOOR_OWNER="${MOLTIS_E2E_FAMILY_OWNER}"

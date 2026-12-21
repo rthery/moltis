@@ -101,8 +101,73 @@ pub(crate) struct GonData {
     auth_has_password: bool,
     /// Vesta family UI: set when the instance runs behind the front door.
     family_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    family_welcome: Option<FamilyWelcome>,
     #[cfg(feature = "vault")]
     vault_status: String,
+}
+
+/// `[family]` config resolved against the running MCP servers.
+#[derive(serde::Serialize)]
+struct FamilyWelcome {
+    intro: Option<String>,
+    suggestions: Vec<String>,
+    services: Vec<FamilyServiceGon>,
+}
+
+#[derive(serde::Serialize)]
+struct FamilyServiceGon {
+    label: String,
+    glyph: Option<String>,
+    description: Option<String>,
+    /// Built in, or its MCP server is configured and enabled.
+    available: bool,
+    connected: bool,
+}
+
+const FAMILY_SUGGESTIONS_MAX: usize = 3;
+
+async fn build_family_welcome(gw: &GatewayState) -> FamilyWelcome {
+    let family = &gw.config.family;
+    let statuses = gw.services.mcp.list().await.unwrap_or_default();
+    let status_of = |name: &str| {
+        statuses
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|s| s.get("name").and_then(|n| n.as_str()) == Some(name))
+    };
+    let services = family
+        .services
+        .iter()
+        .map(|svc| {
+            let (available, connected) = match svc.mcp.as_deref() {
+                None => (true, false),
+                Some(name) => status_of(name).map_or((false, false), |s| {
+                    let enabled = s.get("enabled").and_then(|e| e.as_bool()) == Some(true);
+                    let running = s.get("state").and_then(|e| e.as_str()) == Some("running");
+                    (enabled, enabled && running)
+                }),
+            };
+            FamilyServiceGon {
+                label: svc.label.clone(),
+                glyph: svc.glyph.clone(),
+                description: svc.description.clone(),
+                available,
+                connected,
+            }
+        })
+        .collect();
+    FamilyWelcome {
+        intro: family.intro.clone(),
+        suggestions: family
+            .suggestions
+            .iter()
+            .take(FAMILY_SUGGESTIONS_MAX)
+            .cloned()
+            .collect(),
+        services,
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -601,6 +666,11 @@ pub(crate) async fn build_gon_data(gw: &GatewayState) -> GonData {
             None => false,
         },
         family_mode: family_mode(),
+        family_welcome: if family_mode() {
+            Some(build_family_welcome(gw).await)
+        } else {
+            None
+        },
         #[cfg(feature = "vault")]
         vault_status: {
             if let Some(ref vault) = gw.vault {

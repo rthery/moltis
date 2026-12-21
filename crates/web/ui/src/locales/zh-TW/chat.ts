@@ -214,4 +214,13 @@ export default {
 	queuedMessages: {
 		cancelAllTooltip: "取消所有排入佇列的訊息",
 	},
+	// ── Family welcome (Vesta) ───────────────────────────────
+	family: {
+		greetingMorning: "早安 {{name}}",
+		greetingAfternoon: "午安 {{name}}",
+		greetingEvening: "晚安 {{name}}",
+		intro: "我是 {{name}}，家庭助理。",
+		connected: "已連線",
+		suggestions: "建議",
+	},
 };

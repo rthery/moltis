@@ -27,6 +27,7 @@ import {
 	tokenSpeedTone,
 	toolCallSummary,
 } from "../helpers";
+import { t } from "../i18n";
 import { appendMessageActions } from "../message-actions";
 import { upsertTtsProviderFooter } from "../message-voice";
 import { navigate } from "../router";
@@ -35,6 +36,7 @@ import * as S from "../state";
 import { modelStore } from "../stores/model-store";
 import { sessionStore } from "../stores/session-store";
 import type { HistoryMessage } from "../types";
+import type { FamilyService } from "../types/gon";
 
 import { computeHistoryTailIndex, ensureHistoryScrollBinding, syncHistoryState } from "./session-history";
 
@@ -558,9 +560,117 @@ function hasChatBackend(): boolean {
 	return modelStore.models.value.length > 0 || hasInstalledExternalAgent();
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function familyGlyph(name: string | null, className: string): SVGSVGElement {
+	const safe = name && /^[a-z0-9-]+$/.test(name) && document.getElementById(`fg-${name}`) ? name : "plug";
+	const svg = document.createElementNS(SVG_NS, "svg");
+	svg.setAttribute("class", className);
+	svg.setAttribute("aria-hidden", "true");
+	const use = document.createElementNS(SVG_NS, "use");
+	use.setAttribute("href", `#fg-${safe}`);
+	svg.appendChild(use);
+	return svg;
+}
+
+function familyGreeting(): string {
+	const userName = gon.get("identity")?.user_name?.trim() || "";
+	const name = userName.split(/\s+/)[0] || "";
+	const hour = new Date().getHours();
+	const key =
+		hour >= 5 && hour < 12 ? "greetingMorning" : hour >= 12 && hour < 18 ? "greetingAfternoon" : "greetingEvening";
+	return t(`chat:family.${key}`, { name }).trim();
+}
+
+function familyServiceRow(svc: FamilyService): HTMLElement {
+	const row = document.createElement("div");
+	row.className = svc.available ? "family-service" : "family-service is-off";
+	row.appendChild(familyGlyph(svc.glyph, "family-glyph"));
+	const text = document.createElement("div");
+	text.className = "family-service-text";
+	const label = document.createElement("div");
+	label.className = "family-service-label";
+	label.textContent = svc.label;
+	text.appendChild(label);
+	if (svc.description) {
+		const desc = document.createElement("div");
+		desc.className = "family-service-desc";
+		desc.textContent = svc.description;
+		text.appendChild(desc);
+	}
+	row.appendChild(text);
+	if (svc.connected) {
+		const badge = document.createElement("span");
+		badge.className = "family-service-badge";
+		badge.appendChild(familyGlyph("check", "family-glyph-xs"));
+		badge.append(t("chat:family.connected"));
+		row.appendChild(badge);
+	}
+	return row;
+}
+
+function fillComposer(text: string): void {
+	const input = S.chatInput as HTMLTextAreaElement | null;
+	if (!input) return;
+	input.value = text;
+	input.dispatchEvent(new Event("input", { bubbles: true }));
+	input.focus();
+}
+
+function showFamilyWelcome(box: HTMLElement): void {
+	const welcome = gon.get("family_welcome");
+	const botName = gon.get("identity")?.name || "Vesta";
+	const card = document.createElement("div");
+	card.id = "welcomeCard";
+	card.className = "family-welcome";
+	card.appendChild(familyGlyph("vesta", "family-welcome-glyph"));
+
+	const title = document.createElement("h2");
+	title.className = "family-welcome-title";
+	title.textContent = familyGreeting();
+	card.appendChild(title);
+
+	const intro = document.createElement("p");
+	intro.className = "family-welcome-intro";
+	intro.textContent = welcome?.intro || t("chat:family.intro", { name: botName });
+	card.appendChild(intro);
+
+	const services = welcome?.services || [];
+	if (services.length > 0) {
+		const list = document.createElement("div");
+		list.className = "family-services";
+		for (const svc of services) list.appendChild(familyServiceRow(svc));
+		card.appendChild(list);
+	}
+
+	const suggestions = welcome?.suggestions || [];
+	if (suggestions.length > 0) {
+		const chips = document.createElement("div");
+		chips.className = "family-suggestions";
+		chips.setAttribute("role", "group");
+		chips.setAttribute("aria-label", t("chat:family.suggestions"));
+		for (const text of suggestions) {
+			const chip = document.createElement("button");
+			chip.type = "button";
+			chip.className = "family-chip";
+			chip.textContent = text;
+			chip.addEventListener("click", () => fillComposer(text));
+			chips.appendChild(chip);
+		}
+		card.appendChild(chips);
+	}
+
+	box.appendChild(card);
+}
+
 function showWelcomeCard(): void {
 	if (!S.chatMsgBox) return;
 	S.chatMsgBox.classList.add("chat-messages-empty");
+
+	if (gon.familyMode()) {
+		showFamilyWelcome(S.chatMsgBox);
+		return;
+	}
 
 	if (!hasChatBackend()) {
 		const noProvTpl = S.$<HTMLTemplateElement>("tpl-no-providers-card");

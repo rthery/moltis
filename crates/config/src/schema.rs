@@ -365,6 +365,47 @@ pub struct MoltisConfig {
     pub env: HashMap<String, String>,
     #[serde(default)]
     pub external_agents: ExternalAgentsConfig,
+    /// Vesta family UI content, written by the front door.
+    #[serde(default, skip_serializing_if = "FamilyConfig::is_empty")]
+    pub family: FamilyConfig,
+}
+
+/// Welcome screen of the Vesta family UI.
+///
+/// ```toml
+/// [family]
+/// intro = "I'm Vesta, the family assistant."
+/// suggestions = ["Photos from last Christmas"]
+///
+/// [[family.services]]
+/// mcp = "visum"
+/// label = "Find your photos"
+/// glyph = "visum"
+/// description = "By date, place or person."
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FamilyConfig {
+    pub intro: Option<String>,
+    pub suggestions: Vec<String>,
+    pub services: Vec<FamilyService>,
+}
+
+impl FamilyConfig {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.intro.is_none() && self.suggestions.is_empty() && self.services.is_empty()
+    }
+}
+
+/// One capability row; `mcp` names its `[mcp.servers]` entry, if any.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FamilyService {
+    pub mcp: Option<String>,
+    pub label: String,
+    pub glyph: Option<String>,
+    pub description: Option<String>,
 }
 
 /// Configuration for external CLI agent integrations.

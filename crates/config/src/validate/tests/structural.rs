@@ -67,3 +67,28 @@ token_url = "https://mcp.hubspot.com/oauth/v3/token"
         result.diagnostics
     );
 }
+
+#[test]
+fn family_section_is_known() {
+    let toml = r#"
+[family]
+intro = "I'm Vesta."
+suggestions = ["Photos from last Christmas"]
+
+[[family.services]]
+mcp = "visum"
+label = "Find your photos"
+glyph = "visum"
+description = "By date, place or person."
+colour = "red"
+"#;
+    let result = validate_toml_str(toml);
+    let unknown: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.category == "unknown-field")
+        .map(|d| d.path.as_str())
+        .collect();
+    assert_eq!(unknown.len(), 1, "got: {:?}", result.diagnostics);
+    assert!(unknown[0].contains("colour"), "got: {unknown:?}");
+}

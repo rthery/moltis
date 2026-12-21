@@ -1444,3 +1444,32 @@ fn trusted_proxies_parses_from_toml_and_env() {
         TrustedProxyPolicy::Explicit(Vec::new())
     );
 }
+
+#[test]
+fn family_config_parses_and_is_omitted_when_empty() {
+    let config: MoltisConfig = toml::from_str(
+        r#"
+[family]
+intro = "I'm Vesta."
+suggestions = ["Photos from last Christmas", "Remember that"]
+
+[[family.services]]
+mcp = "visum"
+label = "Find your photos"
+glyph = "visum"
+description = "By date, place or person."
+
+[[family.services]]
+label = "Music"
+"#,
+    )
+    .unwrap();
+    assert_eq!(config.family.intro.as_deref(), Some("I'm Vesta."));
+    assert_eq!(config.family.suggestions.len(), 2);
+    assert_eq!(config.family.services[0].mcp.as_deref(), Some("visum"));
+    assert_eq!(config.family.services[1].mcp, None);
+    assert_eq!(config.family.services[1].label, "Music");
+
+    let serialized = toml::to_string(&MoltisConfig::default()).unwrap();
+    assert!(!serialized.contains("[family]"));
+}

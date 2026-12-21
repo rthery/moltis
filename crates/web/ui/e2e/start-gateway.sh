@@ -12,6 +12,10 @@ DATA_DIR="${RUNTIME_ROOT}/data"
 rm -rf "${RUNTIME_ROOT}"
 mkdir -p "${CONFIG_DIR}" "${DATA_DIR}"
 
+if [ -n "${MOLTIS_E2E_CONFIG_TOML:-}" ]; then
+	cp "${MOLTIS_E2E_CONFIG_TOML}" "${CONFIG_DIR}/moltis.toml"
+fi
+
 cat > "${DATA_DIR}/IDENTITY.md" <<'EOF'
 ---
 name: e2e-bot
