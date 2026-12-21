@@ -91,9 +91,12 @@ impl ExecApprovalService for LiveExecApprovalService {
         };
 
         let command = params.get("command").and_then(|v| v.as_str());
+        let for_session = params.get("remember").and_then(|v| v.as_str()) == Some("session");
 
-        info!(id, ?decision, "resolving approval request");
-        self.manager.resolve(id, decision, command).await;
+        info!(id, ?decision, for_session, "resolving approval request");
+        self.manager
+            .resolve_with_scope(id, decision, command, for_session)
+            .await;
 
         Ok(serde_json::json!({ "ok": true }))
     }
@@ -171,6 +174,8 @@ impl ApprovalBroadcaster for GatewayApprovalBroadcaster {
 
 /// Approval for MCP tools that are not read-only, through the same requests and prompt
 /// as exec commands (Vesta fork). The prompt shows the tool and its JSON arguments.
+/// "Allow in this chat" skips later prompts for that tool in that session, except for
+/// open-world tools, which ask every time.
 pub struct McpApprovalGate {
     manager: Arc<ApprovalManager>,
     broadcaster: Arc<dyn ApprovalBroadcaster>,
@@ -187,14 +192,25 @@ impl McpApprovalGate {
 
 #[async_trait]
 impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
-    async fn approve(
-        &self,
-        tool: &str,
-        arguments: &Value,
-        session_key: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let command = format!("{tool} {arguments}");
-        let (request_id, receiver) = self.manager.create_request(&command, session_key).await;
+    async fn approve(&self, call: moltis_mcp_agent_bridge::McpCall<'_>) -> anyhow::Result<()> {
+        let tool = call.tool;
+        let session_key = call.session_key;
+        let grant = if call.open_world {
+            None
+        } else {
+            session_key.map(|_| tool)
+        };
+        if let (Some(session), Some(grant)) = (session_key, grant)
+            && self.manager.has_session_grant(session, grant).await
+        {
+            info!(tool, "MCP call allowed for this chat");
+            return Ok(());
+        }
+        let command = format!("{tool} {}", call.arguments);
+        let (request_id, receiver) = self
+            .manager
+            .create_request_with_grant(&command, session_key, grant)
+            .await;
         if let Err(error) = self
             .broadcaster
             .broadcast_request(&request_id, &command, session_key)
@@ -286,7 +302,12 @@ mod tests {
         let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));
         let svc = LiveExecApprovalService::new(Arc::clone(&mgr));
         let args = serde_json::json!({"name": "Vacances"});
-        let call = gate.approve("mcp__visum__album_create", &args, Some("session:a"));
+        let call = gate.approve(moltis_mcp_agent_bridge::McpCall {
+            tool: "mcp__visum__album_create",
+            arguments: &args,
+            session_key: Some("session:a"),
+            open_world: false,
+        });
         let answer = async {
             // The call waits until the user answers the pending request.
             let request = loop {
@@ -305,6 +326,66 @@ mod tests {
         };
         let (result, ()) = tokio::join!(call, answer);
         result
+    }
+
+    /// Calls `tool` in `session:a`; answers its prompt, if one comes, with `answer`.
+    /// Returns whether the call prompted.
+    async fn call_and_answer(
+        mgr: &Arc<ApprovalManager>,
+        gate: &McpApprovalGate,
+        tool: &str,
+        open_world: bool,
+        answer: Value,
+    ) -> bool {
+        use moltis_mcp_agent_bridge::McpCallGate;
+        let svc = LiveExecApprovalService::new(Arc::clone(mgr));
+        let args = serde_json::json!({"to": "lea@example.org"});
+        let call = gate.approve(moltis_mcp_agent_bridge::McpCall {
+            tool,
+            arguments: &args,
+            session_key: Some("session:a"),
+            open_world,
+        });
+        tokio::pin!(call);
+        loop {
+            tokio::select! {
+                result = &mut call => {
+                    result.unwrap_or_else(|e| panic!("{e}"));
+                    return false;
+                }
+                () = tokio::task::yield_now() => {
+                    if let Some(request) = mgr.pending_requests_for_session("session:a").await.pop() {
+                        let mut params = answer.clone();
+                        params["requestId"] = serde_json::json!(request.id);
+                        svc.resolve(params).await.unwrap_or_else(|e| panic!("{e}"));
+                        call.await.unwrap_or_else(|e| panic!("{e}"));
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn allow_in_this_chat_skips_later_prompts_except_open_world() {
+        let mgr = Arc::new(ApprovalManager::default());
+        let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));
+        let remember = serde_json::json!({"decision": "approved", "remember": "session"});
+        let once = serde_json::json!({"decision": "approved"});
+
+        assert!(call_and_answer(&mgr, &gate, "mcp__visum__album_add", false, remember.clone()).await);
+        assert!(!call_and_answer(&mgr, &gate, "mcp__visum__album_add", false, once.clone()).await);
+
+        // Open-world: prompts on each call, even after "allow in this chat".
+        for _ in 0..2 {
+            assert!(
+                call_and_answer(&mgr, &gate, "mcp__nuntium__mail_send", true, remember.clone())
+                    .await
+            );
+        }
+        assert!(!mgr.has_session_grant("session:a", "mcp__nuntium__mail_send").await);
+        // Remembering is per tool.
+        assert!(call_and_answer(&mgr, &gate, "mcp__visum__album_create", false, once).await);
     }
 
     #[tokio::test]

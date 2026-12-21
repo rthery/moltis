@@ -355,6 +355,8 @@ fn parse_heredoc_marker(chars: &[char], i: &mut usize) -> Option<String> {
 struct PendingApproval {
     command: String,
     session_key: Option<String>,
+    /// Key an approval for the rest of the session records; `None` when it may not be remembered.
+    session_grant: Option<String>,
     tx: oneshot::Sender<ApprovalDecision>,
 }
 
@@ -380,6 +382,8 @@ pub struct ApprovalManager {
     pub timeout: Duration,
     pending: Arc<RwLock<std::collections::HashMap<String, PendingApproval>>>,
     approved_commands: Arc<RwLock<HashSet<String>>>,
+    /// Session key to the grant keys approved for that session (Vesta fork).
+    session_grants: Arc<RwLock<std::collections::HashMap<String, HashSet<String>>>>,
 }
 
 impl Default for ApprovalManager {
@@ -392,6 +396,7 @@ impl Default for ApprovalManager {
             timeout: Duration::from_secs(120),
             pending: Arc::new(RwLock::new(std::collections::HashMap::new())),
             approved_commands: Arc::new(RwLock::new(HashSet::new())),
+            session_grants: Arc::new(RwLock::new(std::collections::HashMap::new())),
         }
     }
 }
@@ -510,6 +515,17 @@ impl ApprovalManager {
         command: &str,
         session_key: Option<&str>,
     ) -> (String, oneshot::Receiver<ApprovalDecision>) {
+        self.create_request_with_grant(command, session_key, None)
+            .await
+    }
+
+    /// Like [`Self::create_request`]; an approval for the session records `session_grant`.
+    pub async fn create_request_with_grant(
+        &self,
+        command: &str,
+        session_key: Option<&str>,
+        session_grant: Option<&str>,
+    ) -> (String, oneshot::Receiver<ApprovalDecision>) {
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.pending
@@ -518,6 +534,7 @@ impl ApprovalManager {
             .insert(id.clone(), PendingApproval {
                 command: command.to_string(),
                 session_key: session_key.map(str::to_string),
+                session_grant: session_grant.map(str::to_string),
                 tx,
             });
         debug!(id = %id, command, session_key, "approval request created");
@@ -526,7 +543,29 @@ impl ApprovalManager {
 
     /// Resolve a pending approval request.
     pub async fn resolve(&self, id: &str, decision: ApprovalDecision, command: Option<&str>) {
+        self.resolve_with_scope(id, decision, command, false).await;
+    }
+
+    /// Resolve a pending request; `for_session` also records its session grant, if it has one.
+    pub async fn resolve_with_scope(
+        &self,
+        id: &str,
+        decision: ApprovalDecision,
+        command: Option<&str>,
+        for_session: bool,
+    ) {
         if let Some(pending) = self.pending.write().await.remove(id) {
+            if decision == ApprovalDecision::Approved
+                && for_session
+                && let (Some(session), Some(grant)) = (&pending.session_key, &pending.session_grant)
+            {
+                self.session_grants
+                    .write()
+                    .await
+                    .entry(session.clone())
+                    .or_default()
+                    .insert(grant.clone());
+            }
             if decision == ApprovalDecision::Approved && command.is_some() {
                 self.approved_commands
                     .write()
@@ -538,6 +577,15 @@ impl ApprovalManager {
         } else {
             warn!(id, "approval resolve: no pending request");
         }
+    }
+
+    /// True when `grant` was approved for the rest of `session_key`.
+    pub async fn has_session_grant(&self, session_key: &str, grant: &str) -> bool {
+        self.session_grants
+            .read()
+            .await
+            .get(session_key)
+            .is_some_and(|grants| grants.contains(grant))
     }
 
     /// Return the IDs of all pending approval requests.

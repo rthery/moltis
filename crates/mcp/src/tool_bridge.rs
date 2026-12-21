@@ -77,6 +77,7 @@ pub struct McpToolBridge {
     description: String,
     input_schema: serde_json::Value,
     read_only: bool,
+    open_world: bool,
     client_slot: Arc<ClientSlot>,
 }
 
@@ -109,6 +110,7 @@ impl McpToolBridge {
                 .unwrap_or_else(|| format!("MCP tool: {}", tool_def.name)),
             input_schema: tool_def.input_schema.clone(),
             read_only: tool_def.is_read_only(),
+            open_world: tool_def.is_open_world(),
             client_slot,
         }
     }
@@ -144,6 +146,11 @@ impl McpToolBridge {
     /// True when the server declares the tool read-only (`readOnlyHint: true`).
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// True when the server declares the tool open-world (`openWorldHint: true`).
+    pub fn is_open_world(&self) -> bool {
+        self.open_world
     }
 
     /// The MCP server this tool belongs to.

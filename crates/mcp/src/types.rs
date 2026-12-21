@@ -123,13 +123,15 @@ pub struct McpToolDef {
     pub annotations: Option<McpToolAnnotations>,
 }
 
-/// Behaviour hints of an MCP tool. Only `readOnlyHint` is used: a tool without
-/// `readOnlyHint: true` asks the user before each call (Vesta fork).
+/// Behaviour hints of an MCP tool (Vesta fork). A tool without `readOnlyHint: true`
+/// asks the user before each call; one with `openWorldHint: true` asks every time.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpToolAnnotations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_only_hint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_world_hint: Option<bool>,
 }
 
 impl McpToolDef {
@@ -138,6 +140,14 @@ impl McpToolDef {
         self.annotations
             .as_ref()
             .and_then(|a| a.read_only_hint)
+            .unwrap_or(false)
+    }
+
+    /// True only when the server declares the tool open-world (mail, invitations).
+    pub fn is_open_world(&self) -> bool {
+        self.annotations
+            .as_ref()
+            .and_then(|a| a.open_world_hint)
             .unwrap_or(false)
     }
 }
@@ -367,5 +377,22 @@ mod tests {
             result.structured_content,
             Some(serde_json::json!({"count": 2}))
         );
+    }
+
+    #[test]
+    fn tool_hints_default_to_write_and_closed_world() {
+        let parse = |json: serde_json::Value| -> McpToolDef {
+            serde_json::from_value(json).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let plain = parse(serde_json::json!({"name": "album_add", "inputSchema": {}}));
+        assert!(!plain.is_read_only());
+        assert!(!plain.is_open_world());
+        let mail = parse(serde_json::json!({
+            "name": "mail_send",
+            "inputSchema": {},
+            "annotations": {"openWorldHint": true}
+        }));
+        assert!(mail.is_open_world());
+        assert!(!mail.is_read_only());
     }
 }

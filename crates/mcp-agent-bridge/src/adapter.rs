@@ -16,16 +16,21 @@ use {
     moltis_mcp::tool_bridge::{McpAgentTool, McpToolBridge},
 };
 
+/// One MCP call waiting for approval.
+pub struct McpCall<'a> {
+    pub tool: &'a str,
+    /// Arguments without the runner's internal keys.
+    pub arguments: &'a serde_json::Value,
+    pub session_key: Option<&'a str>,
+    /// `openWorldHint: true`: asked every time, never remembered.
+    pub open_world: bool,
+}
+
 /// Asks the user before an MCP tool that is not read-only runs (Vesta fork).
 #[async_trait]
 pub trait McpCallGate: Send + Sync {
     /// `Ok` runs the call; `Err` is the refusal the model receives instead.
-    async fn approve(
-        &self,
-        tool: &str,
-        arguments: &serde_json::Value,
-        session_key: Option<&str>,
-    ) -> anyhow::Result<()>;
+    async fn approve(&self, call: McpCall<'_>) -> anyhow::Result<()>;
 }
 
 static CALL_GATE: OnceLock<Arc<dyn McpCallGate>> = OnceLock::new();
@@ -48,7 +53,13 @@ impl McpToolAdapter {
         let Some(gate) = CALL_GATE.get() else {
             return without_gate(std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
         };
-        approve_with(gate.as_ref(), McpAgentTool::name(&self.0), params).await
+        approve_with(
+            gate.as_ref(),
+            McpAgentTool::name(&self.0),
+            params,
+            self.0.is_open_world(),
+        )
+        .await
     }
 }
 
@@ -68,6 +79,7 @@ async fn approve_with(
     gate: &dyn McpCallGate,
     tool: &str,
     params: &serde_json::Value,
+    open_world: bool,
 ) -> anyhow::Result<()> {
     let session_key = params.get("_session_key").and_then(|v| v.as_str());
     let arguments = match params {
@@ -79,7 +91,13 @@ async fn approve_with(
         ),
         other => other.clone(),
     };
-    gate.approve(tool, &arguments, session_key).await
+    gate.approve(McpCall {
+        tool,
+        arguments: &arguments,
+        session_key,
+        open_world,
+    })
+    .await
 }
 
 #[async_trait]
@@ -137,21 +155,17 @@ mod tests {
     /// Records what it was asked and answers with `allow`.
     struct RecordingGate {
         allow: bool,
-        seen: std::sync::Mutex<Vec<(String, serde_json::Value, Option<String>)>>,
+        seen: std::sync::Mutex<Vec<(String, serde_json::Value, Option<String>, bool)>>,
     }
 
     #[async_trait]
     impl McpCallGate for RecordingGate {
-        async fn approve(
-            &self,
-            tool: &str,
-            arguments: &serde_json::Value,
-            session_key: Option<&str>,
-        ) -> anyhow::Result<()> {
+        async fn approve(&self, call: McpCall<'_>) -> anyhow::Result<()> {
             self.seen.lock().unwrap_or_else(|e| e.into_inner()).push((
-                tool.to_owned(),
-                arguments.clone(),
-                session_key.map(str::to_owned),
+                call.tool.to_owned(),
+                call.arguments.clone(),
+                call.session_key.map(str::to_owned),
+                call.open_world,
             ));
             if self.allow {
                 Ok(())
@@ -174,7 +188,7 @@ mod tests {
             seen: std::sync::Mutex::new(Vec::new()),
         };
         let params = serde_json::json!({"name": "Vacances", "_session_key": "s1", "skip": null});
-        approve_with(&gate, "mcp__visum__album_create", &params)
+        approve_with(&gate, "mcp__visum__album_create", &params, false)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let seen = gate.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -182,6 +196,7 @@ mod tests {
         assert_eq!(seen[0].0, "mcp__visum__album_create");
         assert_eq!(seen[0].1, serde_json::json!({"name": "Vacances"}));
         assert_eq!(seen[0].2.as_deref(), Some("s1"));
+        assert!(!seen[0].3);
     }
 
     #[tokio::test]
@@ -190,7 +205,7 @@ mod tests {
             allow: false,
             seen: std::sync::Mutex::new(Vec::new()),
         };
-        let err = approve_with(&gate, "mcp__visum__album_add", &serde_json::json!({}))
+        let err = approve_with(&gate, "mcp__visum__album_add", &serde_json::json!({}), true)
             .await
             .err()
             .map(|e| e.to_string());
