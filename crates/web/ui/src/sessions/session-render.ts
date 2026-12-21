@@ -15,7 +15,15 @@ import {
 	updateTokenBar,
 } from "../chat-ui";
 import { highlightCodeBlocks } from "../code-highlight";
-import { completeFamilyToolLine, familyMcpTool, prependFamilyProviderNote, renderFamilyToolLine } from "../family";
+import {
+	completeFamilyMemoryLine,
+	completeFamilyToolLine,
+	familyMcpTool,
+	isFamilyMemorySave,
+	prependFamilyProviderNote,
+	renderFamilyMemoryLine,
+	renderFamilyToolLine,
+} from "../family";
 import * as gon from "../gon";
 import {
 	formatAssistantTokenUsage,
@@ -308,10 +316,13 @@ let historyToolSeq = 0;
 
 function renderHistoryFamilyTool(msg: ToolResultMsg): HTMLElement | null {
 	const mcp = familyMcpTool(msg.tool_name);
-	if (!mcp) return null;
+	const memory = !mcp && isFamilyMemorySave(msg.tool_name);
+	if (!(mcp || memory)) return null;
 	historyToolSeq++;
-	const line = renderFamilyToolLine(`tool-history-${historyToolSeq}`, mcp, msg.arguments);
-	completeFamilyToolLine(line, mcp, msg.success === true, msg.result, msg.error);
+	const id = `tool-history-${historyToolSeq}`;
+	const line = mcp ? renderFamilyToolLine(id, mcp, msg.arguments) : renderFamilyMemoryLine(id, msg.arguments);
+	if (mcp) completeFamilyToolLine(line, mcp, msg.success === true, msg.result, msg.error);
+	else completeFamilyMemoryLine(line, msg.success === true, false);
 	if (msg.reasoning) appendReasoningDisclosure(line, msg.reasoning);
 	S.chatMsgBox?.appendChild(line);
 	return line;

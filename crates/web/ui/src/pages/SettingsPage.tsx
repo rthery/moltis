@@ -4,6 +4,7 @@ import type { VNode } from "preact";
 import { render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import * as gon from "../gon";
+import { t } from "../i18n";
 import { navigate, registerPrefix } from "../router";
 import { routes, settingsPath } from "../routes";
 import { initAgents, teardownAgents } from "./AgentsPage";
@@ -41,6 +42,7 @@ import {
 } from "./sections/_shared";
 import { ConfigSection, GraphqlSection } from "./sections/ConfigSection";
 import { EnvironmentSection } from "./sections/EnvironmentSection";
+import { FamilyMemoriesSection } from "./sections/FamilyMemoriesSection";
 import { FilesSection } from "./sections/FilesSection";
 import { IdentitySection } from "./sections/IdentitySection";
 import { ImportSection } from "./sections/ImportSection";
@@ -226,7 +228,11 @@ const sections: SectionItem[] = [
 const FAMILY_SECTIONS = ["profile", "memory", "mcp"];
 
 function getVisibleSections(): SectionItem[] {
-	if (gon.familyMode()) return sections.filter((s) => s.id != null && FAMILY_SECTIONS.includes(s.id));
+	if (gon.familyMode()) {
+		return sections
+			.filter((s) => s.id != null && FAMILY_SECTIONS.includes(s.id))
+			.map((s) => (s.id === "memory" ? { ...s, label: t("settings:familyMemories.title") } : s));
+	}
 	const vs = gon.get("vault_status");
 	return sections.filter((s) => {
 		if (!s.id) return true;
@@ -404,7 +410,7 @@ function SettingsPage(): VNode {
 					) : null}
 					{section === "profile" ? <IdentitySection /> : null}
 					{section === "files" ? <FilesSection /> : null}
-					{section === "memory" ? <MemorySection /> : null}
+					{section === "memory" ? gon.familyMode() ? <FamilyMemoriesSection /> : <MemorySection /> : null}
 					{section === "environment" ? <EnvironmentSection /> : null}
 					{section === "tools" ? <ToolsSection /> : null}
 					{section === "security" ? <SecuritySection /> : null}

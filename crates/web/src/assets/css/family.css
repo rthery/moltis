@@ -1114,3 +1114,123 @@ html[data-family] .session-item.family-chat:focus-visible {
 		transition: none;
 	}
 }
+
+/* Memories settings page, board "Settings". */
+html[data-family] .family-memories {
+	max-width: 720px;
+}
+
+html[data-family] .family-memories-title {
+	margin: 0;
+	font-size: 24px;
+	line-height: 32px;
+	font-weight: 600;
+	color: var(--text-strong);
+}
+
+html[data-family] .family-memories-intro {
+	margin: 0 0 8px;
+	color: var(--muted);
+	font-size: 14px;
+	line-height: 20px;
+}
+
+html[data-family] .family-memories-card {
+	border: 1px solid var(--border);
+	border-radius: 16px;
+}
+
+html[data-family] .family-memory-row {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	min-height: 64px;
+	padding: 16px;
+}
+
+html[data-family] .family-memory-row + .family-memory-row {
+	border-top: 1px solid var(--border);
+}
+
+html[data-family] .family-memory-icon {
+	flex: none;
+	width: 20px;
+	height: 20px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+html[data-family] .family-memory-row > .family-memory-icon,
+html[data-family] .family-memory-empty > .family-memory-icon {
+	color: var(--muted);
+}
+
+html[data-family] .family-memory-body {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	color: var(--text);
+	font-size: 15px;
+	line-height: 22px;
+}
+
+html[data-family] .family-memory-meta {
+	margin-top: 2px;
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 500;
+	white-space: normal;
+}
+
+html[data-family] .family-memory-delete {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	border: 0;
+	border-radius: 9999px;
+	background: transparent;
+	color: var(--text);
+	cursor: pointer;
+}
+
+html[data-family] .family-memory-delete:hover {
+	background: var(--surface2);
+}
+
+html[data-family] .family-memory-delete:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+
+html[data-family] .family-memory-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 40px;
+	text-align: center;
+	color: var(--muted);
+	font-size: 14px;
+}
+
+/* memory_save status line has nothing to expand. */
+html[data-family] .family-memory .family-tool-line {
+	cursor: default;
+}
+
+html[data-family] .app-toast {
+	display: flex;
+	align-items: center;
+	background: var(--text) !important;
+	color: var(--bg) !important;
+	border-radius: 12px !important;
+	font-size: 14px !important;
+}

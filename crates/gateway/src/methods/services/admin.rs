@@ -1129,6 +1129,79 @@ pub(super) fn register(reg: &mut MethodRegistry) {
         }),
     );
 
+    reg.register(
+        "memory.list",
+        Box::new(|ctx| {
+            Box::pin(async move {
+                let path = explicit_memory_path(&ctx).await;
+                let entries = moltis_memory::entries::list(&path)
+                    .await
+                    .map_err(memory_entries_error)?;
+                let mut items = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    let session_label = match (
+                        entry.session_key.as_deref(),
+                        ctx.state.services.session_metadata.as_ref(),
+                    ) {
+                        (Some(key), Some(metadata)) => {
+                            metadata.get(key).await.and_then(|e| e.label)
+                        },
+                        _ => None,
+                    };
+                    items.push(serde_json::json!({
+                        "id": entry.id,
+                        "text": entry.text,
+                        "created_at": entry.created_at,
+                        "session_key": entry.session_key,
+                        "session_label": session_label,
+                    }));
+                }
+                Ok(serde_json::json!({ "entries": items }))
+            })
+        }),
+    );
+
+    reg.register(
+        "memory.delete",
+        Box::new(|ctx| {
+            Box::pin(async move {
+                let id = ctx
+                    .params
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| ErrorShape::new(error_codes::INVALID_REQUEST, "missing id"))?;
+                let path = explicit_memory_path(&ctx).await;
+                let deleted = moltis_memory::entries::delete(&path, id)
+                    .await
+                    .map_err(memory_entries_error)?;
+                resync_memory_path(&ctx, &path).await;
+                Ok(serde_json::json!({
+                    "entry": deleted.entry,
+                    "index": deleted.index,
+                }))
+            })
+        }),
+    );
+
+    reg.register(
+        "memory.restore",
+        Box::new(|ctx| {
+            Box::pin(async move {
+                let restore: moltis_memory::entries::RestoreEntry =
+                    serde_json::from_value(ctx.params.clone()).map_err(|error| {
+                        ErrorShape::new(error_codes::INVALID_REQUEST, error.to_string())
+                    })?;
+                let path = explicit_memory_path(&ctx).await;
+                let entry = moltis_memory::entries::restore(&path, &restore)
+                    .await
+                    .map_err(memory_entries_error)?;
+                resync_memory_path(&ctx, &path).await;
+                Ok(serde_json::json!({ "entry": entry }))
+            })
+        }),
+    );
+
     // QMD status check
     reg.register(
         "memory.qmd.status",
@@ -1396,4 +1469,53 @@ pub(super) fn register(reg: &mut MethodRegistry) {
             })
         }),
     );
+}
+
+/// The memory file `memory_save` writes to by default, for the requested or default agent.
+async fn explicit_memory_path(ctx: &MethodContext) -> PathBuf {
+    let requested = ctx
+        .params
+        .get("agent_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let agent_id = match requested {
+        Some(id) if agent_exists_for_ctx(ctx, id).await => id.to_string(),
+        _ => default_agent_id_for_ctx(ctx).await,
+    };
+    let write_mode = moltis_config::discover_and_load().memory.agent_write_mode;
+    explicit_memory_file(&agent_id, write_mode)
+}
+
+fn explicit_memory_file(
+    agent_id: &str,
+    write_mode: moltis_config::AgentMemoryWriteMode,
+) -> PathBuf {
+    let workspace = moltis_config::agent_workspace_dir(agent_id);
+    match write_mode {
+        moltis_config::AgentMemoryWriteMode::SearchOnly => {
+            workspace.join("memory").join("notes.md")
+        },
+        moltis_config::AgentMemoryWriteMode::Hybrid
+        | moltis_config::AgentMemoryWriteMode::PromptOnly
+        | moltis_config::AgentMemoryWriteMode::Off => workspace.join("MEMORY.md"),
+    }
+}
+
+async fn resync_memory_path(ctx: &MethodContext, path: &Path) {
+    if let Some(ref mm) = ctx.state.memory_manager
+        && let Err(error) = mm.sync_path(path).await
+    {
+        warn!(path = %path.display(), %error, "memory re-index after edit failed");
+    }
+}
+
+fn memory_entries_error(error: moltis_memory::entries::EntriesError) -> ErrorShape {
+    use moltis_memory::entries::EntriesError;
+    let code = match error {
+        EntriesError::NotFound(_) => error_codes::NOT_FOUND,
+        EntriesError::Empty | EntriesError::TooLarge(_) => error_codes::INVALID_REQUEST,
+        EntriesError::Io(_) | EntriesError::Json(_) => error_codes::UNAVAILABLE,
+    };
+    ErrorShape::new(code, error.to_string())
 }

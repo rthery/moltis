@@ -333,4 +333,23 @@ export default {
 		subscribedDevices: "Subscribed Devices ({{count}})",
 		noDevicesYet: "No devices subscribed yet.",
 	},
+	// ── Family memories section ──────────────────────────────
+	familyMemories: {
+		title: "Mémoires",
+		description:
+			"{{name}} ne retient que ce que tu lui demandes, avec \u00ab\u00a0souviens-toi que\u2026\u00a0\u00bb, et s'en sert dans toutes les conversations.",
+		empty:
+			"Rien d'enregistré pour l'instant. Dis \u00ab\u00a0souviens-toi que\u2026\u00a0\u00bb dans une conversation.",
+		loading: "Chargement\u2026",
+		savedOn: "Enregistré le {{date}}",
+		savedFrom: "Enregistré le {{date}}, depuis \u00ab\u00a0{{chat}}\u00a0\u00bb",
+		from: "Depuis \u00ab\u00a0{{chat}}\u00a0\u00bb",
+		delete: "Supprimer",
+		deleteLabel: "Supprimer la mémoire",
+		deleted: "Mémoire supprimée",
+		undo: "Annuler",
+		loadFailed: "Impossible de charger tes mémoires",
+		deleteFailed: "Impossible de supprimer cette mémoire",
+		restoreFailed: "Impossible de restaurer cette mémoire",
+	},
 };

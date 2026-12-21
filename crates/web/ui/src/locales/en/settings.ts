@@ -333,4 +333,22 @@ export default {
 		subscribedDevices: "Subscribed Devices ({{count}})",
 		noDevicesYet: "No devices subscribed yet.",
 	},
+	// ── Family memories section ──────────────────────────────
+	familyMemories: {
+		title: "Memories",
+		description:
+			"{{name}} only remembers what you ask it to, with \u201cremember that\u2026\u201d. It uses these in every chat.",
+		empty: "Nothing saved yet. Say \u201cremember that\u2026\u201d in a chat.",
+		loading: "Loading\u2026",
+		savedOn: "Saved {{date}}",
+		savedFrom: "Saved {{date}}, from \u201c{{chat}}\u201d",
+		from: "From \u201c{{chat}}\u201d",
+		delete: "Delete",
+		deleteLabel: "Delete memory",
+		deleted: "Memory deleted",
+		undo: "Undo",
+		loadFailed: "Couldn't load your memories",
+		deleteFailed: "Couldn't delete this memory",
+		restoreFailed: "Couldn't restore this memory",
+	},
 };

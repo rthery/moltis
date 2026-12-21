@@ -835,6 +835,17 @@ impl AgentTool for AgentScopedMemorySaveTool {
 
         use moltis_agents::memory_writer::MemoryWriter;
         let result = self.writer.write_memory(file, content, append).await?;
+        let session_key = params.get("_session_key").and_then(Value::as_str);
+        if let Err(error) = moltis_memory::entries::record_saved(
+            Path::new(&result.location),
+            content,
+            session_key,
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await
+        {
+            warn!(path = %result.location, %error, "failed to record saved memory metadata");
+        }
 
         Ok(serde_json::json!({
             "saved": true,

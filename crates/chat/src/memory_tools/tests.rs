@@ -316,3 +316,35 @@ async fn memory_forget_reports_unreadable_files_as_issues() {
     assert!(result["planned_matches"].as_array().unwrap().is_empty());
     assert!(!result["issues"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn memory_save_records_source_session() {
+    let _lock = DATA_DIR_TEST_LOCK.lock().await;
+    let _guard = DataDirGuard;
+    let (manager, _tmp, memory_path) = setup_agent_memory("saver", "Likes tea", 64).await;
+
+    let mut registry = ToolRegistry::new();
+    registry.register(Box::new(NamedTool("memory_save")));
+    install_agent_scoped_memory_tools(
+        &mut registry,
+        &manager,
+        Arc::new(ForgetPlannerProvider {
+            needle: String::new(),
+        }),
+        "saver",
+        MemoryStyle::Hybrid,
+        AgentMemoryWriteMode::Hybrid,
+    );
+
+    let tool = registry.get("memory_save").unwrap();
+    tool.execute(json!({ "content": "Dog is called Rex", "_session_key": "session:abc" }))
+        .await
+        .unwrap();
+
+    let entries = moltis_memory::entries::list(&memory_path).await.unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].created_at, None);
+    assert_eq!(entries[1].text, "Dog is called Rex");
+    assert_eq!(entries[1].session_key.as_deref(), Some("session:abc"));
+    assert!(entries[1].created_at.is_some());
+}

@@ -327,4 +327,21 @@ export default {
 		subscribedDevices: "已訂閱的裝置（{{count}}）",
 		noDevicesYet: "尚無已訂閱的裝置。",
 	},
+	// ── Family memories section ──────────────────────────────
+	familyMemories: {
+		title: "記憶",
+		description: "{{name}} 只會記住你要求它記住的內容，例如說「記住\u2026」。它會在每次對話中使用這些記憶。",
+		empty: "還沒有儲存任何內容。在對話中說「記住\u2026」即可。",
+		loading: "載入中\u2026",
+		savedOn: "儲存於 {{date}}",
+		savedFrom: "儲存於 {{date}}，來自「{{chat}}」",
+		from: "來自「{{chat}}」",
+		delete: "刪除",
+		deleteLabel: "刪除記憶",
+		deleted: "已刪除記憶",
+		undo: "復原",
+		loadFailed: "無法載入你的記憶",
+		deleteFailed: "無法刪除這則記憶",
+		restoreFailed: "無法還原這則記憶",
+	},
 };

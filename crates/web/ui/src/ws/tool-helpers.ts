@@ -10,9 +10,12 @@ import {
 	stripChannelPrefix,
 } from "../chat-ui";
 import {
+	completeFamilyMemoryLine,
 	completeFamilyToolLine,
 	familyMcpTool,
+	isFamilyMemorySave,
 	prependFamilyProviderNote,
+	renderFamilyMemoryLine,
 	renderFamilyToolLine,
 	settleFamilyToolLines,
 } from "../family";
@@ -133,6 +136,10 @@ function isToolValidationErrorPayload(p: ChatPayload): boolean {
 }
 
 export function completeToolCard(toolCard: HTMLElement, p: ChatPayload, eventSession: string): void {
+	if (toolCard.classList.contains("family-memory")) {
+		completeFamilyMemoryLine(toolCard, p.success === true, true);
+		return;
+	}
 	const mcp = toolCard.classList.contains("family-tool") ? familyMcpTool(p.toolName) : null;
 	if (mcp) {
 		completeFamilyToolLine(toolCard, mcp, p.success === true, p.result, p.error?.detail || p.error?.message);
@@ -218,7 +225,10 @@ export function handleToolCallStartDom(p: ChatPayload, eventSession: string): vo
 	const cardId = toolCallCardId(p);
 	if (document.getElementById(cardId)) return;
 	const mcp = familyMcpTool(p.toolName, p.toolTitle);
-	const card = mcp ? renderFamilyToolLine(cardId, mcp, p.arguments) : execCard(cardId, p);
+	let card: HTMLElement;
+	if (mcp) card = renderFamilyToolLine(cardId, mcp, p.arguments);
+	else if (isFamilyMemorySave(p.toolName)) card = renderFamilyMemoryLine(cardId, p.arguments);
+	else card = execCard(cardId, p);
 	// Preserve thinking text as a reasoning disclosure inside the tool card
 	if (thinkingText) appendReasoningDisclosure(card, thinkingText);
 	clearChatEmptyState();

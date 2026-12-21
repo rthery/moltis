@@ -1,8 +1,10 @@
 // ── Vesta family UI helpers ─────────────────────────────────
 
 import { familyMode, get } from "./gon";
+import { sendRpc } from "./helpers";
 import { t } from "./i18n";
 import * as S from "./state";
+import { showToast } from "./ui";
 
 /** Status line for a reply that did not come from the default provider. */
 export function familyProviderNote(provider: string | null | undefined): HTMLElement | null {
@@ -36,10 +38,7 @@ export interface FamilyMcpTool {
 }
 
 /** Splits `mcp__<server>__<tool>` in family mode, null otherwise. */
-export function familyMcpTool(
-	toolName: string | null | undefined,
-	title?: string | null,
-): FamilyMcpTool | null {
+export function familyMcpTool(toolName: string | null | undefined, title?: string | null): FamilyMcpTool | null {
 	if (!(toolName?.startsWith("mcp__") && familyMode())) return null;
 	const rest = toolName.slice(5);
 	const sep = rest.indexOf("__");
@@ -203,11 +202,80 @@ export function completeFamilyToolLine(
 /** Marks running lines done when the run ended without their end event. */
 export function settleFamilyToolLines(box: HTMLElement): void {
 	for (const wrap of box.querySelectorAll<HTMLElement>('.msg.family-tool[data-state="running"]')) {
+		if (wrap.classList.contains("family-memory")) {
+			completeFamilyMemoryLine(wrap, true, false);
+			continue;
+		}
 		const line = wrap.querySelector<HTMLElement>(".family-tool-line");
 		const label = wrap.querySelector<HTMLElement>(".family-tool-label");
 		if (!(line && label)) continue;
 		wrap.dataset.state = "ok";
 		setIcon(line, "ok");
 		label.textContent = t("chat:family.tool.done", { title: wrap.dataset.title || "" });
+	}
+}
+
+/** True for the built-in `memory_save` tool in family mode. */
+export function isFamilyMemorySave(toolName: string | null | undefined): boolean {
+	return toolName === "memory_save" && familyMode();
+}
+
+/** Status line for `memory_save`, standing in for the tool card. */
+export function renderFamilyMemoryLine(id: string, args: unknown): HTMLElement {
+	const wrap = el("div", "msg family-tool family-memory");
+	wrap.id = id;
+	wrap.dataset.state = "running";
+	const content = args && typeof args === "object" ? (args as Record<string, unknown>).content : null;
+	if (typeof content === "string") wrap.dataset.content = content;
+	const line = el("div", "family-tool-line");
+	line.appendChild(el("span", "family-tool-label", t("chat:familyMemory.saving")));
+	setIcon(line, "running");
+	wrap.appendChild(line);
+	return wrap;
+}
+
+interface ListedMemory {
+	id: string;
+	text: string;
+}
+
+async function undoMemorySave(wrap: HTMLElement): Promise<void> {
+	const blocks = (wrap.dataset.content || "")
+		.split(/\n\s*\n/)
+		.map((block) => block.trim())
+		.filter(Boolean);
+	const listed = await sendRpc<{ entries: ListedMemory[] }>("memory.list", {});
+	const entries = listed?.ok ? listed.payload?.entries || [] : [];
+	let removed = 0;
+	for (const block of blocks) {
+		const match = entries.filter((entry) => entry.text.trim() === block).pop();
+		if (!match) continue;
+		const res = await sendRpc("memory.delete", { id: match.id });
+		if (res?.ok) removed++;
+	}
+	if (blocks.length === 0 || removed === 0) {
+		showToast(t("chat:familyMemory.undoFailed"), "error");
+		return;
+	}
+	wrap.dataset.state = "undone";
+	const label = wrap.querySelector<HTMLElement>(".family-tool-label");
+	if (label) label.textContent = t("chat:familyMemory.undone");
+}
+
+/** Shows the saved or failed state; `announce` adds the Undo toast for live runs. */
+export function completeFamilyMemoryLine(wrap: HTMLElement, success: boolean, announce: boolean): void {
+	const line = wrap.querySelector<HTMLElement>(".family-tool-line");
+	const label = wrap.querySelector<HTMLElement>(".family-tool-label");
+	if (!(line && label)) return;
+	wrap.dataset.state = success ? "ok" : "err";
+	setIcon(line, success ? "ok" : "err");
+	label.textContent = t(success ? "chat:familyMemory.saved" : "chat:familyMemory.failed");
+	if (success && announce) {
+		showToast(t("chat:familyMemory.saved"), "info", {
+			label: t("chat:familyMemory.undo"),
+			run: () => {
+				void undoMemorySave(wrap);
+			},
+		});
 	}
 }

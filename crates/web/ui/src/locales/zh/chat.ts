@@ -272,4 +272,13 @@ export default {
 		deleteFailed: "无法删除此对话",
 		settings: "设置",
 	},
+	// ── Family memory save line ──────────────────────────────
+	familyMemory: {
+		saving: "正在保存到你的记忆\u2026",
+		saved: "已保存到你的记忆",
+		failed: "无法保存到你的记忆",
+		undo: "撤销",
+		undone: "已删除记忆",
+		undoFailed: "无法撤销",
+	},
 };

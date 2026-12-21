@@ -274,4 +274,13 @@ export default {
 		deleteFailed: "Couldn't delete this chat",
 		settings: "Settings",
 	},
+	// ── Family memory save line ──────────────────────────────
+	familyMemory: {
+		saving: "Saving to your memories\u2026",
+		saved: "Saved to your memories",
+		failed: "Couldn't save to your memories",
+		undo: "Undo",
+		undone: "Memory removed",
+		undoFailed: "Couldn't undo",
+	},
 };

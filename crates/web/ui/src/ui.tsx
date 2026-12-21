@@ -9,21 +9,29 @@ import { t } from "./i18n";
 
 // ── Toast notifications ──────────────────────────────────────
 
+export interface ToastAction {
+	label: string;
+	run: () => void;
+}
+
 interface Toast {
 	id: number;
 	message: string;
 	type: string;
+	action?: ToastAction;
 }
 
 export const toasts: Signal<Toast[]> = signal([]);
 let toastId = 0;
 
-export function showToast(message: string, type: string = "info"): void {
+function dismissToast(id: number): void {
+	toasts.value = toasts.value.filter((toast) => toast.id !== id);
+}
+
+export function showToast(message: string, type: string = "info", action?: ToastAction): void {
 	const id = ++toastId;
-	toasts.value = toasts.value.concat([{ id: id, message: message, type: type }]);
-	setTimeout(() => {
-		toasts.value = toasts.value.filter((toast) => toast.id !== id);
-	}, 4000);
+	toasts.value = toasts.value.concat([{ id: id, message: message, type: type, action: action }]);
+	setTimeout(() => dismissToast(id), action ? 6000 : 4000);
 }
 
 export async function copyToClipboard(
@@ -73,6 +81,8 @@ export function Toasts(): VNode {
 				return (
 					<div
 						key={toast.id}
+						className="app-toast"
+						role="status"
 						style={{
 							pointerEvents: "auto",
 							maxWidth: "420px",
@@ -86,6 +96,27 @@ export function Toasts(): VNode {
 						}}
 					>
 						{toast.message}
+						{toast.action ? (
+							<button
+								type="button"
+								className="app-toast-action"
+								style={{
+									marginLeft: "16px",
+									background: "none",
+									border: 0,
+									color: "inherit",
+									font: "inherit",
+									textDecoration: "underline",
+									cursor: "pointer",
+								}}
+								onClick={() => {
+									dismissToast(toast.id);
+									toast.action?.run();
+								}}
+							>
+								{toast.action.label}
+							</button>
+						) : null}
 					</div>
 				);
 			})}

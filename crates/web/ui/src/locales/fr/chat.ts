@@ -275,4 +275,13 @@ export default {
 		deleteFailed: "Impossible de supprimer cette conversation",
 		settings: "Paramètres",
 	},
+	// ── Family memory save line ──────────────────────────────
+	familyMemory: {
+		saving: "Enregistrement dans tes mémoires\u2026",
+		saved: "Enregistré dans tes mémoires",
+		failed: "Impossible d'enregistrer dans tes mémoires",
+		undo: "Annuler",
+		undone: "Mémoire supprimée",
+		undoFailed: "Impossible d'annuler",
+	},
 };

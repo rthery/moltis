@@ -469,3 +469,92 @@ test.describe("Family chat list and phone layout", () => {
 		expect(fontSize).toBe("16px");
 	});
 });
+
+test.describe("Family mode memories", () => {
+	async function clearMemories(page) {
+		const listed = await expectRpcOk(page, "memory.list", {});
+		for (const entry of listed.payload.entries) {
+			await expectRpcOk(page, "memory.delete", { id: entry.id });
+		}
+	}
+
+	async function openMemories(page) {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await clearMemories(page);
+	}
+
+	test("Memories page lists saved memories, Delete then Undo restores one", async ({ page }) => {
+		await openMemories(page);
+		const savedAt = Date.UTC(2026, 11, 12, 12);
+		await expectRpcOk(page, "memory.restore", { text: "L\u00e9a est allergique aux noix", created_at: savedAt });
+		await expectRpcOk(page, "memory.restore", { text: "Camille pr\u00e9f\u00e8re les albums par mois" });
+
+		await page.goto("/settings/memory");
+		await expect(page.locator('.settings-sidebar [data-section="memory"]')).toHaveText("Memories");
+		await expect(page.locator(".family-memories-title")).toHaveText("Memories");
+		const rows = page.locator(".family-memory-row");
+		await expect(rows).toHaveCount(2);
+		await expect(rows.nth(0).locator(".family-memory-text")).toHaveText("L\u00e9a est allergique aux noix");
+		await expect(rows.nth(0).locator(".family-memory-meta")).toHaveText(/^Saved (12 Dec|Dec 12)$/);
+		await expect(rows.nth(1).locator(".family-memory-meta")).toHaveCount(0);
+
+		await rows.nth(0).getByRole("button", { name: "Delete memory" }).click();
+		await expect(rows).toHaveCount(1);
+		await expect(rows.nth(0).locator(".family-memory-text")).toHaveText(
+			"Camille pr\u00e9f\u00e8re les albums par mois",
+		);
+		const toast = page.locator(".app-toast", { hasText: "Memory deleted" });
+		await expect(toast).toBeVisible();
+		await toast.getByRole("button", { name: "Undo" }).click();
+		await expect(rows).toHaveCount(2);
+		await expect(rows.nth(0).locator(".family-memory-text")).toHaveText("L\u00e9a est allergique aux noix");
+		await expect(rows.nth(0).locator(".family-memory-meta")).toHaveText(/^Saved (12 Dec|Dec 12)$/);
+	});
+
+	test("Memories page explains how to save when empty, no backend settings", async ({ page }) => {
+		await openMemories(page);
+		await page.goto("/settings/memory");
+		await expect(page.locator(".family-memory-empty")).toHaveText(
+			"Nothing saved yet. Say \u201cremember that\u2026\u201d in a chat.",
+		);
+		await expect(page.locator(".family-memory-row")).toHaveCount(0);
+		const main = page.locator("body");
+		await expect(main).not.toContainText("QMD");
+		await expect(main).not.toContainText("Embedding");
+		await expect(page.locator(".family-memories select, .family-memories input")).toHaveCount(0);
+	});
+
+	const memoryEvent = (state, extra = {}) => ({
+		event: "chat",
+		payload: {
+			sessionKey: "main",
+			runId: "e2e-mem",
+			state,
+			toolCallId: "e2e-mem-save",
+			toolName: "memory_save",
+			...extra,
+		},
+	});
+
+	test("memory_save in a chat reads Saved to your memories, Undo removes it", async ({ page }) => {
+		await openMemories(page);
+		await expectRpcOk(page, "chat.clear", {});
+		const content = "Le portail se ferme \u00e0 22 h";
+		await expectRpcOk(page, "memory.restore", { text: content });
+		await expectRpcOk(page, "system-event", memoryEvent("tool_call_start", { arguments: { content } }));
+		const line = page.locator("#tool-e2e-mem-e2e-mem-save");
+		await expect(line.locator(".family-tool-label")).toHaveText("Saving to your memories\u2026");
+		await expectRpcOk(page, "system-event", memoryEvent("tool_call_end", { success: true, result: { saved: true } }));
+		await expect(line.locator(".family-tool-label")).toHaveText("Saved to your memories");
+		await expect(line.locator(".family-tool-icon-ok")).toBeVisible();
+		await expect(page.locator("#messages .exec-card")).toHaveCount(0);
+		await expect(page.locator("#messages")).not.toContainText("memory_save");
+
+		const toast = page.locator(".app-toast", { hasText: "Saved to your memories" });
+		await toast.getByRole("button", { name: "Undo" }).click();
+		await expect(line.locator(".family-tool-label")).toHaveText("Memory removed");
+		const listed = await expectRpcOk(page, "memory.list", {});
+		expect(listed.payload.entries.map((e) => e.text)).not.toContain(content);
+	});
+});

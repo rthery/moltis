@@ -730,6 +730,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn memory_list_delete_restore_round_trip() {
+        let _guard = MemoryConfigTestGuard::new();
+        let workspace = moltis_config::agent_workspace_dir("main");
+        std::fs::create_dir_all(&workspace)
+            .unwrap_or_else(|error| panic!("workspace should be created: {error}"));
+        let memory_path = workspace.join("MEMORY.md");
+        std::fs::write(&memory_path, "Likes tea\n\nDog is called Rex\n")
+            .unwrap_or_else(|error| panic!("memory file should be written: {error}"));
+
+        let listed = dispatch_memory_method("memory.list", serde_json::json!({})).await;
+        assert_eq!(listed["entries"][1]["text"], "Dog is called Rex");
+        let id = listed["entries"][1]["id"].clone();
+
+        let deleted =
+            dispatch_memory_method("memory.delete", serde_json::json!({ "id": id })).await;
+        assert_eq!(deleted["index"], 1);
+        let after_delete = dispatch_memory_method("memory.list", serde_json::json!({})).await;
+        assert_eq!(after_delete["entries"].as_array().map(Vec::len), Some(1));
+
+        let restored = dispatch_memory_method(
+            "memory.restore",
+            serde_json::json!({
+                "text": deleted["entry"]["text"],
+                "index": deleted["index"],
+            }),
+        )
+        .await;
+        assert_eq!(restored["entry"]["id"], id);
+        let content = std::fs::read_to_string(&memory_path)
+            .unwrap_or_else(|error| panic!("memory file should be readable: {error}"));
+        assert_eq!(content, "Likes tea\n\nDog is called Rex\n");
+
+        let missing = dispatch_memory_method_response(
+            "memory.delete",
+            serde_json::json!({ "id": "unknown" }),
+        )
+        .await;
+        assert!(!missing.ok);
+    }
+
+    #[tokio::test]
     async fn memory_config_get_reports_typed_memory_fields() {
         let _guard = MemoryConfigTestGuard::new();
         let update_result = moltis_config::update_config(|cfg| {

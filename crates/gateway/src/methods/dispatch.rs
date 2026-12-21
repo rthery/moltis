@@ -130,6 +130,7 @@ const READ_METHODS: &[&str] = &[
     "memory.status",
     "memory.config.get",
     "memory.search",
+    "memory.list",
     "memory.qmd.status",
     "hooks.list",
     "network.audit.list",
@@ -279,6 +280,8 @@ const WRITE_METHODS: &[&str] = &[
     #[cfg(feature = "graphql")]
     "graphql.config.set",
     "memory.config.update",
+    "memory.delete",
+    "memory.restore",
     "location.result",
     "openclaw.import",
     "voicecall.initiate",
@@ -616,6 +619,18 @@ mod tests {
         assert!(
             authorize_method("feedback.submit", "operator", &scopes(&["operator.write"])).is_none()
         );
+    }
+
+    #[test]
+    fn memory_list_requires_read_and_edits_require_write() {
+        assert!(authorize_method("memory.list", "operator", &scopes(&["operator.read"])).is_none());
+        for method in ["memory.delete", "memory.restore"] {
+            assert_error_code(
+                authorize_method(method, "operator", &scopes(&["operator.read"])),
+                "UNAUTHORIZED",
+            );
+            assert!(authorize_method(method, "operator", &scopes(&["operator.write"])).is_none());
+        }
     }
 
     #[test]
@@ -1133,6 +1148,9 @@ mod tests {
             "memory.status",
             "memory.search",
             "memory.config.get",
+            "memory.list",
+            "memory.delete",
+            "memory.restore",
             "exec.approval.request",
             "exec.approval.resolve",
             "subscribe",

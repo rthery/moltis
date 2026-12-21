@@ -11,6 +11,7 @@ pub mod embeddings_fallback;
 #[allow(unsafe_code)] // FFI wrappers for llama-cpp-2 require unsafe Send/Sync impls.
 pub mod embeddings_local;
 pub mod embeddings_openai;
+pub mod entries;
 pub mod error;
 pub mod manager;
 pub mod reranking;

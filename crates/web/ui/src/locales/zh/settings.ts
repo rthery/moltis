@@ -325,4 +325,21 @@ export default {
 		subscribedDevices: "已订阅设备 ({{count}})",
 		noDevicesYet: "暂无已订阅的设备。",
 	},
+	// ── Family memories section ──────────────────────────────
+	familyMemories: {
+		title: "记忆",
+		description: "{{name}} 只记住你要求它记住的内容，例如说\u201c记住\u2026\u201d。它会在每次对话中使用这些记忆。",
+		empty: "还没有保存任何内容。在对话中说\u201c记住\u2026\u201d即可。",
+		loading: "加载中\u2026",
+		savedOn: "保存于 {{date}}",
+		savedFrom: "保存于 {{date}}，来自\u201c{{chat}}\u201d",
+		from: "来自\u201c{{chat}}\u201d",
+		delete: "删除",
+		deleteLabel: "删除记忆",
+		deleted: "已删除记忆",
+		undo: "撤销",
+		loadFailed: "无法加载你的记忆",
+		deleteFailed: "无法删除这条记忆",
+		restoreFailed: "无法恢复这条记忆",
+	},
 };
