@@ -6,6 +6,7 @@
 // Icons use CSS mask-image classes (icon-*) backed by SVG files on disk.
 
 import { isChatAtBottom, scrollChatToBottom } from "./chat-ui";
+import { appendFamilyPhotoStrip } from "./family-photos";
 import * as gon from "./gon";
 import { formatAnswerDuration, sendRpc } from "./helpers";
 import { buildFeedbackButtons, feedbackStatus } from "./message-feedback";
@@ -65,6 +66,8 @@ export function appendMessageActions(ctx: MessageActionContext): void {
 		}
 		warningEl.textContent = ctx.audioWarning;
 	}
+
+	if (gon.familyMode()) appendFamilyPhotoStrip(messageEl);
 
 	const bar = document.createElement("div");
 	bar.className = "msg-action-bar";
@@ -257,6 +260,7 @@ function extractPlainText(messageEl: HTMLElement): string {
 		".msg-model-footer",
 		".msg-provider-note",
 		".msg-action-bar",
+		".family-photos",
 		".msg-reasoning",
 		".msg-voice-player-slot",
 		".msg-voice-warning",

@@ -231,6 +231,10 @@ export default {
 			done: "{{label}} 已重新连接。",
 			failed: "无法重新连接 {{label}}，请在设置中重试。",
 		},
+		photos: {
+			photo: "照片",
+			seeAll: "在 {{app}} 中查看全部",
+		},
 		tool: {
 			running: "{{title}}\u2026",
 			done: "{{title}} \u00b7 完成",

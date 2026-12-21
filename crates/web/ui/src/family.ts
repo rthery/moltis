@@ -1,5 +1,6 @@
 // ── Vesta family UI helpers ─────────────────────────────────
 
+import { rememberFamilyPhotos } from "./family-photos";
 import { renderFamilyReconnectCard } from "./family-reconnect";
 import { familyMode, get } from "./gon";
 import { sendRpc } from "./helpers";
@@ -185,6 +186,7 @@ export function completeFamilyToolLine(
 	setIcon(line, success ? "ok" : "err");
 	const title = wrap.dataset.title || toolTitle(call);
 	if (success) {
+		rememberFamilyPhotos(wrap, result);
 		const count = resultCount(result);
 		if (count === null) label.textContent = t("chat:family.tool.done", { title });
 		else if (count === 1) label.textContent = t("chat:family.tool.resultsOne", { title });

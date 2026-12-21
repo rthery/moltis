@@ -139,6 +139,26 @@ fn web_url(url: &str) -> Option<String> {
     (lower.starts_with("https://") || lower.starts_with("http://")).then(|| url.to_owned())
 }
 
+/// ` <origin>` for each HTTPS `[[family.apps]]` entry, for `img-src`.
+fn family_image_sources(apps: &[moltis_config::schema::FamilyApp]) -> String {
+    let mut out = String::new();
+    for app in apps {
+        let Ok(url) = url::Url::parse(app.url.trim()) else {
+            continue;
+        };
+        let origin = url.origin().ascii_serialization();
+        // `;`, `,` and `*` are legal in hosts and would widen the policy.
+        let safe = origin
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._:/[]".contains(c));
+        if url.scheme() == "https" && safe {
+            out.push(' ');
+            out.push_str(&origin);
+        }
+    }
+    out
+}
+
 #[derive(serde::Serialize)]
 struct FamilyProviderGon {
     name: String,
@@ -1159,11 +1179,16 @@ pub(crate) async fn render_spa_template(
         },
     };
 
+    let family_images = if family_mode() {
+        family_image_sources(&gateway.config.family.apps)
+    } else {
+        String::new()
+    };
     let csp = format!(
         "default-src 'self'; \
          script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'; \
          style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob: https://github.com https://avatars.githubusercontent.com https://clawhub.ai; \
+         img-src 'self' data: blob: https://github.com https://avatars.githubusercontent.com https://clawhub.ai{family_images}; \
          media-src 'self' blob:; \
          font-src 'self'; \
          connect-src 'self' ws: wss:; \
@@ -1205,6 +1230,29 @@ pub(crate) async fn onboarding_completed(_gw: &GatewayState) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use {super::*, std::io::Write};
+
+    #[test]
+    fn family_image_sources_lists_only_safe_https_origins() {
+        let apps: Vec<_> = [
+            "https://photos.example.org/library?x=1",
+            "http://plain.example.org",
+            "javascript:alert(1)",
+            "https://a;script-src.example.org",
+            "https://*",
+            "https://local.example.org:8443/",
+            "not a url",
+        ]
+        .into_iter()
+        .map(|url| moltis_config::schema::FamilyApp {
+            url: url.to_owned(),
+            ..Default::default()
+        })
+        .collect();
+        assert_eq!(
+            family_image_sources(&apps),
+            " https://photos.example.org https://local.example.org:8443"
+        );
+    }
 
     #[test]
     fn parse_git_branch_filters_defaults() {

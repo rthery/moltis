@@ -233,6 +233,10 @@ export default {
 			done: "{{label}} is connected again.",
 			failed: "Couldn't reconnect {{label}}. Try again from Settings.",
 		},
+		photos: {
+			photo: "Photo",
+			seeAll: "See all in {{app}}",
+		},
 		tool: {
 			running: "{{title}}\u2026",
 			done: "{{title}} \u00b7 done",
