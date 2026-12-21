@@ -153,6 +153,10 @@ impl AgentTool for McpToolAdapter {
         McpAgentTool::name(&self.0)
     }
 
+    fn display_title(&self) -> Option<&str> {
+        self.0.title()
+    }
+
     fn description(&self) -> &str {
         McpAgentTool::description(&self.0)
     }

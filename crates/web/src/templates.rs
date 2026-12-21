@@ -119,6 +119,7 @@ struct FamilyGon {
 #[derive(serde::Serialize)]
 struct FamilyServiceGon {
     label: String,
+    mcp: Option<String>,
     glyph: Option<String>,
     description: Option<String>,
     /// Built in, or its MCP server is configured and enabled.
@@ -152,6 +153,7 @@ async fn build_family_gon(gw: &GatewayState) -> FamilyGon {
             };
             FamilyServiceGon {
                 label: svc.label.clone(),
+                mcp: svc.mcp.clone(),
                 glyph: svc.glyph.clone(),
                 description: svc.description.clone(),
                 available,

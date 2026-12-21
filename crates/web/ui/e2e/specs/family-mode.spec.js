@@ -223,4 +223,98 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(page.locator("#approval-e2e-mcp-here")).toBeVisible();
 		await expect(page.locator("#approval-e2e-mcp-other")).toHaveCount(0);
 	});
+	const toolEvent = (state, toolCallId, extra = {}) => ({
+		event: "chat",
+		payload: {
+			sessionKey: "main",
+			runId: "e2e-run",
+			state,
+			toolCallId,
+			toolName: "mcp__visum__photos_search",
+			...extra,
+		},
+	});
+	const toolArgs = { query: "No\u00ebl", year: 2025 };
+
+	test("an MCP tool call shows as one status line with a spinner", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "chat.clear", {});
+		await expectRpcOk(page, "system-event", toolEvent("tool_call_start", "e2e-run1", { arguments: toolArgs }));
+		const line = page.locator("#tool-e2e-run-e2e-run1");
+		await expect(line).toBeVisible();
+		await expect(line.locator(".family-tool-label")).toHaveText("Photos search\u2026");
+		await expect(line.locator(".family-tool-icon-running")).toBeVisible();
+		await expect(line.locator(".family-tool-line")).toHaveAttribute("aria-expanded", "false");
+		await expect(page.locator("#messages .exec-card")).toHaveCount(0);
+		await expect(page.locator("#messages")).not.toContainText("mcp__");
+	});
+
+	test("a finished MCP tool call shows its count and expands to details", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "chat.clear", {});
+		await expectRpcOk(
+			page,
+			"system-event",
+			toolEvent("tool_call_start", "e2e-ok", { arguments: toolArgs, toolTitle: "Search photos" }),
+		);
+		const items = Array.from({ length: 25 }, (_, i) => ({ id: `p${i}` }));
+		await expectRpcOk(page, "system-event", toolEvent("tool_call_end", "e2e-ok", { success: true, result: { items } }));
+		const line = page.locator("#tool-e2e-run-e2e-ok");
+		await expect(line.locator(".family-tool-label")).toHaveText("Search photos \u00b7 25 results");
+		await expect(line.locator(".family-tool-icon-ok")).toBeVisible();
+		await expect(line.locator(".family-tool-icon-running")).toHaveCount(0);
+		await expect(line.locator(".family-tool-retry")).toHaveCount(0);
+
+		const toggle = line.locator(".family-tool-line");
+		const details = line.locator(".family-tool-details");
+		await expect(details).toBeHidden();
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-expanded", "true");
+		await expect(details).toBeVisible();
+		const rows = details.locator(".family-tool-row");
+		await expect(rows).toHaveCount(3);
+		await expect(rows.nth(0).locator("dt")).toHaveText("query");
+		await expect(rows.nth(0).locator("dd")).toHaveText("No\u00ebl");
+		await expect(rows.nth(1).locator("dd")).toHaveText("2025");
+		await expect(rows.nth(2).locator("dt")).toHaveText("Result");
+		await expect(rows.nth(2).locator("dd")).toContainText('"items"');
+		await expect(page.locator("#messages .exec-card")).toHaveCount(0);
+		await expect(page.locator("#messages")).not.toContainText("$ mcp__");
+	});
+
+	test("a failed MCP tool call says the service didn't answer, Try again refills", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "chat.clear", {});
+		await expectRpcOk(page, "system-event", {
+			event: "chat",
+			payload: { sessionKey: "main", state: "user_message", text: "Mes photos de la plage", seq: 999901 },
+		});
+		await expectRpcOk(page, "system-event", toolEvent("tool_call_start", "e2e-err", { arguments: toolArgs }));
+		await expectRpcOk(
+			page,
+			"system-event",
+			toolEvent("tool_call_end", "e2e-err", {
+				success: false,
+				error: { detail: "MCP tool error: connection refused" },
+			}),
+		);
+		const line = page.locator("#tool-e2e-run-e2e-err");
+		await expect(line.locator(".family-tool-label")).toHaveText("Visum didn't answer");
+		await expect(line.locator(".family-tool-icon-err")).toBeVisible();
+		await expect(line.locator(".family-tool-details")).toBeHidden();
+		await expect(line.locator(".family-tool-line")).not.toContainText("MCP tool error");
+
+		await line.locator(".family-tool-line").click();
+		const errRow = line.locator(".family-tool-row").last();
+		await expect(errRow.locator("dt")).toHaveText("Error");
+		await expect(errRow.locator("dd")).toHaveText("MCP tool error: connection refused");
+
+		await line.getByRole("button", { name: "Try again" }).click();
+		await expect(page.locator("#chatInput")).toHaveValue("Mes photos de la plage");
+		await expect(page.locator("#chatInput")).toBeFocused();
+		await expect(page.locator("#messages .exec-card")).toHaveCount(0);
+	});
 });

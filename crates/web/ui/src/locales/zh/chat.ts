@@ -223,6 +223,16 @@ export default {
 		connected: "已连接",
 		suggestions: "建议",
 		usingProvider: "这次由 {{name}} 回答",
+		tool: {
+			running: "{{title}}\u2026",
+			done: "{{title}} \u00b7 完成",
+			resultsOne: "{{title}} \u00b7 1 个结果",
+			results: "{{title}} \u00b7 {{count}} 个结果",
+			failed: "{{service}} 没有响应",
+			retry: "重试",
+			result: "结果",
+			error: "错误",
+		},
 	},
 	// ── Approval card ────────────────────────────────────────
 	approval: {

@@ -9,7 +9,13 @@ import {
 	smartScrollToBottom,
 	stripChannelPrefix,
 } from "../chat-ui";
-import { prependFamilyProviderNote } from "../family";
+import {
+	completeFamilyToolLine,
+	familyMcpTool,
+	prependFamilyProviderNote,
+	renderFamilyToolLine,
+	settleFamilyToolLines,
+} from "../family";
 import { familyMode } from "../gon";
 import {
 	formatAssistantTokenUsage,
@@ -127,6 +133,11 @@ function isToolValidationErrorPayload(p: ChatPayload): boolean {
 }
 
 export function completeToolCard(toolCard: HTMLElement, p: ChatPayload, eventSession: string): void {
+	const mcp = toolCard.classList.contains("family-tool") ? familyMcpTool(p.toolName) : null;
+	if (mcp) {
+		completeFamilyToolLine(toolCard, mcp, p.success === true, p.result, p.error?.detail || p.error?.message);
+		return;
+	}
 	// Use muted "retry" style for validation errors, normal styles otherwise.
 	if (isToolValidationErrorPayload(p)) {
 		toolCard.className = "msg exec-card exec-retry";
@@ -166,6 +177,7 @@ export function completeToolCard(toolCard: HTMLElement, p: ChatPayload, eventSes
 
 export function clearStaleRunningToolCards(): void {
 	if (!S.chatMsgBox) return;
+	settleFamilyToolLines(S.chatMsgBox);
 	const statusEls = S.chatMsgBox.querySelectorAll(".msg.exec-card .exec-status");
 	for (const statusEl of statusEls) {
 		const card = statusEl.closest(".msg.exec-card") as HTMLElement | null;
@@ -205,13 +217,8 @@ export function handleToolCallStartDom(p: ChatPayload, eventSession: string): vo
 	}
 	const cardId = toolCallCardId(p);
 	if (document.getElementById(cardId)) return;
-	const tpl = S.$<HTMLTemplateElement>("tpl-exec-card")!;
-	const frag = tpl.content.cloneNode(true) as DocumentFragment;
-	const card = frag.firstElementChild as HTMLElement;
-	card.id = cardId;
-	const cmd = toolCallSummary(p.toolName, p.arguments, p.executionMode);
-	const cmdEl = card.querySelector("[data-cmd]");
-	if (cmdEl) cmdEl.textContent = ` ${cmd}`;
+	const mcp = familyMcpTool(p.toolName, p.toolTitle);
+	const card = mcp ? renderFamilyToolLine(cardId, mcp, p.arguments) : execCard(cardId, p);
 	// Preserve thinking text as a reasoning disclosure inside the tool card
 	if (thinkingText) appendReasoningDisclosure(card, thinkingText);
 	clearChatEmptyState();
@@ -223,6 +230,17 @@ export function handleToolCallStartDom(p: ChatPayload, eventSession: string): vo
 		completeToolCard(card, pendingEnd as ChatPayload, eventSession);
 	}
 	smartScrollToBottom();
+}
+
+function execCard(cardId: string, p: ChatPayload): HTMLElement {
+	const tpl = S.$<HTMLTemplateElement>("tpl-exec-card")!;
+	const frag = tpl.content.cloneNode(true) as DocumentFragment;
+	const card = frag.firstElementChild as HTMLElement;
+	card.id = cardId;
+	const cmd = toolCallSummary(p.toolName, p.arguments, p.executionMode);
+	const cmdEl = card.querySelector("[data-cmd]");
+	if (cmdEl) cmdEl.textContent = ` ${cmd}`;
+	return card;
 }
 
 // ── Channel user message rendering ────────────────────────────

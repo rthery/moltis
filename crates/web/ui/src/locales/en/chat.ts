@@ -225,6 +225,16 @@ export default {
 		connected: "Connected",
 		suggestions: "Suggestions",
 		usingProvider: "Using {{name}} for this one",
+		tool: {
+			running: "{{title}}\u2026",
+			done: "{{title}} \u00b7 done",
+			resultsOne: "{{title}} \u00b7 1 result",
+			results: "{{title}} \u00b7 {{count}} results",
+			failed: "{{service}} didn't answer",
+			retry: "Try again",
+			result: "Result",
+			error: "Error",
+		},
 	},
 	// ── Approval card ────────────────────────────────────────
 	approval: {

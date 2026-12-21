@@ -267,6 +267,8 @@ export interface GonData {
 export type GonKey = keyof GonData;
 
 export interface FamilyService {
+	/** MCP server name; not sent by the server yet. */
+	mcp?: string | null;
 	label: string;
 	glyph: string | null;
 	description: string | null;

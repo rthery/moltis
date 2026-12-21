@@ -347,12 +347,18 @@ pub(crate) async fn run_with_tools(
             .map(|dispatcher| Arc::new(Mutex::new(dispatcher)))
     };
     let channel_stream_for_events = channel_stream_dispatcher.as_ref().map(Arc::clone);
-    let channel_tool_names: HashSet<String> = tool_registry
-        .read()
-        .await
-        .list_names()
-        .into_iter()
-        .collect();
+    let (channel_tool_names, tool_titles) = {
+        let registry = tool_registry.read().await;
+        let names: HashSet<String> = registry.list_names().into_iter().collect();
+        let titles: HashMap<String, String> = names
+            .iter()
+            .filter_map(|name| {
+                let title = registry.get(name)?.display_title()?.to_owned();
+                Some((name.clone(), title))
+            })
+            .collect();
+        (names, titles)
+    };
     let event_forwarder_task = tokio::spawn(async move {
         // Track tool call arguments from ToolCallStart so they can be persisted in ToolCallEnd.
         let mut tool_args_map: HashMap<String, Value> = HashMap::new();
@@ -443,6 +449,9 @@ pub(crate) async fn run_with_tools(
                         "arguments": arguments,
                         "seq": seq,
                     });
+                    if let Some(title) = tool_titles.get(&name) {
+                        payload["toolTitle"] = serde_json::json!(title);
+                    }
                     if is_browser {
                         payload["executionMode"] = serde_json::json!(if session_is_sandboxed {
                             "sandbox"

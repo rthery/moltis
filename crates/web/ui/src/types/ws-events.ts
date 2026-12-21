@@ -77,6 +77,8 @@ export interface ToolCallPayload {
 	runId?: string;
 	toolCallId?: string;
 	toolName?: string;
+	/** MCP tool display title. */
+	toolTitle?: string | null;
 	arguments?: Record<string, unknown>;
 	executionMode?: string;
 	messageIndex?: number;
@@ -140,6 +142,8 @@ export interface ChatPayload {
 	messageIndex?: number;
 	toolCallId?: string;
 	toolName?: string;
+	/** MCP tool display title. */
+	toolTitle?: string | null;
 	arguments?: Record<string, unknown>;
 	executionMode?: string;
 	success?: boolean;

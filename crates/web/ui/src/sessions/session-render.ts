@@ -15,7 +15,7 @@ import {
 	updateTokenBar,
 } from "../chat-ui";
 import { highlightCodeBlocks } from "../code-highlight";
-import { prependFamilyProviderNote } from "../family";
+import { completeFamilyToolLine, familyMcpTool, prependFamilyProviderNote, renderFamilyToolLine } from "../family";
 import * as gon from "../gon";
 import {
 	formatAssistantTokenUsage,
@@ -304,7 +304,22 @@ function renderHistoryAssistantMessage(msg: AssistantMsg): HTMLElement | null {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Sequential result field rendering
+let historyToolSeq = 0;
+
+function renderHistoryFamilyTool(msg: ToolResultMsg): HTMLElement | null {
+	const mcp = familyMcpTool(msg.tool_name);
+	if (!mcp) return null;
+	historyToolSeq++;
+	const line = renderFamilyToolLine(`tool-history-${historyToolSeq}`, mcp, msg.arguments);
+	completeFamilyToolLine(line, mcp, msg.success === true, msg.result, msg.error);
+	if (msg.reasoning) appendReasoningDisclosure(line, msg.reasoning);
+	S.chatMsgBox?.appendChild(line);
+	return line;
+}
+
 function renderHistoryToolResult(msg: ToolResultMsg): HTMLElement {
+	const familyLine = renderHistoryFamilyTool(msg);
+	if (familyLine) return familyLine;
 	const tpl = S.$<HTMLTemplateElement>("tpl-exec-card")!;
 	const frag = tpl.content.cloneNode(true) as DocumentFragment;
 	const card = frag.firstElementChild as HTMLElement;

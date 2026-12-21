@@ -508,3 +508,128 @@ html[data-family] .mcp-approval-btn-ghost:hover:not(:disabled) {
 		flex: 1 1 100%;
 	}
 }
+
+/* MCP tool status line, board "Chat states". */
+html[data-family] .msg.family-tool {
+	align-self: flex-start;
+	max-width: 100%;
+	padding: 0;
+	white-space: normal;
+	background: none;
+	border: 0;
+}
+
+html[data-family] .family-tool-line {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 0;
+	border: 0;
+	background: none;
+	color: var(--muted);
+	font: inherit;
+	font-size: 14px;
+	line-height: 20px;
+	text-align: left;
+	cursor: pointer;
+}
+
+html[data-family] .family-tool-line:hover,
+html[data-family] .family-tool-line[aria-expanded="true"] {
+	color: var(--text);
+}
+
+html[data-family] .family-tool-line:focus-visible,
+html[data-family] .family-tool-retry:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+html[data-family] .family-tool-icon {
+	flex: none;
+	width: 16px;
+	height: 16px;
+}
+
+html[data-family] svg.family-tool-icon {
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+html[data-family] .family-tool-icon-running {
+	border: 2px solid var(--border);
+	border-top-color: var(--text);
+	border-radius: 50%;
+	animation: ts-spin 1s linear infinite;
+}
+
+html[data-family] .family-tool-icon-err {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 1.5px solid currentColor;
+	border-radius: 50%;
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+html[data-family] .family-tool-details {
+	display: grid;
+	gap: 4px;
+	margin: 4px 0 8px 7px;
+	padding: 8px 16px;
+	border-left: 2px solid var(--border);
+	color: var(--muted);
+	font-size: 14px;
+	line-height: 20px;
+}
+
+html[data-family] .family-tool-details[hidden] {
+	display: none;
+}
+
+html[data-family] .family-tool-row {
+	display: grid;
+	grid-template-columns: minmax(64px, max-content) 1fr;
+	gap: 12px;
+}
+
+html[data-family] .family-tool-details dt {
+	color: var(--text);
+	font-weight: 500;
+}
+
+html[data-family] .family-tool-details dd {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+html[data-family] .family-tool-retry {
+	display: block;
+	height: 36px;
+	margin-top: 8px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 8px;
+	background: var(--surface2);
+	color: var(--text);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+html[data-family] .family-tool-retry:hover {
+	background: var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html[data-family] .family-tool-icon-running {
+		animation: none;
+	}
+}

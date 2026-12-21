@@ -42,6 +42,10 @@ pub trait AgentTool: Send + Sync {
     fn name(&self) -> &str;
     fn description(&self) -> &str;
     fn parameters_schema(&self) -> serde_json::Value;
+    /// Name shown to people, when the tool declares one (MCP `title`).
+    fn display_title(&self) -> Option<&str> {
+        None
+    }
     /// Opportunistic post-start initialization hook.
     async fn warmup(&self) -> Result<()> {
         Ok(())
