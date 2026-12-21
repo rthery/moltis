@@ -7,6 +7,7 @@
 
 pub mod credential_store;
 pub mod error;
+pub mod front_door;
 pub mod locality;
 pub mod webauthn;
 

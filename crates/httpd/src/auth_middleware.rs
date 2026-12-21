@@ -40,6 +40,8 @@ pub enum AuthResult {
     SetupRequired,
     /// Credentials exist but request is not authenticated.
     Unauthorized,
+    /// Authenticated by the front door as another user than the instance owner.
+    Forbidden,
 }
 
 /// Single source of truth for auth decisions.
@@ -53,6 +55,28 @@ pub async fn check_auth(
     headers: &HeaderMap,
     is_local: bool,
 ) -> AuthResult {
+    check_auth_with(store, headers, is_local, moltis_auth::front_door::get()).await
+}
+
+/// [`check_auth`] with an explicit front door: when set, it is the only way in.
+pub async fn check_auth_with(
+    store: &CredentialStore,
+    headers: &HeaderMap,
+    is_local: bool,
+    front_door: Option<&moltis_auth::front_door::FrontDoor>,
+) -> AuthResult {
+    if let Some(front_door) = front_door {
+        use moltis_auth::front_door::FrontDoorCheck;
+        return match front_door.check(headers, is_local) {
+            FrontDoorCheck::Allowed => AuthResult::Allowed(AuthIdentity {
+                method: AuthMethod::Loopback,
+                scopes: Vec::new(),
+            }),
+            FrontDoorCheck::Unauthorized => AuthResult::Unauthorized,
+            FrontDoorCheck::Forbidden => AuthResult::Forbidden,
+        };
+    }
+
     if store.is_auth_disabled() {
         return if is_local {
             AuthResult::Allowed(AuthIdentity {
@@ -126,7 +150,7 @@ pub(crate) async fn resolve_request_identity(
     });
     match check_auth(store, headers, is_local).await {
         AuthResult::Allowed(id) => Ok(Some(id)),
-        AuthResult::SetupRequired | AuthResult::Unauthorized => Err(()),
+        AuthResult::SetupRequired | AuthResult::Unauthorized | AuthResult::Forbidden => Err(()),
     }
 }
 
@@ -152,6 +176,38 @@ pub async fn auth_gate(
         && path != "/ws"
     {
         tracing::warn!(path, "auth_gate: SPA request entering middleware");
+    }
+
+    // Behind a front door every path but the health check needs its headers, and a
+    // failure never falls back to the login or onboarding pages.
+    if let Some(front_door) = moltis_auth::front_door::get() {
+        if path == "/health" {
+            return next.run(request).await;
+        }
+        let is_local = is_local_connection(
+            request.headers(),
+            addr,
+            state.gateway.behind_proxy,
+            state.gateway.trust_docker_loopback,
+        );
+        let store = state.gateway.credential_store.as_deref();
+        let result = match store {
+            Some(store) => {
+                check_auth_with(store, request.headers(), is_local, Some(front_door)).await
+            },
+            None => AuthResult::Unauthorized,
+        };
+        return match result {
+            AuthResult::Allowed(identity) => {
+                request.extensions_mut().insert(identity);
+                next.run(request).await
+            },
+            AuthResult::Forbidden => StatusCode::FORBIDDEN.into_response(),
+            AuthResult::SetupRequired | AuthResult::Unauthorized => {
+                warn!(path, remote = %addr, "auth reject: request not from the front door");
+                StatusCode::UNAUTHORIZED.into_response()
+            },
+        };
     }
 
     // Public paths — no auth needed.
@@ -269,6 +325,7 @@ pub async fn auth_gate(
                 Redirect::to("/login").into_response()
             }
         },
+        AuthResult::Forbidden => StatusCode::FORBIDDEN.into_response(),
     }
 }
 

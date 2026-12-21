@@ -33,6 +33,10 @@ pub(crate) async fn authorize_terminal_websocket(
     credential_store: Option<&Arc<moltis_gateway::auth::CredentialStore>>,
     is_local: bool,
 ) -> TerminalAuthOutcome {
+    // Instances behind a front door never get a host shell.
+    if moltis_auth::front_door::enabled() {
+        return TerminalAuthOutcome::Forbidden;
+    }
     if let Some(identity) = existing_identity {
         return if moltis_httpd::auth_middleware::require_admin_scope(Some(identity)).is_ok() {
             TerminalAuthOutcome::Allowed
@@ -57,6 +61,7 @@ pub(crate) async fn authorize_terminal_websocket(
         | moltis_httpd::auth_middleware::AuthResult::Unauthorized => {
             TerminalAuthOutcome::Unauthorized
         },
+        moltis_httpd::auth_middleware::AuthResult::Forbidden => TerminalAuthOutcome::Forbidden,
     }
 }
 

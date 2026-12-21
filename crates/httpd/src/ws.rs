@@ -194,8 +194,13 @@ pub async fn handle_connection(
     // Device token verification result (if any).
     let mut device_token_device_id: Option<String> = None;
 
+    // Behind a front door the upgrade headers are the only credential: no key, token,
+    // password or loopback fallback in the connect message.
+    let front_door = moltis_auth::front_door::enabled();
+
     // Check Ed25519 public key first (new challenge-response auth for nodes).
     if !authenticated
+        && !front_door
         && let Some(ref pk_b64) = params.auth.as_ref().and_then(|a| a.public_key.clone())
         && let Some(ref store) = state.pairing_store
     {
@@ -611,6 +616,7 @@ pub async fn handle_connection(
 
     // Check device token (used by paired nodes, legacy path).
     if !authenticated
+        && !front_door
         && let Some(ref dt) = params.auth.as_ref().and_then(|a| a.device_token.clone())
         && let Some(ref store) = state.pairing_store
     {
@@ -725,7 +731,10 @@ pub async fn handle_connection(
         }
     }
 
-    if !authenticated && let Some(ref cred_store) = state.credential_store {
+    if !authenticated
+        && !front_door
+        && let Some(ref cred_store) = state.credential_store
+    {
         if cred_store.is_setup_complete() {
             // Check API key.
             if let Some(ref api_key) = params.auth.as_ref().and_then(|a| a.api_key.clone())
@@ -752,7 +761,7 @@ pub async fn handle_connection(
     }
 
     // Fall back to legacy env-var auth if credential store didn't authenticate.
-    if !authenticated {
+    if !authenticated && !front_door {
         let has_legacy_auth = state.auth.token.is_some() || state.auth.password.is_some();
         if has_legacy_auth {
             let provided_token = params.auth.as_ref().and_then(|a| a.token.as_deref());
