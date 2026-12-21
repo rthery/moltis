@@ -224,9 +224,12 @@ impl McpOAuthProvider {
         let flow = OAuthFlow::new(config);
         match flow.refresh(refresh_token.expose_secret()).await {
             Ok(new_tokens) => {
-                self.token_store
-                    .save(&self.store_key(), &new_tokens)
-                    .context("failed to persist refreshed OAuth tokens")?;
+                // The old refresh token is spent at the server now: keep the new pair
+                // in memory even if the file cannot be written.
+                *self.cached_token.write().await = Some(new_tokens.clone());
+                if let Err(e) = self.token_store.save(&self.store_key(), &new_tokens) {
+                    warn!(server = %self.server_name, error = %e, "failed to persist refreshed OAuth tokens");
+                }
                 info!(server = %self.server_name, "MCP OAuth token refreshed");
                 Ok(Some(new_tokens))
             },
@@ -586,18 +589,16 @@ impl McpAuthProvider for McpOAuthProvider {
         if let Some(tokens) = self.token_store.load(&self.store_key()) {
             if Self::is_token_expired(&tokens) {
                 let _refreshing = self.refresh_lock.lock().await;
-                // Another caller may have refreshed while this one waited.
-                if let Some(fresh) = self
-                    .token_store
-                    .load(&self.store_key())
-                    .filter(|t| !Self::is_token_expired(t))
-                {
-                    let token = fresh.access_token.clone();
-                    *self.cached_token.write().await = Some(fresh);
+                // Another caller may have refreshed while this one waited: use what it
+                // left, and never send the refresh token read before the lock.
+                let current = self.token_store.load(&self.store_key()).unwrap_or(tokens);
+                if !Self::is_token_expired(&current) {
+                    let token = current.access_token.clone();
+                    *self.cached_token.write().await = Some(current);
                     *self.state.write().await = McpAuthState::Authenticated;
                     return Ok(Some(token));
                 }
-                if let Some(new_tokens) = self.try_refresh(&tokens).await? {
+                if let Some(new_tokens) = self.try_refresh(&current).await? {
                     let token = new_tokens.access_token.clone();
                     *self.cached_token.write().await = Some(new_tokens);
                     *self.state.write().await = McpAuthState::Authenticated;
@@ -934,6 +935,57 @@ mod tests {
             assert_eq!(token.unwrap().unwrap().expose_secret(), "at-2");
         }
         token_endpoint.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn a_waiting_caller_refreshes_with_the_new_token() {
+        let mut server = mockito::Server::new_async().await;
+        // Short-lived answers keep the stored pair "expired", so the waiter refreshes too.
+        let first = server
+            .mock("POST", "/token")
+            .match_body(mockito::Matcher::UrlEncoded("refresh_token".into(), "rt-1".into()))
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"access_token":"at-2","token_type":"Bearer","expires_in":30,"refresh_token":"rt-2"}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let second = server
+            .mock("POST", "/token")
+            .match_body(mockito::Matcher::UrlEncoded("refresh_token".into(), "rt-2".into()))
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"access_token":"at-3","token_type":"Bearer","expires_in":30,"refresh_token":"rt-3"}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let token_store = TokenStore::with_path(dir.path().join("tokens.json"));
+        token_store
+            .save("mcp:test-server", &OAuthTokens {
+                access_token: Secret::new("at-1".to_string()),
+                refresh_token: Some(Secret::new("rt-1".to_string())),
+                id_token: None,
+                account_id: None,
+                expires_at: Some(0),
+            })
+            .unwrap();
+        let provider = McpOAuthProvider::with_stores(
+            "test-server",
+            "https://mcp.example.com",
+            token_store,
+            RegistrationStore::with_path(dir.path().join("registrations.json")),
+        )
+        .with_oauth_override(McpOAuthOverride {
+            client_id: "client".into(),
+            client_secret: None,
+            auth_url: format!("{}/authorize", server.url()),
+            token_url: format!("{}/token", server.url()),
+            scopes: Vec::new(),
+        });
+
+        let (a, b) = tokio::join!(provider.access_token(), provider.access_token());
+        assert!(a.unwrap().is_some() && b.unwrap().is_some());
+        first.assert_async().await;
+        second.assert_async().await;
     }
 
     #[tokio::test]
