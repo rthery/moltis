@@ -22,6 +22,17 @@ pub(crate) use moltis_mcp_agent_bridge::sync_mcp_tools;
 // ── Config parsing helper ───────────────────────────────────────────────────
 
 // Extract an `McpServerConfig` from JSON params.
+/// Behind the Vesta front door the server list comes from Vesta's config only: adding,
+/// editing or removing a server could point the instance at any host.
+fn server_list_change(front_door: bool) -> Result<(), ServiceError> {
+    if front_door {
+        return Err(ServiceError::forbidden(
+            "MCP servers are managed by Vesta and cannot be changed here",
+        ));
+    }
+    Ok(())
+}
+
 // ── LiveMcpService ──────────────────────────────────────────────────────────
 
 /// Live MCP service delegating to `McpManager`.
@@ -97,6 +108,7 @@ impl McpService for LiveMcpService {
     }
 
     async fn add(&self, params: Value) -> ServiceResult {
+        server_list_change(moltis_auth::front_door::enabled())?;
         let name = params
             .get("name")
             .and_then(|v| v.as_str())
@@ -165,6 +177,7 @@ impl McpService for LiveMcpService {
     }
 
     async fn remove(&self, params: Value) -> ServiceResult {
+        server_list_change(moltis_auth::front_door::enabled())?;
         let name = params
             .get("name")
             .and_then(|v| v.as_str())
@@ -287,6 +300,7 @@ impl McpService for LiveMcpService {
     }
 
     async fn update(&self, params: Value) -> ServiceResult {
+        server_list_change(moltis_auth::front_door::enabled())?;
         let name = params
             .get("name")
             .and_then(|v| v.as_str())
@@ -393,5 +407,19 @@ impl McpService for LiveMcpService {
     async fn update_request_timeout(&self, request_timeout_secs: u64) -> ServiceResult {
         self.manager.set_request_timeout_secs(request_timeout_secs);
         Ok(serde_json::json!({ "ok": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn front_door_keeps_the_server_list() {
+        assert!(matches!(
+            server_list_change(true),
+            Err(ServiceError::Forbidden { .. })
+        ));
+        assert!(server_list_change(false).is_ok());
     }
 }
