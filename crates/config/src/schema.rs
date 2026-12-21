@@ -398,6 +398,7 @@ pub struct MoltisConfig {
 /// intro = "I'm Vesta, the family assistant."
 /// suggestions = ["Photos from last Christmas"]
 /// vesta_version = "0.1.0"
+/// atrium_url = "https://atrium.example.org"
 ///
 /// [[family.services]]
 /// mcp = "visum"
@@ -412,6 +413,11 @@ pub struct MoltisConfig {
 /// [[family.providers]]
 /// name = "custom-macbook"
 /// label = "the MacBook"
+///
+/// [[family.apps]]
+/// id = "visum"
+/// name = "Visum"
+/// url = "https://visum.example.org/"
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -423,6 +429,10 @@ pub struct FamilyConfig {
     pub providers: Vec<FamilyProvider>,
     /// Shown on the About page; written by the front door.
     pub vesta_version: Option<String>,
+    /// Atrium origin: the account menu links its `/account` and `/signout`.
+    pub atrium_url: Option<String>,
+    /// Penates services in the top bar launcher, in order.
+    pub apps: Vec<FamilyApp>,
 }
 
 impl FamilyConfig {
@@ -433,7 +443,18 @@ impl FamilyConfig {
             && self.services.is_empty()
             && self.providers.is_empty()
             && self.vesta_version.is_none()
+            && self.atrium_url.is_none()
+            && self.apps.is_empty()
     }
+}
+
+/// A launcher entry; `id` names its glyph.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FamilyApp {
+    pub id: String,
+    pub name: String,
+    pub url: String,
 }
 
 /// `name` is the `[providers.<name>]` key; `label` reads inside a sentence.

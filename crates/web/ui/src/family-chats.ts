@@ -1,6 +1,6 @@
 // ── Vesta family chat list chrome: sidebar, phone drawer, phone header ──
 
-import { familyMode } from "./gon";
+import { familyMode, get } from "./gon";
 import { t } from "./i18n";
 import { navigate } from "./router";
 import { routes } from "./routes";
@@ -24,8 +24,12 @@ export const FAMILY_ICONS = {
 	search: "M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0z M21 21l-4.3-4.3",
 	settings:
 		"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915 M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+	layoutGrid:
+		"M4 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z M4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z",
+	user: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2 M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z",
+	logOut: "m16 17 5-5-5-5 M21 12H9 M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
 	vesta:
-		"M3 21h18 M5 21v-5h14v5 M4 16h16 M12 13c-2.5-1-3.5-3.5-1.5-7 .3 1.6 1.2 2.4 2 2.2 1-.6 1-2.2.5-4.2 3 1.8 4 6.5 1 9",
+		"M12 3c3 2.8 4.5 5 4.5 7.2 0 1.2-.5 2.3-1.3 3H8.8c-.8-.7-1.3-1.8-1.3-3 0-1.4.7-2.6 1.7-3.7.3 1.1.9 1.7 1.8 1.7 0-1.8 0-3.5 1-5.2z M5 13h14 M5 13c0 3.3 3 5.5 7 5.5s7-2.2 7-5.5 M12 18.5V21 M8 21h8",
 } as const;
 
 export type FamilyIconName = keyof typeof FAMILY_ICONS;
@@ -37,6 +41,20 @@ export function familyChatTitle(session: { key: string; label?: string | null } 
 	const label = (session?.label || "").trim();
 	if (label && label !== session?.key && !RAW_KEY.test(label)) return label;
 	return t("chat:familyChats.newChat");
+}
+
+/** Display name, then the front-door user name. */
+export function familyUserName(): string {
+	return get("identity")?.user_name?.trim() || get("family")?.user?.trim() || "";
+}
+
+/** Up to two initials, the Penates avatar text. */
+export function familyInitials(name: string): string {
+	const words = name.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return "?";
+	const first = Array.from(words[0])[0] || "";
+	const last = words.length > 1 ? Array.from(words[words.length - 1])[0] || "" : "";
+	return (first + last).toUpperCase();
 }
 
 export function familyIconEl(name: FamilyIconName, className = "family-icon"): SVGSVGElement {
@@ -141,15 +159,33 @@ function buildSidebarFoot(): HTMLElement {
 	settings.appendChild(label);
 	settings.addEventListener("click", () => {
 		closeFamilyDrawer(false);
-		navigate(routes.profile as string);
+		navigate(routes.settings as string);
 	});
 	foot.appendChild(settings);
+	const name = familyUserName();
+	if (name) {
+		const account = document.createElement("button");
+		account.type = "button";
+		account.className = "family-nav family-drawer-account";
+		const avatar = document.createElement("span");
+		avatar.className = "family-avatar family-avatar-sm";
+		avatar.setAttribute("aria-hidden", "true");
+		avatar.textContent = familyInitials(name);
+		account.appendChild(avatar);
+		const who = document.createElement("span");
+		who.textContent = name;
+		account.appendChild(who);
+		account.addEventListener("click", () => {
+			closeFamilyDrawer(false);
+			navigate(routes.profile as string);
+		});
+		foot.appendChild(account);
+	}
 	return foot;
 }
 
 function decorateSidebar(sidebar: HTMLElement): void {
 	const search = document.getElementById("sessionSearch") as HTMLInputElement | null;
-	const newBtn = document.getElementById("newSessionBtn");
 	if (search) {
 		search.placeholder = t("chat:familyChats.search");
 		search.setAttribute("aria-label", t("chat:familyChats.search"));
@@ -160,18 +196,6 @@ function decorateSidebar(sidebar: HTMLElement): void {
 			"beforebegin",
 			familyIconEl("search", "family-icon family-icon-sm family-search-icon"),
 		);
-	}
-	if (newBtn) {
-		const label = t("chat:familyChats.newChat");
-		newBtn.textContent = "";
-		newBtn.className = "family-nav family-new-chat";
-		newBtn.title = label;
-		newBtn.setAttribute("aria-label", label);
-		newBtn.appendChild(familyIconEl("squarePen", "family-icon family-icon-sm"));
-		const text = document.createElement("span");
-		text.textContent = label;
-		newBtn.appendChild(text);
-		newBtn.addEventListener("click", () => closeFamilyDrawer(false));
 	}
 	sidebar.insertBefore(buildDrawerHead(), sidebar.firstChild);
 	sidebar.appendChild(buildSidebarFoot());

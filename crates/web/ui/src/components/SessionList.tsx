@@ -509,6 +509,7 @@ function FamilyChatList({ sessions, activeKey, refreshingKey, nowMs }: FamilyCha
 
 	const visible = sessions
 		.filter((s) => !(s.archived || (s.key || "").startsWith("cron:")))
+		.filter((s) => s.messageCount > 0 || s.label || s.replying.value)
 		.sort((a, b) => familyActivity(b) - familyActivity(a) || a.key.localeCompare(b.key));
 
 	function nextKey(key: string): string {
@@ -558,6 +559,14 @@ function FamilyChatList({ sessions, activeKey, refreshingKey, nowMs }: FamilyCha
 
 	const groups: Record<FamilyGroup, Session[]> = { today: [], yesterday: [], earlier: [] };
 	for (const s of visible) groups[familyGroup(familyActivity(s), nowMs)].push(s);
+
+	if (visible.length === 0) {
+		return (
+			<div className="family-chat-list">
+				<p className="family-chat-empty">{t("chat:familyChats.empty")}</p>
+			</div>
+		);
+	}
 
 	return (
 		<div className="family-chat-list">

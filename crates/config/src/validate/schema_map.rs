@@ -720,6 +720,15 @@ pub(super) fn build_schema_map() -> KnownKeys {
                 ("intro", Leaf),
                 ("suggestions", Array(Box::new(Leaf))),
                 ("vesta_version", Leaf),
+                ("atrium_url", Leaf),
+                (
+                    "apps",
+                    Array(Box::new(Struct(HashMap::from([
+                        ("id", Leaf),
+                        ("name", Leaf),
+                        ("url", Leaf),
+                    ])))),
+                ),
                 (
                     "services",
                     Array(Box::new(Struct(HashMap::from([

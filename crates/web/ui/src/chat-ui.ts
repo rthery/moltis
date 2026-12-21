@@ -1,6 +1,7 @@
 // ── Chat UI ─────────────────────────────────────────────────
 
 import { decodeHTML, decodeHTMLAttribute } from "entities/lib/decode.js";
+import { familyMode, get as gonGet } from "./gon";
 import { formatTokens, parseErrorMessage, renderDocument, sendRpc, updateCountdown } from "./helpers";
 import { t } from "./i18n";
 import { defaultChatInputPlaceholder } from "./sessions/channel-binding";
@@ -959,9 +960,9 @@ export function updateCommandInputUI(): void {
 		S.chatInput.setAttribute("aria-label", "Command input");
 	} else {
 		const activeSession = sessionStore.activeSession.value;
-		(S.chatInput as HTMLTextAreaElement).placeholder = defaultChatInputPlaceholder(
-			activeSession ? activeSession.toMeta() : null,
-		);
+		(S.chatInput as HTMLTextAreaElement).placeholder = familyMode()
+			? t("chat:familyChats.placeholder", { name: gonGet("identity")?.name?.trim() || "Vesta" })
+			: defaultChatInputPlaceholder(activeSession ? activeSession.toMeta() : null);
 		S.chatInput.setAttribute("aria-label", "Chat input");
 	}
 	updateTokenBar();

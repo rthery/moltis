@@ -119,6 +119,22 @@ struct FamilyGon {
     /// First `[chat] priority_models` entry, for when no family provider is set.
     default_model: Option<String>,
     vesta_version: Option<String>,
+    atrium_url: Option<String>,
+    apps: Vec<FamilyAppGon>,
+}
+
+#[derive(serde::Serialize)]
+struct FamilyAppGon {
+    id: String,
+    name: String,
+    url: String,
+}
+
+/// `url` when it is an http(s) link, so config cannot inject `javascript:` hrefs.
+fn web_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://")).then(|| url.to_owned())
 }
 
 #[derive(serde::Serialize)]
@@ -199,6 +215,22 @@ async fn build_family_gon(gw: &GatewayState) -> FamilyGon {
         user: moltis_auth::front_door::get().map(|fd| fd.owner().to_owned()),
         default_model: gw.config.chat.priority_models.first().cloned(),
         vesta_version: family.vesta_version.clone(),
+        atrium_url: family
+            .atrium_url
+            .as_deref()
+            .and_then(web_url)
+            .map(|u| u.trim_end_matches('/').to_owned()),
+        apps: family
+            .apps
+            .iter()
+            .filter_map(|app| {
+                Some(FamilyAppGon {
+                    id: app.id.clone(),
+                    name: app.name.clone(),
+                    url: web_url(&app.url)?,
+                })
+            })
+            .collect(),
     }
 }
 
@@ -1172,6 +1204,21 @@ mod tests {
             parse_git_branch("feature/foo"),
             Some("feature/foo".to_owned())
         );
+    }
+
+    #[test]
+    fn web_url_keeps_only_http_links() {
+        assert_eq!(
+            web_url(" https://visum.example.org/ "),
+            Some("https://visum.example.org/".to_owned())
+        );
+        assert_eq!(
+            web_url("HTTP://localhost:7200"),
+            Some("HTTP://localhost:7200".to_owned())
+        );
+        assert_eq!(web_url("javascript:alert(1)"), None);
+        assert_eq!(web_url("/account"), None);
+        assert_eq!(web_url(""), None);
     }
 
     #[test]

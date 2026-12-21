@@ -75,6 +75,7 @@ fn family_section_is_known() {
 intro = "I'm Vesta."
 suggestions = ["Photos from last Christmas"]
 vesta_version = "0.1.0"
+atrium_url = "https://atrium.example.org"
 
 [[family.services]]
 mcp = "visum"
@@ -86,6 +87,11 @@ colour = "red"
 [[family.providers]]
 name = "custom-macbook"
 label = "the MacBook"
+
+[[family.apps]]
+id = "visum"
+name = "Visum"
+url = "https://visum.example.org/"
 "#;
     let result = validate_toml_str(toml);
     let unknown: Vec<_> = result
@@ -107,7 +113,10 @@ read_only_tools = ["mcp__visum__photos_search"]
 "#,
     );
     assert!(
-        !result.diagnostics.iter().any(|d| d.category == "unknown-field"),
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.category == "unknown-field"),
         "got: {:?}",
         result.diagnostics
     );

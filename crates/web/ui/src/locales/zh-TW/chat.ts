@@ -279,6 +279,22 @@ export default {
 		archiveFailed: "無法封存此對話",
 		deleteFailed: "無法刪除此對話",
 		settings: "設定",
+		backToChats: "返回對話",
+		backToSettings: "返回設定",
+		settingsSub: {
+			profile: "姓名、語言、主題",
+			memory: "{{name}} 為你記住的內容",
+			mcp: "{{name}} 可以使用的服務",
+			about: "模型和版本",
+		},
+		services: "服務",
+		account: "帳戶",
+		vestaSettings: "{{name}} 設定",
+		penatesAccount: "Penates 帳戶",
+		signOut: "登出",
+		empty: "你的對話會顯示在這裡。",
+		placeholder: "問問 {{name}}\u2026",
+		hint: "{{name}} 可能會出錯，變更任何內容前都會先詢問。",
 	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {

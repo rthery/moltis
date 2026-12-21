@@ -279,6 +279,22 @@ export default {
 		archiveFailed: "无法归档此对话",
 		deleteFailed: "无法删除此对话",
 		settings: "设置",
+		backToChats: "返回对话",
+		backToSettings: "返回设置",
+		settingsSub: {
+			profile: "姓名、语言、主题",
+			memory: "{{name}} 为你记住的内容",
+			mcp: "{{name}} 可以使用的服务",
+			about: "模型和版本",
+		},
+		services: "服务",
+		account: "账户",
+		vestaSettings: "{{name}} 设置",
+		penatesAccount: "Penates 账户",
+		signOut: "退出登录",
+		empty: "你的对话会显示在这里。",
+		placeholder: "问问 {{name}}\u2026",
+		hint: "{{name}} 可能会出错，更改任何内容前都会先询问。",
 	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {

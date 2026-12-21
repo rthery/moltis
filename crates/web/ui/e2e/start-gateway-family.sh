@@ -17,6 +17,17 @@ cat > "${CONFIG_TOML}" <<'EOF'
 intro = "I'm Vesta, the family assistant. I run at home."
 suggestions = ["Photos from last Christmas", "Remember that Lea is allergic to nuts", "My beach photos", "A fourth one"]
 vesta_version = "0.1.0"
+atrium_url = "https://atrium.example.org/"
+
+[[family.apps]]
+id = "visum"
+name = "Visum"
+url = "https://visum.example.org"
+
+[[family.apps]]
+id = "evil"
+name = "Evil"
+url = "javascript:alert(1)"
 
 [[family.services]]
 label = "Remember what you tell me"

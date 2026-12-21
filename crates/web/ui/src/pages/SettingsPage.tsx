@@ -266,7 +266,72 @@ function rerender(): void {
 
 // ── Sidebar ──────────────────────────────────────────────────
 
+function FamilySettingsSidebar(): VNode {
+	return (
+		<div className="settings-sidebar family-settings-sidebar">
+			<button className="settings-back-slot" type="button" onClick={() => navigate(routes.chats as string)}>
+				{t("chat:familyChats.backToChats")}
+			</button>
+			<div className="settings-sidebar-nav">
+				<div className="settings-group-label">{t("chat:familyChats.settings")}</div>
+				{getVisibleSections().map((s) => (
+					<button
+						key={s.id}
+						type="button"
+						className={`settings-nav-item ${activeSection.value === s.id ? "active" : ""}`}
+						data-section={s.id}
+						aria-current={activeSection.value === s.id ? "page" : undefined}
+						onClick={() => {
+							if (isMobileViewport()) {
+								mobileSidebarVisible.value = false;
+								rerender();
+							}
+							navigate(settingsPath(s.id!));
+						}}
+					>
+						<span className="family-settings-nav-text">
+							<span className="family-settings-nav-label">{s.label}</span>
+							<span className="family-settings-nav-sub">
+								{t(`chat:familyChats.settingsSub.${s.id}`, { name: gon.get("identity")?.name || "Vesta" })}
+							</span>
+						</span>
+					</button>
+				))}
+			</div>
+		</div>
+	);
+}
+
+function FamilySettingsPhoneHeader({ list }: { list: boolean }): VNode {
+	const title = list
+		? t("chat:familyChats.settings")
+		: getSectionItems().find((s) => s.id === activeSection.value)?.label || t("chat:familyChats.settings");
+	return (
+		<div className="family-settings-phead">
+			<button
+				type="button"
+				className="family-icon-btn"
+				aria-label={t(list ? "chat:familyChats.backToChats" : "chat:familyChats.backToSettings")}
+				onClick={() => {
+					if (list) {
+						navigate(routes.chats as string);
+						return;
+					}
+					mobileSidebarVisible.value = true;
+					rerender();
+				}}
+			>
+				<svg className="family-icon" viewBox="0 0 24 24" aria-hidden="true">
+					<path d="m12 19-7-7 7-7 M19 12H5" />
+				</svg>
+			</button>
+			<h1 className="family-settings-phead-title">{title}</h1>
+		</div>
+	);
+}
+
 function SettingsSidebar(): VNode {
+	if (gon.familyMode()) return <FamilySettingsSidebar />;
 	return (
 		<div className="settings-sidebar">
 			<div className="settings-sidebar-header">
@@ -379,12 +444,15 @@ function SettingsPage(): VNode {
 	const showContent = !(mobile && showSidebar);
 	const mobileSectionsLabel = showSidebar ? "Hide Sections" : "Sections";
 
+	const familyPhone = mobile && gon.familyMode();
+
 	return (
 		<div className={`settings-layout ${mobile && !showSidebar ? "settings-layout-mobile-collapsed" : ""}`}>
+			{familyPhone ? <FamilySettingsPhoneHeader list={showSidebar} /> : null}
 			{showSidebar ? <SettingsSidebar /> : null}
 			{showContent ? (
 				<div className="settings-content-wrap">
-					{mobile ? (
+					{mobile && !familyPhone ? (
 						<div className="settings-mobile-controls">
 							<button className="settings-mobile-chat-btn" type="button" onClick={() => navigate(routes.chats!)}>
 								<span className="icon icon-chat" />
@@ -475,7 +543,7 @@ registerPrefix(
 		const section = isValidSection ? requestedSectionAlias : DEFAULT_SECTION;
 		activeSection.value = section;
 		activeSubPath.value = isValidSection ? subPath : "";
-		mobileSidebarVisible.value = !isMobileViewport();
+		mobileSidebarVisible.value = !isMobileViewport() || (gon.familyMode() && !requestedSection);
 		if (!isValidSection || requestedSectionAlias !== requestedSection) {
 			history.replaceState(null, "", settingsPath(section));
 		}

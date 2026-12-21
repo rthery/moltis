@@ -1,0 +1,531 @@
+/* Vesta shell (PEN-261): Penates top bar, sidebar and composer, boards "First run" and "Chat". */
+html[data-family] .family-topbar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 12px;
+	height: 76px;
+	padding: 0 calc(16px + var(--safe-right, 0px)) 0 calc(24px + var(--safe-left, 0px));
+	background: var(--bg);
+}
+
+html[data-family] .family-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	color: var(--text);
+	font: 600 20px/28px var(--font-body);
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+html[data-family] .family-topbar .status-dot:not(.connected) {
+	margin-left: 4px;
+}
+
+html[data-family] .family-topbar-actions {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-left: auto;
+}
+
+html[data-family] .family-topbar-btn {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 0;
+	border-radius: 9999px;
+	background: transparent;
+	color: var(--text);
+	cursor: pointer;
+}
+
+html[data-family] .family-topbar-btn:hover,
+html[data-family] .family-topbar-btn[aria-expanded="true"] {
+	background: var(--surface2);
+}
+
+html[data-family] .family-avatar {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	border-radius: 9999px;
+	background: var(--accent-subtle);
+	color: var(--text);
+	font: 600 14px/1 var(--font-body);
+}
+
+html[data-family] .family-avatar-sm {
+	width: 28px;
+	height: 28px;
+	font-size: 12px;
+}
+
+html[data-family] .family-popover {
+	position: absolute;
+	top: calc(100% + 10px);
+	right: 0;
+	z-index: 60;
+	min-width: 180px;
+	padding: 6px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--bg);
+	box-shadow: var(--shadow-md);
+}
+
+html[data-family] .family-popover[hidden] {
+	display: none;
+}
+
+html[data-family] .family-menu {
+	width: 260px;
+}
+
+html[data-family] .family-menu-who {
+	padding: 10px 12px;
+}
+
+html[data-family] .family-menu-name {
+	overflow: hidden;
+	font: 500 14px/20px var(--font-body);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+html[data-family] .family-menu-detail {
+	overflow: hidden;
+	color: var(--muted);
+	font: 500 12px/16px var(--font-body);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+html[data-family] .family-menu [role="menuitem"] {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	height: 40px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--text);
+	font: 500 14px/20px var(--font-body);
+	text-align: left;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+html[data-family] .family-menu [role="menuitem"]:hover {
+	background: var(--surface2);
+}
+
+html[data-family] .family-launcher {
+	width: min(336px, calc(100vw - 32px));
+	padding: 12px;
+}
+
+html[data-family] .family-launcher ul {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+html[data-family] .family-launcher a {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 4px;
+	border-radius: 12px;
+	color: var(--text);
+	font: 500 12px/16px var(--font-body);
+	text-decoration: none;
+}
+
+html[data-family] .family-launcher a:hover {
+	background: var(--surface2);
+}
+
+html[data-family] .family-launcher-glyph {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 48px;
+	height: 48px;
+	border-radius: 12px;
+	background: var(--surface2);
+	font: 600 20px/1 var(--font-body);
+}
+
+html[data-family] .family-launcher-glyph svg {
+	width: 30px;
+	height: 30px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+/* The Penates app opens Vesta in a Custom Tab: no Moltis install prompt. */
+html[data-family] #installBanner {
+	display: none !important;
+}
+
+/* Sidebar: search on top, chats, Settings at the bottom; New chat lives in the top bar. */
+html[data-family] #newSessionBtn {
+	display: none !important;
+}
+
+html[data-family] #sessionsPanel.family-sidebar:not(.hidden) {
+	display: flex;
+	flex-direction: column;
+}
+
+html[data-family] #sessionsPanel.family-sidebar #sessionList {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+html[data-family] .family-sidebar-foot {
+	display: block;
+	flex: none;
+	padding-top: 8px;
+}
+
+html[data-family] .family-drawer-account {
+	display: none;
+}
+
+.family-chat-empty {
+	margin: 0;
+	padding: 16px 24px;
+	color: var(--muted);
+	font: 500 12px/16px var(--font-body);
+}
+
+/* Composer: one line, surface-1, radius xl, no attach or voice until those are designed. */
+html[data-family] :is(#attachBtn, #micBtn, #vadBtn) {
+	display: none !important;
+}
+
+html[data-family] .chat-composer-send-btn:disabled {
+	background: var(--accent-subtle);
+	color: var(--muted);
+	opacity: 1;
+}
+
+html[data-family] #chatComposer:has(.chat-composer-textarea:placeholder-shown) #sendBtn:not(.is-stop) {
+	background: var(--accent-subtle);
+	color: var(--muted);
+}
+
+/* Thread: user in a surface-1 bubble, Vesta as plain text. */
+html[data-family] #messages .msg {
+	font-size: 16px;
+	line-height: 24px;
+}
+
+html[data-family] #messages .msg.user {
+	margin: 16px 0;
+	padding: 10px 16px;
+	border: 0;
+	border-radius: 16px;
+}
+
+html[data-family] #messages .msg.assistant {
+	max-width: 100%;
+	padding: 0;
+	border: 0;
+}
+
+.family-composer-hint {
+	margin: 0;
+	padding: 8px 0 0;
+	color: var(--muted);
+	font: 400 12px/16px var(--font-body);
+	text-align: center;
+}
+
+@media (min-width: 850px) {
+	html[data-family] .settings-content-wrap > :is(.family-settings, .family-memories) {
+		padding: 16px 48px 48px;
+	}
+
+	html[data-family] #messages:not(.chat-messages-empty) {
+		padding: 24px max(24px, calc((100% - 712px) / 2)) 16px;
+	}
+
+	html[data-family] .chat-input-row {
+		padding: 8px 24px 16px !important;
+	}
+
+	html[data-family] .chat-composer {
+		display: flex;
+		align-items: flex-end;
+		gap: 8px;
+		width: min(100%, 712px);
+		padding: 12px 12px 12px 20px;
+		border: 0;
+		border-radius: 24px;
+		background: var(--surface2);
+		box-shadow: none;
+	}
+
+	html[data-family] .chat-composer:focus-within {
+		box-shadow: none;
+	}
+
+	html[data-family] .chat-composer-input-line {
+		flex: 1;
+		min-width: 0;
+		align-self: center;
+	}
+
+	html[data-family] .chat-composer-textarea {
+		min-height: 24px;
+		padding: 0;
+		font-size: 16px;
+		line-height: 24px;
+	}
+
+	html[data-family] .chat-composer-footer {
+		flex: none;
+		flex-wrap: nowrap;
+		margin-top: 0;
+	}
+
+	html[data-family] #sendBtn {
+		width: 44px;
+		height: 44px;
+	}
+}
+
+@media (max-width: 849.98px) {
+	html[data-family] .family-topbar {
+		height: 56px;
+		padding: 0 calc(4px + var(--safe-right, 0px)) 0 calc(16px + var(--safe-left, 0px));
+	}
+
+	html[data-family] .family-topbar-actions {
+		gap: 4px;
+	}
+
+	html[data-family] .family-sidebar-foot {
+		padding: 8px 0;
+		border-top: 1px solid var(--border);
+	}
+
+	html[data-family] .family-drawer-account {
+		display: flex;
+	}
+
+	.family-composer-hint {
+		display: none;
+	}
+}
+
+/* Settings: the sidebar becomes Back to chats and the four pages, board "Settings". */
+html[data-family] body:has(#sessionsPanel.hidden) #familyNewChatBtn {
+	display: none;
+}
+
+html[data-family] .family-settings-sidebar {
+	width: 256px;
+	padding: 8px 12px 16px 0;
+	border-right: 0;
+	background: var(--bg);
+}
+
+html[data-family] .family-settings-sidebar .settings-sidebar-nav {
+	padding: 0;
+	overflow: visible;
+}
+
+html[data-family] .family-settings-sidebar :is(.settings-back-slot, .settings-nav-item) {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	height: 44px;
+	margin: 0 0 2px;
+	padding: 0 16px 0 24px;
+	border: 0;
+	border-radius: 0 9999px 9999px 0;
+	background: transparent;
+	color: var(--text);
+	font: 500 14px/20px var(--font-body);
+	text-align: left;
+}
+
+html[data-family] .family-settings-sidebar :is(.settings-back-slot, .settings-nav-item):hover {
+	background: var(--surface2);
+}
+
+html[data-family] .family-settings-sidebar .settings-nav-item.active {
+	background: var(--accent-subtle);
+	font-weight: 600;
+}
+
+html[data-family] .family-settings-sidebar :is(.settings-back-slot, .settings-nav-item)::before {
+	content: "";
+	flex: none;
+	width: 18px;
+	height: 18px;
+	background-color: currentColor;
+	-webkit-mask: var(--family-nav-icon) center / contain no-repeat;
+	mask: var(--family-nav-icon) center / contain no-repeat;
+}
+
+html[data-family] .family-settings-sidebar .settings-back-slot {
+	--family-nav-icon: url("../icons/masks/family-arrow-left.svg");
+}
+
+html[data-family] .family-settings-sidebar .settings-nav-item[data-section="profile"] {
+	--family-nav-icon: url("../icons/masks/family-user.svg");
+}
+
+html[data-family] .family-settings-sidebar .settings-nav-item[data-section="memory"] {
+	--family-nav-icon: url("../icons/masks/family-bookmark.svg");
+}
+
+html[data-family] .family-settings-sidebar .settings-nav-item[data-section="mcp"] {
+	--family-nav-icon: url("../icons/masks/family-plug.svg");
+}
+
+html[data-family] .family-settings-sidebar .settings-nav-item[data-section="about"] {
+	--family-nav-icon: url("../icons/masks/family-info.svg");
+}
+
+html[data-family] .family-settings-sidebar .settings-group-label {
+	margin: 0;
+	padding: 16px 24px 4px;
+	border: 0;
+	color: var(--muted);
+	font: 500 12px/16px var(--font-body);
+	letter-spacing: 0;
+	text-transform: none;
+}
+
+.family-settings-phead,
+.family-settings-nav-sub {
+	display: none;
+}
+
+.family-settings-nav-text {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+}
+
+@media (max-width: 767.98px) {
+	html[data-family] body:has(.family-settings-phead) > header {
+		display: none;
+	}
+
+	html[data-family] .settings-layout {
+		flex-direction: column;
+	}
+
+	html[data-family] .family-settings-phead {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+		height: 56px;
+		padding: 0 calc(4px + var(--safe-right, 0px)) 0 calc(4px + var(--safe-left, 0px));
+	}
+
+	html[data-family] .family-settings-phead-title {
+		flex: 1;
+		min-width: 0;
+		margin: 0;
+		overflow: hidden;
+		color: var(--text);
+		font: 600 16px/24px var(--font-body);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	html[data-family] .family-settings-sidebar {
+		width: 100%;
+		padding: 8px 16px;
+		border: 0;
+		overflow-y: auto;
+	}
+
+	html[data-family] .family-settings-sidebar :is(.settings-back-slot, .settings-group-label) {
+		display: none;
+	}
+
+	html[data-family] .family-settings-sidebar .settings-sidebar-nav {
+		display: block;
+		flex: none;
+		overflow: hidden;
+		border: 1px solid var(--border);
+		border-radius: 16px;
+	}
+
+	html[data-family] .family-settings-sidebar .settings-nav-item,
+	html[data-family] .family-settings-sidebar .settings-nav-item.active {
+		gap: 16px;
+		height: auto;
+		min-height: 64px;
+		margin: 0;
+		padding: 12px 16px;
+		border-radius: 0;
+		background: transparent;
+		font-weight: 500;
+	}
+
+	html[data-family] .family-settings-sidebar .settings-nav-item + .settings-nav-item {
+		border-top: 1px solid var(--border);
+	}
+
+	html[data-family] .family-settings-sidebar .settings-nav-item::before {
+		width: 24px;
+		height: 24px;
+	}
+
+	html[data-family] .family-settings-sidebar .settings-nav-item::after {
+		content: "";
+		flex: none;
+		width: 18px;
+		height: 18px;
+		background-color: var(--muted);
+		-webkit-mask: url("../icons/masks/family-chevron-right.svg") center / contain no-repeat;
+		mask: url("../icons/masks/family-chevron-right.svg") center / contain no-repeat;
+	}
+
+	html[data-family] .family-settings-nav-sub {
+		display: block;
+		color: var(--muted);
+		font: 500 12px/16px var(--font-body);
+	}
+
+	html[data-family] .settings-content-wrap > :is(.family-settings, .family-memories) {
+		padding: 8px 16px 24px;
+	}
+
+	html[data-family] :is(.family-settings-title, .family-memories-title) {
+		display: none;
+	}
+}

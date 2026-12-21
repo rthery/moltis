@@ -282,6 +282,22 @@ export default {
 		archiveFailed: "Impossible d'archiver cette conversation",
 		deleteFailed: "Impossible de supprimer cette conversation",
 		settings: "Paramètres",
+		backToChats: "Retour aux conversations",
+		backToSettings: "Retour aux paramètres",
+		settingsSub: {
+			profile: "Nom, langue, thème",
+			memory: "Ce dont {{name}} se souvient pour toi",
+			mcp: "Ce que {{name}} peut utiliser",
+			about: "Modèle et versions",
+		},
+		services: "Services",
+		account: "Compte",
+		vestaSettings: "Paramètres de {{name}}",
+		penatesAccount: "Compte Penates",
+		signOut: "Se déconnecter",
+		empty: "Tes conversations s'afficheront ici.",
+		placeholder: "Demande à {{name}}\u2026",
+		hint: "{{name}} peut se tromper, et demande avant de modifier quoi que ce soit.",
 	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {

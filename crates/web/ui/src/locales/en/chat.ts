@@ -281,6 +281,22 @@ export default {
 		archiveFailed: "Couldn't archive this chat",
 		deleteFailed: "Couldn't delete this chat",
 		settings: "Settings",
+		backToChats: "Back to chats",
+		backToSettings: "Back to settings",
+		settingsSub: {
+			profile: "Name, language, theme",
+			memory: "What {{name}} remembers for you",
+			mcp: "What {{name}} can use",
+			about: "Model and versions",
+		},
+		services: "Services",
+		account: "Account",
+		vestaSettings: "{{name}} settings",
+		penatesAccount: "Penates account",
+		signOut: "Sign out",
+		empty: "Your chats will show here.",
+		placeholder: "Ask {{name}}\u2026",
+		hint: "{{name}} can make mistakes, and asks before changing anything.",
 	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {

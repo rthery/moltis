@@ -12,6 +12,7 @@ import { onEvent } from "./events";
 import * as gon from "./gon";
 import "./github-stats";
 import { initFamilySidebar } from "./family-chats";
+import { initFamilyShell } from "./family-shell";
 import * as _helpers from "./helpers";
 import * as _i18n from "./i18n";
 import { init as initI18n, translateStaticElements } from "./i18n";
@@ -596,7 +597,7 @@ function applyIdentity(identity: IdentityInfo | null): void {
 	const emojiEl = document.getElementById("titleEmoji");
 	const nameEl = document.getElementById("titleName");
 	if (emojiEl) emojiEl.textContent = identity?.emoji ? `${identity.emoji} ` : "";
-	if (nameEl) nameEl.textContent = identity?.name || "moltis";
+	if (nameEl) nameEl.textContent = identity?.name || (gon.familyMode() ? "Vesta" : "moltis");
 	applyIdentityFavicon(identity);
 	const branch = gon.get("git_branch") as string | null;
 
@@ -719,6 +720,7 @@ function startApp(): void {
 	const sessionListEl = S.$("sessionList");
 	if (sessionListEl) render(<SessionList />, sessionListEl);
 	initFamilySidebar();
+	initFamilyShell();
 
 	// Mount global signal-driven dialogs (confirm, share visibility, share link).
 	const dialogRoot = document.createElement("div");

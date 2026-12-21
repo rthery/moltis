@@ -19,6 +19,7 @@ import {
 import { ChannelBoundBanner } from "../components/ChannelBoundBanner";
 import { SessionHeader } from "../components/SessionHeader";
 import { mountFamilyChatHeader } from "../family-chats";
+import { mountFamilyComposerHint } from "../family-shell";
 import * as gon from "../gon";
 import { formatTokens, sendRpc } from "../helpers";
 import { initMediaDrop, teardownMediaDrop } from "../media-drop";
@@ -899,6 +900,7 @@ registerPrefix(
 		S.$("attachInput")?.removeAttribute("accept");
 		S.$("attachBtn")?.setAttribute("title", "Attach files");
 		updateCommandInputUI();
+		mountFamilyComposerHint();
 		initializeChatControls();
 
 		// Wire sub-module callbacks

@@ -292,4 +292,15 @@ export interface FamilyGon {
 	user?: string | null;
 	default_model?: string | null;
 	vesta_version?: string | null;
+	/** Atrium origin, no trailing slash; http(s) only. */
+	atrium_url?: string | null;
+	/** Top bar launcher entries; http(s) urls only. */
+	apps?: FamilyApp[];
+}
+
+export interface FamilyApp {
+	/** Glyph id. */
+	id: string;
+	name: string;
+	url: string;
 }

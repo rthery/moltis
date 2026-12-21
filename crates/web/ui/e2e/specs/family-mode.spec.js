@@ -14,17 +14,68 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(sections).toHaveCount(4);
 		await expect(page.locator('.settings-sidebar [data-section="memory"]')).toBeVisible();
 		await expect(page.locator('.settings-sidebar [data-section="mcp"]')).toBeVisible();
-		await expect(page.locator('.settings-sidebar [data-section="about"]')).toHaveText("About");
+		await expect(page.locator('.settings-sidebar [data-section="about"] .family-settings-nav-label')).toHaveText(
+			"About",
+		);
+		await expect(page.getByRole("button", { name: "Back to chats" })).toBeVisible();
+		await expect(page.locator("#familyNewChatBtn")).toBeHidden();
 	});
 
-	test("header keeps only settings, theme and chat", async ({ page }) => {
+	test("top bar is the Penates shell: brand, new chat, launcher, account", async ({ page }) => {
 		await page.goto("/chats/main");
 		await expect(page.locator("html")).toHaveAttribute("data-family", "");
-		await expect(page.locator("#memoryInfo")).toBeHidden();
-		await expect(page.locator("#commandPaletteBtn")).toBeHidden();
-		await expect(page.locator('.header-actions a[title="Changelog"]')).toBeHidden();
+		await expect(page.locator(".family-brand")).toHaveText("e2e-bot");
+		await expect(page.locator("#settingsBtn")).toHaveCount(0);
+		await expect(page.locator(".theme-btn")).toHaveCount(0);
+		await expect(page.locator("#memoryInfo")).toHaveCount(0);
 		await expect(page.locator("#sessionTabBar")).toBeHidden();
-		await expect(page.locator("#settingsBtn")).toBeVisible();
+		const actions = page.locator("#familyTopbarActions");
+		await expect(actions.getByRole("button", { name: "New chat" })).toBeVisible();
+
+		const launcherBtn = actions.getByRole("button", { name: "Services" });
+		await launcherBtn.click();
+		const launcher = page.locator("#familyLauncher");
+		await expect(launcher).toBeVisible();
+		await expect(launcher.getByRole("link")).toHaveText(["Visum"]);
+		await expect(launcher.getByRole("link", { name: "Visum" })).toHaveAttribute("href", "https://visum.example.org");
+		await page.keyboard.press("Escape");
+		await expect(launcher).toBeHidden();
+		await expect(launcherBtn).toBeFocused();
+
+		await actions.getByRole("button", { name: "Account" }).click();
+		const menu = page.getByRole("menu");
+		await expect(menu).toBeVisible();
+		await expect(menu.locator(".family-menu-name")).toHaveText("e2e-user");
+		await expect(menu.getByRole("menuitem")).toHaveText(["e2e-bot settings", "Penates account", "Sign out"]);
+		await expect(menu.getByRole("menuitem", { name: "Penates account" })).toHaveAttribute(
+			"href",
+			"https://atrium.example.org/account",
+		);
+		await menu.getByRole("menuitem", { name: "e2e-bot settings" }).click();
+		await expect(page).toHaveURL(/\/settings\/profile$/);
+		await expect(menu).toBeHidden();
+	});
+
+	test("Sign out logs out of the front door, then Atrium", async ({ page }) => {
+		await page.route("https://atrium.example.org/**", (route) => route.fulfill({ body: "signed out" }));
+		await page.goto("/chats/main");
+		const logout = page.waitForRequest((r) => r.url().endsWith("/auth/logout") && r.method() === "POST");
+		await page.getByRole("button", { name: "Account" }).click();
+		await page.getByRole("menuitem", { name: "Sign out" }).click();
+		await logout;
+		await expect(page).toHaveURL("https://atrium.example.org/signout");
+	});
+
+	test("Settings sits at the bottom of the sidebar, composer shows the hint", async ({ page }) => {
+		await page.goto("/chats/main");
+		const foot = page.locator(".family-sidebar-foot");
+		await expect(foot.getByRole("button", { name: "Settings" })).toBeVisible();
+		await expect(page.locator("#newSessionBtn")).toBeHidden();
+		await expect(page.locator("#chatInput")).toHaveAttribute("placeholder", "Ask e2e-bot\u2026");
+		await expect(page.locator(".family-composer-hint")).toHaveText(
+			"e2e-bot can make mistakes, and asks before changing anything.",
+		);
+		await expect(page.locator("#attachBtn")).toBeHidden();
 	});
 
 	test("Vesta branding: glyph, favicon and Inter", async ({ page }) => {
@@ -53,15 +104,6 @@ test.describe("Family mode (Vesta front door)", () => {
 			expect(bodyBg).toBe(bg);
 		});
 	}
-
-	test("theme switch writes penates_prefs", async ({ page, context }) => {
-		await page.goto("/chats/main");
-		await page.locator('.theme-btn[data-theme-val="dark"]').click();
-		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-		const cookie = (await context.cookies()).find((c) => c.name === "penates_prefs");
-		expect(cookie?.value).toMatch(/^theme=dark&lang=/);
-		expect(await page.evaluate(() => localStorage.getItem("moltis-theme"))).toBeNull();
-	});
 
 	test("welcome renders the family config", async ({ page }) => {
 		await page.goto("/chats/main");
@@ -420,15 +462,14 @@ test.describe("Family chat list and phone layout", () => {
 		await expect(page.locator('.family-chat-group:has([data-group="yesterday"]) .family-chat-title')).toHaveText([
 			"Recette des cr\u00eapes",
 		]);
-		await expect(row(page, untitled).locator(".family-chat-title")).toHaveText("New chat");
-		await expect(row(page, "main").locator(".family-chat-title")).toHaveText("New chat");
+		await expect(row(page, untitled)).toHaveCount(0);
+		await expect(row(page, "main")).toHaveCount(0);
 		for (const title of await page.locator(".family-chat-title").allTextContents()) {
 			expect(title).not.toMatch(/^(main|session:|cron:)/);
 		}
 		await expect(page.locator("#sessionList")).not.toContainText("session:");
 		await expect(page.locator("#archivedSessionsRow")).toBeHidden();
 		await expect(page.locator("#sessionSearch")).toHaveAttribute("placeholder", "Search chats");
-		await expect(page.locator("#newSessionBtn")).toHaveText("New chat");
 		await expect(page.locator(".family-chat .session-icon, .family-chat .session-badge")).toHaveCount(0);
 	});
 
@@ -518,6 +559,25 @@ test.describe("Family chat list and phone layout", () => {
 		const fontSize = await page.locator("#chatInput").evaluate((el) => getComputedStyle(el).fontSize);
 		expect(fontSize).toBe("16px");
 	});
+	test("phone: Settings opens as a list, a page goes back to the list, then to the chats", async ({ page }) => {
+		await page.setViewportSize({ width: 375, height: 812 });
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await page.getByRole("button", { name: "Open chats" }).click();
+		await page.locator(".family-sidebar-foot").getByRole("button", { name: "Settings" }).click();
+		const head = page.locator(".family-settings-phead");
+		await expect(head.getByRole("heading")).toHaveText("Settings");
+		await expect(page.locator("body > header")).toBeHidden();
+		const about = page.locator('.settings-sidebar [data-section="about"]');
+		await expect(about.locator(".family-settings-nav-sub")).toHaveText("Model and versions");
+		await about.click();
+		await expect(head.getByRole("heading")).toHaveText("About");
+		await expect(page.locator(".settings-sidebar")).toBeHidden();
+		await head.getByRole("button").click();
+		await expect(head.getByRole("heading")).toHaveText("Settings");
+		await head.getByRole("button").click();
+		await expect(page).toHaveURL(/\/chats\//);
+	});
 });
 
 test.describe("Family mode memories", () => {
@@ -541,7 +601,9 @@ test.describe("Family mode memories", () => {
 		await expectRpcOk(page, "memory.restore", { text: "Camille pr\u00e9f\u00e8re les albums par mois" });
 
 		await page.goto("/settings/memory");
-		await expect(page.locator('.settings-sidebar [data-section="memory"]')).toHaveText("Memories");
+		await expect(page.locator('.settings-sidebar [data-section="memory"] .family-settings-nav-label')).toHaveText(
+			"Memories",
+		);
 		await expect(page.locator(".family-memories-title")).toHaveText("Memories");
 		const rows = page.locator(".family-memory-row");
 		await expect(rows).toHaveCount(2);
@@ -623,7 +685,9 @@ test.describe("Family mode profile and about", () => {
 
 	test("Profile shows the read-only name, answer language persists after reload", async ({ page }) => {
 		await openProfile(page);
-		await expect(page.locator('.settings-sidebar [data-section="profile"]')).toHaveText("Profile");
+		await expect(page.locator('.settings-sidebar [data-section="profile"] .family-settings-nav-label')).toHaveText(
+			"Profile",
+		);
 		await expect(page.locator("[data-profile-name]")).toHaveText("e2e-user");
 		await expect(page.locator(".family-settings input")).toHaveCount(0);
 
@@ -766,7 +830,9 @@ test.describe("Family mode connected services", () => {
 		const services = sample();
 		const calls = await mockFrontDoor(page, services);
 		await page.goto("/settings/mcp");
-		await expect(page.locator('.settings-sidebar [data-section="mcp"]')).toHaveText("Connected services");
+		await expect(page.locator('.settings-sidebar [data-section="mcp"] .family-settings-nav-label')).toHaveText(
+			"Connected services",
+		);
 		await expect(page.locator(".family-settings-title")).toHaveText("Connected services");
 		await expect(page.locator("#mcpServers, .mcp-add-form")).toHaveCount(0);
 		await expect(page.getByText("Popular MCP servers")).toHaveCount(0);
