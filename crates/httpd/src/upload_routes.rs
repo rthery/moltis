@@ -25,6 +25,9 @@ pub struct UploadQuery {
     /// Request STT transcription for audio uploads.
     #[serde(default)]
     pub transcribe: bool,
+    /// Transcribe without storing the recording. Implies `transcribe`.
+    #[serde(default)]
+    pub discard: bool,
     /// Optional STT provider override (e.g. `whisper`, `groq`).
     pub provider: Option<String>,
     /// Optional language hint for transcription.
@@ -35,6 +38,7 @@ pub struct UploadQuery {
 
 /// Maximum upload size: 25 MB (also used as the route-level body limit).
 pub const MAX_UPLOAD_SIZE: usize = 25 * 1024 * 1024;
+const UPLOAD_NOT_AUDIO: &str = "UPLOAD_NOT_AUDIO";
 const UPLOAD_EMPTY_BODY: &str = "UPLOAD_EMPTY_BODY";
 const UPLOAD_BODY_TOO_LARGE: &str = "UPLOAD_BODY_TOO_LARGE";
 const UPLOAD_SESSION_STORE_UNAVAILABLE: &str = "UPLOAD_SESSION_STORE_UNAVAILABLE";
@@ -95,6 +99,10 @@ pub async fn session_upload(
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream");
+
+    if query.discard {
+        return transcribe_and_discard(&state, &query, content_type, body).await;
+    }
 
     // Determine file extension from content-type.
     let ext = extension_for_content_type(content_type);
@@ -210,6 +218,48 @@ pub async fn session_upload(
     Json(response).into_response()
 }
 
+/// Transcribes a voice conversation turn; the recording never reaches the disk.
+async fn transcribe_and_discard(
+    state: &crate::server::AppState,
+    query: &UploadQuery,
+    content_type: &str,
+    body: Bytes,
+) -> axum::response::Response {
+    if !content_type.starts_with("audio/") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(upload_error(
+                UPLOAD_NOT_AUDIO,
+                "discard needs an audio body",
+            )),
+        )
+            .into_response();
+    }
+    let format = format_name_for_content_type(content_type);
+    let result = state
+        .gateway
+        .services
+        .stt
+        .transcribe_bytes(
+            body,
+            format,
+            query.provider.as_deref(),
+            query.language.as_deref(),
+            query.prompt.as_deref(),
+        )
+        .await;
+    match result {
+        Ok(transcription) => {
+            Json(serde_json::json!({ "ok": true, "transcription": transcription })).into_response()
+        },
+        Err(e) => {
+            warn!(format, error = %e, "voice turn transcription failed");
+            Json(serde_json::json!({ "ok": true, "transcriptionError": e.to_string() }))
+                .into_response()
+        },
+    }
+}
+
 /// Sanitize a user-provided filename: keep only safe characters.
 fn sanitize_filename(name: &str) -> String {
     let sanitized: String = name
@@ -233,7 +283,8 @@ fn format_name_for_content_type(ct: &str) -> &'static str {
         "audio/ogg" | "audio/opus" => "ogg",
         "audio/mpeg" | "audio/mp3" => "mp3",
         "audio/aac" | "audio/mp4" | "audio/m4a" => "aac",
-        "audio/pcm" | "audio/wav" | "audio/x-wav" => "pcm",
+        "audio/pcm" => "pcm",
+        "audio/wav" | "audio/x-wav" => "wav",
         _ => "webm",
     }
 }
@@ -269,6 +320,17 @@ mod tests {
         assert_eq!(sanitize_filename("../../../etc/passwd"), "etcpasswd");
         assert_eq!(sanitize_filename(""), "upload");
         assert_eq!(sanitize_filename("hello-world_2.ogg"), "hello-world_2.ogg");
+    }
+
+    #[test]
+    fn wav_is_named_wav_for_the_speech_server() {
+        assert_eq!(format_name_for_content_type("audio/wav"), "wav");
+        assert_eq!(format_name_for_content_type("audio/x-wav"), "wav");
+        assert_eq!(format_name_for_content_type("audio/pcm"), "pcm");
+        assert_eq!(
+            format_name_for_content_type("audio/webm;codecs=opus"),
+            "webm"
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ SECRET_FILE="${REPO_ROOT}/target/e2e-family.secret"
 mkdir -p "${REPO_ROOT}/target"
 printf '%s' "${MOLTIS_E2E_FAMILY_SECRET}" > "${SECRET_FILE}"
 
-CONFIG_TOML="${REPO_ROOT}/target/e2e-family.toml"
+CONFIG_TOML="${REPO_ROOT}/target/e2e-family${MOLTIS_E2E_SPEECH_PORT:+-voice}.toml"
 cat > "${CONFIG_TOML}" <<'EOF'
 [family]
 intro = "I'm Vesta, the family assistant. I run at home."
@@ -48,8 +48,33 @@ label = "Flamma"
 name = "custom-macbook"
 label = "the MacBook"
 EOF
+# family-voice.spec.js serves the model and the speech on this port.
+if [ -n "${MOLTIS_E2E_SPEECH_PORT:-}" ]; then
+	cat >> "${CONFIG_TOML}" <<EOF
+
+[providers]
+offered = ["custom-voice"]
+
+[providers.custom-voice]
+base_url = "http://127.0.0.1:${MOLTIS_E2E_SPEECH_PORT}/v1"
+api_key = "e2e"
+models = ["e2e-voice"]
+
+[voice.stt]
+provider = "whisper-local"
+
+[voice.stt.whisper_local]
+endpoint = "http://127.0.0.1:${MOLTIS_E2E_SPEECH_PORT}"
+
+[voice.tts]
+provider = "openai"
+
+[voice.tts.openai]
+base_url = "http://127.0.0.1:${MOLTIS_E2E_SPEECH_PORT}/v1"
+EOF
+fi
 export MOLTIS_E2E_CONFIG_TOML="${CONFIG_TOML}"
-export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-family"
+export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-family${MOLTIS_E2E_SPEECH_PORT:+-voice}"
 export MOLTIS_FRONT_DOOR_OWNER="${MOLTIS_E2E_FAMILY_OWNER}"
 export MOLTIS_FRONT_DOOR_SECRET_FILE="${SECRET_FILE}"
 exec node "${SCRIPT_DIR}/family-front-door.js"

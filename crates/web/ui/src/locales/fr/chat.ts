@@ -301,6 +301,26 @@ export default {
 		placeholder: "Demande à {{name}}\u2026",
 		hint: "{{name}} peut se tromper, et demande avant de modifier quoi que ce soit.",
 	},
+	// ── Family voice conversation ───────────────────────────
+	familyVoice: {
+		title: "Conversation vocale",
+		start: "Parler",
+		starting: "Ouverture du micro\u2026",
+		listening: "J'écoute\u2026",
+		listeningHint: "Fais une pause quand tu as fini, et je réponds.",
+		transcribing: "Compris\u2026",
+		thinking: "Je réfléchis\u2026",
+		speaking: "Je parle\u2026",
+		approval: "J'attends ton accord",
+		approvalHint: "Touche ton choix dans la conversation.",
+		interruptTalk: "Parle ou touche ici pour m'interrompre.",
+		interruptTap: "Touche ici pour m'interrompre.",
+		end: "Terminer",
+		errorDenied: "Le micro est bloqué. Autorise-le pour ce site dans ton navigateur, puis réessaie.",
+		errorMicrophone: "Impossible d'utiliser le micro. Tu peux continuer à écrire.",
+		errorSpeech: "La voix ne répond pas pour le moment. Tu peux continuer à écrire.",
+		errorConnection: "La connexion a été coupée, la conversation vocale est terminée.",
+	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {
 		saving: "Enregistrement dans tes mémoires\u2026",

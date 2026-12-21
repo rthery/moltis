@@ -7,7 +7,9 @@ use {
 
 use {
     moltis_agents::{
-        ContentPart, UserContent, multimodal::parse_data_uri, prompt::VOICE_REPLY_SUFFIX,
+        ContentPart, UserContent,
+        multimodal::parse_data_uri,
+        prompt::{CONVERSATION_REPLY_SUFFIX, VOICE_REPLY_SUFFIX},
     },
     moltis_sessions::{ContentBlock, MessageContent, UserDocument, store::SessionStore},
 };
@@ -195,6 +197,7 @@ pub(crate) fn parse_input_medium(params: &Value) -> Option<ReplyMedium> {
     {
         Some(InputMediumParam::Voice) => Some(ReplyMedium::Voice),
         Some(InputMediumParam::Text) => Some(ReplyMedium::Text),
+        Some(InputMediumParam::Conversation) => Some(ReplyMedium::Conversation),
         _ => None,
     }
 }
@@ -231,11 +234,16 @@ pub(crate) fn explicit_reply_medium_override(text: &str) -> Option<ReplyMedium> 
 }
 
 pub(crate) fn infer_reply_medium(params: &Value, text: &str) -> ReplyMedium {
+    let input_medium = parse_input_medium(params);
+    if input_medium == Some(ReplyMedium::Conversation) {
+        return ReplyMedium::Conversation;
+    }
+
     if let Some(explicit) = explicit_reply_medium_override(text) {
         return explicit;
     }
 
-    if let Some(input_medium) = parse_input_medium(params) {
+    if let Some(input_medium) = input_medium {
         return input_medium;
     }
 
@@ -255,11 +263,11 @@ pub(crate) fn apply_voice_reply_suffix(
     system_prompt: String,
     desired_reply_medium: ReplyMedium,
 ) -> String {
-    if desired_reply_medium != ReplyMedium::Voice {
-        return system_prompt;
+    match desired_reply_medium {
+        ReplyMedium::Text => system_prompt,
+        ReplyMedium::Voice => format!("{system_prompt}{VOICE_REPLY_SUFFIX}"),
+        ReplyMedium::Conversation => format!("{system_prompt}{CONVERSATION_REPLY_SUFFIX}"),
     }
-
-    format!("{system_prompt}{VOICE_REPLY_SUFFIX}")
 }
 
 pub(crate) fn user_audio_path_from_params(params: &Value, session_key: &str) -> Option<String> {
@@ -348,6 +356,35 @@ pub(crate) fn user_documents_for_persistence(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conversation_medium_wins_over_words_in_the_text() {
+        let params = serde_json::json!({ "_input_medium": "conversation" });
+        assert_eq!(
+            infer_reply_medium(&params, "talk to me about bread"),
+            ReplyMedium::Conversation
+        );
+        assert_eq!(
+            infer_reply_medium(&serde_json::json!({ "_input_medium": "voice" }), "hello"),
+            ReplyMedium::Voice
+        );
+        assert_eq!(
+            infer_reply_medium(&serde_json::json!({}), "hello"),
+            ReplyMedium::Text
+        );
+    }
+
+    #[test]
+    fn conversation_turn_asks_for_a_short_spoken_answer() {
+        let prompt = apply_voice_reply_suffix("base".into(), ReplyMedium::Conversation);
+        assert!(prompt.starts_with("base"));
+        assert!(prompt.contains("one to three spoken sentences"));
+        assert!(prompt.contains("language the user just spoke"));
+        assert_eq!(
+            apply_voice_reply_suffix("base".into(), ReplyMedium::Text),
+            "base"
+        );
+    }
 
     #[tokio::test]
     async fn inbound_document_metadata_resolves_to_the_persisted_local_file() {

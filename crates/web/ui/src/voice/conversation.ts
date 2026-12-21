@@ -1,0 +1,391 @@
+// ── Voice conversation state machine ─────────────────────────
+// Listen, transcribe, send, speak the streamed answer, listen again. No DOM and no
+// network here: `Ports` carries every side effect, so tests can drive it.
+
+import type { SpeechEvent } from "./endpointer";
+import { isEcho, SentenceStream } from "./speech-text";
+
+export type VoiceState = "listening" | "transcribing" | "thinking" | "speaking" | "approval";
+export type VoiceFailure = "speech" | "microphone" | "connection";
+
+export interface Transcript {
+	text: string;
+	language?: string | null;
+}
+
+export interface VoiceSnapshot {
+	state: VoiceState;
+	/** The user is talking right now. */
+	hearing: boolean;
+	/** Vesta heard itself: only a tap interrupts from here on. */
+	tapOnly: boolean;
+	canInterrupt: boolean;
+}
+
+export interface RunEvent {
+	state?: string;
+	runId?: string;
+	text?: string;
+}
+
+export interface Speaker {
+	readonly playing: boolean;
+	play(audio: ArrayBuffer): Promise<void>;
+	pause(): void;
+	resume(): void;
+	stop(): void;
+}
+
+export interface Ports {
+	transcribe(wav: ArrayBuffer): Promise<Transcript>;
+	/** Sends the turn as a chat message; resolves to its run id. */
+	send(text: string, language: string | null): Promise<string | undefined>;
+	abort(runId: string): Promise<unknown>;
+	synthesize(text: string, language: string | null): Promise<ArrayBuffer>;
+	/** What to say when a tool waits for a tap. */
+	approvalNotice(language: string | null): string;
+	speaker: Speaker;
+	setDeaf(deaf: boolean): void;
+	setGuarded(guarded: boolean): void;
+	changed(snapshot: VoiceSnapshot): void;
+	failed(reason: VoiceFailure, error: unknown): void;
+	/** Milliseconds from the end of a turn being detected to the first sound. */
+	firstSound?(ms: number): void;
+}
+
+/** A turn's answer: text still to say, and what was said. */
+interface Turn {
+	runId?: string;
+	readonly stream: SentenceStream;
+	readonly queue: string[];
+	readonly endedAt: number;
+	spoken: string;
+	received: boolean;
+	pumping: boolean;
+	sounded: boolean;
+	done: boolean;
+}
+
+/** Playback paused because someone may be talking over it. */
+interface Hold {
+	/** It started over Vesta's voice, so it may be her echo. */
+	overSound: boolean;
+	elapsed: number;
+	loud: number;
+}
+
+/** Sound this long after the pause can still be the room's echo. */
+const ECHO_TAIL_MS = 200;
+const CONTINUED_MS = 120;
+/** Wordless interruptions before giving up on interrupting by voice. */
+const MAX_FALSE_ALARMS = 2;
+
+export class Conversation {
+	private closed = false;
+	private turn: Turn | null = null;
+	private readonly dead = new Set<string>();
+	private readonly approvals = new Set<string>();
+	private hold: Hold | null = null;
+	private ahead: Promise<Transcript> | null = null;
+	private work: Promise<void> = Promise.resolve();
+	private transcribing = 0;
+	private falseAlarms = 0;
+	private hearing = false;
+	private tapOnly = false;
+	private tail = false;
+	private language: string | null = null;
+
+	constructor(private readonly ports: Ports) {}
+
+	start(): void {
+		this.refresh();
+	}
+
+	close(): void {
+		if (this.closed) return;
+		this.closed = true;
+		this.turn = null;
+		this.ports.speaker.stop();
+	}
+
+	/** Stops the sound and the answer. */
+	tap(): void {
+		if (this.closed || !this.canInterrupt()) return;
+		this.hold = null;
+		void this.dropTurn();
+		this.refresh();
+	}
+
+	speech(event: SpeechEvent, wav: ArrayBuffer | null): void {
+		if (this.closed) return;
+		switch (event) {
+			case "start":
+				this.hearing = true;
+				this.ahead = null;
+				if (this.ports.speaker.playing) {
+					this.hold = { overSound: true, elapsed: 0, loud: 0 };
+					this.ports.speaker.pause();
+				}
+				break;
+			case "pause":
+				if (wav) this.ahead = this.transcribe(wav);
+				return;
+			case "resume":
+				this.ahead = null;
+				return;
+			case "cancel":
+				this.hearing = false;
+				if (this.hold) this.falseAlarm();
+				break;
+			case "end": {
+				this.hearing = false;
+				const transcript = this.ahead ?? (wav ? this.transcribe(wav) : null);
+				this.ahead = null;
+				if (!transcript) break;
+				const endedAt = performance.now();
+				this.transcribing++;
+				this.work = this.work.then(() => this.heard(transcript, endedAt));
+				break;
+			}
+		}
+		this.refresh();
+	}
+
+	level(loud: boolean, ms: number): void {
+		if (!this.hold) return;
+		this.hold.elapsed += ms;
+		if (loud && this.hold.elapsed > ECHO_TAIL_MS) this.hold.loud += ms;
+	}
+
+	run(event: RunEvent): void {
+		const turn = this.turn;
+		if (this.closed || !turn || (event.runId && !this.ownsRun(turn, event.runId))) return;
+		switch (event.state) {
+			case "delta":
+				this.approvals.clear();
+				if (event.text) {
+					turn.received = true;
+					this.say(turn, turn.stream.push(event.text));
+				}
+				break;
+			case "tool_call_start":
+				this.say(turn, turn.stream.flush());
+				break;
+			case "tool_call_end":
+				this.approvals.clear();
+				break;
+			case "final":
+				this.approvals.clear();
+				if (!turn.received && event.text) this.say(turn, turn.stream.push(event.text));
+				this.say(turn, turn.stream.flush());
+				turn.done = true;
+				break;
+			case "error":
+				this.approvals.clear();
+				turn.done = true;
+				break;
+			case "aborted":
+				turn.done = true;
+				this.approvals.clear();
+				void this.dropTurn();
+				break;
+			default:
+				return;
+		}
+		this.settle();
+	}
+
+	approvalRequested(id: string): void {
+		if (this.closed || !this.turn || this.approvals.has(id)) return;
+		this.approvals.add(id);
+		this.say(this.turn, [...this.turn.stream.flush(), this.ports.approvalNotice(this.language)]);
+		this.refresh();
+	}
+
+	approvalResolved(id: string): void {
+		if (this.approvals.delete(id)) this.refresh();
+	}
+
+	/** The last queued clip finished. */
+	silent(): void {
+		if (this.closed) return;
+		if (this.tapOnly) {
+			this.tail = true;
+			setTimeout(() => {
+				this.tail = false;
+				this.refresh();
+			}, ECHO_TAIL_MS);
+		}
+		this.settle();
+	}
+
+	private transcribe(wav: ArrayBuffer): Promise<Transcript> {
+		const result = this.ports.transcribe(wav);
+		// Handled where it is awaited; a transcript made ahead may be dropped instead.
+		result.catch(() => undefined);
+		return result;
+	}
+
+	private async heard(pending: Promise<Transcript>, endedAt: number): Promise<void> {
+		try {
+			const transcript = await pending;
+			this.transcribing--;
+			if (this.closed) return;
+			const text = transcript.text.trim();
+			const hold = this.hold;
+			if (hold && this.turn) {
+				if (!text) return this.falseAlarm();
+				if (hold.overSound && isEcho(text, this.turn.spoken, hold.loud >= CONTINUED_MS)) {
+					this.tapOnly = true;
+					return this.release();
+				}
+			}
+			this.hold = null;
+			if (!text) return this.refresh();
+			this.language = transcript.language || this.language;
+			await this.dropTurn();
+			if (!this.closed) await this.ask(text, endedAt);
+		} catch (error) {
+			this.fail("speech", error);
+		}
+	}
+
+	private async ask(text: string, endedAt: number): Promise<void> {
+		const turn: Turn = {
+			stream: new SentenceStream(),
+			queue: [],
+			endedAt,
+			spoken: "",
+			received: false,
+			pumping: false,
+			sounded: false,
+			done: false,
+		};
+		this.turn = turn;
+		this.refresh();
+		try {
+			const runId = await this.ports.send(text, this.language);
+			turn.runId = runId;
+			if (this.turn !== turn && runId && !turn.done) {
+				this.dead.add(runId);
+				if (!this.closed) await this.ports.abort(runId);
+			}
+		} catch {
+			// The chat shows why the message was not sent.
+			if (this.turn === turn) this.turn = null;
+			this.refresh();
+		}
+	}
+
+	private async dropTurn(): Promise<void> {
+		const turn = this.turn;
+		this.turn = null;
+		this.approvals.clear();
+		this.ports.speaker.stop();
+		if (!turn || turn.done) return;
+		if (!turn.runId) return;
+		this.dead.add(turn.runId);
+		await this.ports.abort(turn.runId).catch(() => undefined);
+	}
+
+	private ownsRun(turn: Turn, runId: string): boolean {
+		return !this.dead.has(runId) && (!turn.runId || turn.runId === runId);
+	}
+
+	private say(turn: Turn, sentences: readonly string[]): void {
+		turn.queue.push(...sentences);
+		void this.pump(turn);
+	}
+
+	/** One sentence at a time, ahead of playback, which keeps order and hides gaps. */
+	private async pump(turn: Turn): Promise<void> {
+		if (turn.pumping) return;
+		turn.pumping = true;
+		try {
+			for (let text = turn.queue.shift(); text; text = turn.queue.shift()) {
+				const audio = await this.ports.synthesize(text, this.language);
+				if (this.closed || turn !== this.turn) return;
+				turn.spoken += ` ${text}`;
+				this.holdForUser();
+				await this.ports.speaker.play(audio);
+				if (this.closed || turn !== this.turn) return;
+				if (!turn.sounded) {
+					turn.sounded = true;
+					this.ports.firstSound?.(performance.now() - turn.endedAt);
+				}
+				this.refresh();
+			}
+		} catch (error) {
+			if (turn === this.turn) this.fail("speech", error);
+			return;
+		} finally {
+			turn.pumping = false;
+		}
+		this.settle();
+	}
+
+	private settle(): void {
+		const turn = this.turn;
+		if (turn?.done && !turn.pumping && turn.queue.length === 0 && !this.ports.speaker.playing) this.turn = null;
+		this.refresh();
+	}
+
+	/** The answer is ready while the user still talks: keep it silent until that is settled. */
+	private holdForUser(): void {
+		if (this.hold || !(this.hearing || this.transcribing > 0)) return;
+		this.hold = { overSound: false, elapsed: 0, loud: 0 };
+		this.ports.speaker.pause();
+	}
+
+	private falseAlarm(): void {
+		if (this.hold?.overSound && ++this.falseAlarms >= MAX_FALSE_ALARMS) this.tapOnly = true;
+		this.release();
+	}
+
+	/** Not an interruption after all: go on speaking. */
+	private release(): void {
+		this.hold = null;
+		this.ports.speaker.resume();
+		this.refresh();
+	}
+
+	private fail(reason: VoiceFailure, error: unknown): void {
+		if (this.closed) return;
+		this.close();
+		this.ports.failed(reason, error);
+	}
+
+	private canInterrupt(): boolean {
+		return this.approvals.size === 0 && this.turn !== null;
+	}
+
+	private state(): VoiceState {
+		if (this.approvals.size > 0) return "approval";
+		if (this.hearing) return "listening";
+		if (this.transcribing > 0) return "transcribing";
+		if (this.ports.speaker.playing) return "speaking";
+		return this.turn ? "thinking" : "listening";
+	}
+
+	private refresh(): void {
+		if (this.closed) return;
+		const playing = this.ports.speaker.playing;
+		const deaf = this.approvals.size > 0 || (this.tapOnly && (playing || this.tail));
+		if (deaf) {
+			this.hearing = false;
+			this.ahead = null;
+			if (this.hold) {
+				this.hold = null;
+				this.ports.speaker.resume();
+			}
+		}
+		this.ports.setDeaf(deaf);
+		this.ports.setGuarded(playing);
+		this.ports.changed({
+			state: this.state(),
+			hearing: this.hearing,
+			tapOnly: this.tapOnly,
+			canInterrupt: this.canInterrupt(),
+		});
+	}
+}

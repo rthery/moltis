@@ -774,6 +774,21 @@ async fn sibling_rest_routes_enforce_scopes() {
         .unwrap();
     assert_eq!(upload.status(), 403);
 
+    // `discard` transcribes without storing, so it only takes audio.
+    for (content_type, status) in [("image/png", 400), ("audio/wav", 200)] {
+        let resp = client
+            .post(format!("{base}/api/sessions/main/upload?discard=true"))
+            .bearer_auth(&cluster.write_key)
+            .header("content-type", content_type)
+            .body(vec![1u8, 2, 3])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), status, "discard upload of {content_type}");
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert!(body.get("url").is_none(), "nothing is stored: {body}");
+    }
+
     // Legitimate read endpoints still work for operator.read.
     for path in [
         "/api/bootstrap",

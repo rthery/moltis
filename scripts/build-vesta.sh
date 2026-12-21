@@ -3,7 +3,7 @@
 # binary with only the features Vesta uses. Output: target/release/moltis.
 set -euo pipefail
 
-FEATURES="web-ui,embedded-assets,agent,jemalloc"
+FEATURES="web-ui,embedded-assets,agent,jemalloc,voice"
 
 cd "$(dirname "$0")/.."
 ./scripts/build-web-assets.sh

@@ -298,6 +298,26 @@ export default {
 		placeholder: "問問 {{name}}\u2026",
 		hint: "{{name}} 可能會出錯，變更任何內容前都會先詢問。",
 	},
+	// ── Family voice conversation ───────────────────────────
+	familyVoice: {
+		title: "語音對話",
+		start: "語音對話",
+		starting: "正在開啟麥克風\u2026",
+		listening: "正在聽\u2026",
+		listeningHint: "說完後停頓一下，我就會回答。",
+		transcribing: "聽到了\u2026",
+		thinking: "正在思考\u2026",
+		speaking: "正在說話\u2026",
+		approval: "等待你的同意",
+		approvalHint: "請在對話中點按你的選擇。",
+		interruptTalk: "說話或點按此處可打斷。",
+		interruptTap: "點按此處可打斷。",
+		end: "結束",
+		errorDenied: "麥克風已被封鎖。請在瀏覽器中允許此網站使用麥克風，然後再試一次。",
+		errorMicrophone: "無法使用麥克風。你可以繼續打字。",
+		errorSpeech: "語音服務暫時沒有回應。你可以繼續打字。",
+		errorConnection: "連線已中斷，語音對話已結束。",
+	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {
 		saving: "正在儲存到你的記憶\u2026",

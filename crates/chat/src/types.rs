@@ -25,6 +25,8 @@ pub struct BroadcastOpts {
 pub(crate) enum ReplyMedium {
     Text,
     Voice,
+    /// Live voice conversation: the client speaks the streamed text itself.
+    Conversation,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +61,7 @@ pub(crate) enum InputMessageKind {
 pub(crate) enum InputMediumParam {
     Text,
     Voice,
+    Conversation,
 }
 
 #[derive(Debug, Clone)]

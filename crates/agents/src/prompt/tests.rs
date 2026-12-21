@@ -406,6 +406,7 @@ fn test_runtime_context_injected_when_provided() {
             timezone: Some("Europe/Paris".into()),
             accept_language: Some("en-US,fr;q=0.9".into()),
             follow_message_language: false,
+            spoken_language: None,
             remote_ip: Some("203.0.113.42".into()),
             location: None,
         },

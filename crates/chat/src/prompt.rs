@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use {serde_json::Value, tracing::warn};
+use {serde::Deserialize, serde_json::Value, tracing::warn};
 
 use {
     moltis_agents::{
@@ -569,6 +569,9 @@ pub(crate) fn apply_request_runtime_context(host: &mut PromptHostRuntimeContext,
         .get("_accept_language")
         .and_then(|v| v.as_str())
         .map(String::from);
+    host.spoken_language = params
+        .get("_spoken_language")
+        .and_then(|v| moltis_config::AnswerLanguage::deserialize(v).ok());
     if moltis_auth::front_door::enabled() {
         apply_family_language(host, moltis_config::load_answer_language().is_some());
     }
@@ -952,6 +955,20 @@ mod tests {
                 preamble.contains("same language as the user's latest message"),
                 !fixed
             );
+
+            let mut spoken = runtime;
+            apply_request_runtime_context(
+                &mut spoken.host,
+                &serde_json::json!({ "_spoken_language": "fr" }),
+            );
+            apply_family_language(&mut spoken.host, chosen.is_some());
+            let preamble =
+                moltis_agents::prompt::runtime_datetime_message(Some(&spoken)).unwrap_or_default();
+            assert_eq!(
+                preamble.contains("The user just spoke French. Reply in French."),
+                !fixed
+            );
+            assert!(!preamble.contains("latest message"));
         }
     }
 

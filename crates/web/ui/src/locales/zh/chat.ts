@@ -298,6 +298,26 @@ export default {
 		placeholder: "问问 {{name}}\u2026",
 		hint: "{{name}} 可能会出错，更改任何内容前都会先询问。",
 	},
+	// ── Family voice conversation ───────────────────────────
+	familyVoice: {
+		title: "语音对话",
+		start: "语音对话",
+		starting: "正在打开麦克风\u2026",
+		listening: "正在听\u2026",
+		listeningHint: "说完后停顿一下，我就会回答。",
+		transcribing: "听到了\u2026",
+		thinking: "正在思考\u2026",
+		speaking: "正在说话\u2026",
+		approval: "等待你的同意",
+		approvalHint: "请在对话中点按你的选择。",
+		interruptTalk: "说话或点按此处可打断。",
+		interruptTap: "点按此处可打断。",
+		end: "结束",
+		errorDenied: "麦克风已被阻止。请在浏览器中允许此网站使用麦克风，然后重试。",
+		errorMicrophone: "无法使用麦克风。你可以继续打字。",
+		errorSpeech: "语音服务暂时没有响应。你可以继续打字。",
+		errorConnection: "连接已断开，语音对话已结束。",
+	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {
 		saving: "正在保存到你的记忆\u2026",

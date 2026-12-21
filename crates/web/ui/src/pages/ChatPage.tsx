@@ -20,6 +20,7 @@ import { ChannelBoundBanner } from "../components/ChannelBoundBanner";
 import { SessionHeader } from "../components/SessionHeader";
 import { mountFamilyChatHeader } from "../family-chats";
 import { mountFamilyComposerHint } from "../family-shell";
+import { mountFamilyVoice, unmountFamilyVoice } from "../family-voice";
 import * as gon from "../gon";
 import { formatTokens, sendRpc } from "../helpers";
 import { initMediaDrop, teardownMediaDrop } from "../media-drop";
@@ -931,8 +932,12 @@ registerPrefix(
 		};
 		S.chatMsgBox?.addEventListener("scroll", chatScrollHandler, { passive: true });
 
-		initVoiceInput(S.$("micBtn") as HTMLButtonElement | null);
-		initVadButton(S.$("vadBtn") as HTMLButtonElement | null);
+		if (gon.familyMode()) {
+			mountFamilyVoice();
+		} else {
+			initVoiceInput(S.$("micBtn") as HTMLButtonElement | null);
+			initVadButton(S.$("vadBtn") as HTMLButtonElement | null);
+		}
 		initializeChatMediaDrop();
 		S.chatInput?.focus();
 	},
@@ -942,6 +947,7 @@ registerPrefix(
 			chatScrollHandler = null;
 		}
 		S.chatMsgBox?.removeEventListener("copy", handleChatCopy);
+		unmountFamilyVoice();
 		teardownVoiceInput();
 		teardownMediaDrop();
 		unbindReasoningToggle();

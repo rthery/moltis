@@ -39,6 +39,8 @@ export interface ChatSendParams {
 	content?: ChatContentPart[];
 	_document_files?: UploadedDocumentFile[];
 	_session_key?: string;
+	_input_medium?: "conversation";
+	_spoken_language?: string;
 	_seq: number;
 	model?: string;
 }
@@ -323,6 +325,33 @@ async function sendChatAsync(): Promise<void> {
 	} finally {
 		sendInProgress = false;
 	}
+}
+
+/** Sends one turn of a voice conversation as a normal message. Resolves to its run id. */
+export async function sendSpokenTurn(
+	text: string,
+	language: string | null,
+	sessionKey: string,
+): Promise<string | undefined> {
+	S.setChatSeq(S.chatSeq + 1);
+	const userEl = forActiveSession(sessionKey, () => chatAddMsg("user", renderMarkdown(text), true)) ?? null;
+	const params: ChatSendParams = {
+		text,
+		_seq: S.chatSeq,
+		_session_key: sessionKey,
+		_input_medium: "conversation",
+		...(language && { _spoken_language: language }),
+	};
+	applySelectedModelToChatParams(params, sessionKey);
+	bumpSessionCount(sessionKey, 1);
+	cacheOutgoingUserMessage(sessionKey, params);
+	seedSessionPreviewFromUserText(sessionKey, text);
+	setSessionReplying(sessionKey, true);
+	forActiveSession(sessionKey, () => setComposerStopButton(true, sessionKey));
+	const res = await sendRpc<ChatSendPayload>("chat.send", params);
+	handleChatSendRpcResponse(res, userEl, sessionKey);
+	if (!res.ok) throw new Error(res.error?.message || "chat.send failed");
+	return res.payload?.runId;
 }
 
 export { chatAutoResize };

@@ -10,6 +10,7 @@
     "build:all": "npm run build && npm run build:css && npm run build:sw",
     "watch:css": "tailwindcss -i input.css -o ../src/assets/css/style.css --watch",
     "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
     "e2e": "playwright test",
     "e2e:headed": "playwright test --headed",
     "e2e:debug": "playwright test --debug",

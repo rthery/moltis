@@ -77,6 +77,7 @@ export interface RpcMethodMap {
 	"chat.prompt_memory.refresh": unknown;
 	"chat.send": unknown;
 	"chat.send_sync": unknown;
+	"chat.warm": unknown;
 
 	// ── Cron ────────────────────────────────────────────────────
 	"cron.list": unknown;

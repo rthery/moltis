@@ -189,7 +189,7 @@ pub(crate) async fn deliver_channel_replies_to_targets(
         tasks.push(tokio::spawn(async move {
             let tts_payload = match desired_reply_medium {
                 ReplyMedium::Voice => build_tts_payload(&state, &session_key, &target, &text).await,
-                ReplyMedium::Text => None,
+                ReplyMedium::Text | ReplyMedium::Conversation => None,
             };
             let reply_to = target.message_id.as_deref();
             match target.channel_type {

@@ -300,6 +300,26 @@ export default {
 		placeholder: "Ask {{name}}\u2026",
 		hint: "{{name}} can make mistakes, and asks before changing anything.",
 	},
+	// ── Family voice conversation ───────────────────────────
+	familyVoice: {
+		title: "Voice conversation",
+		start: "Talk",
+		starting: "Opening the microphone\u2026",
+		listening: "Listening\u2026",
+		listeningHint: "Pause when you're done, and I'll answer.",
+		transcribing: "Got it\u2026",
+		thinking: "Thinking\u2026",
+		speaking: "Speaking\u2026",
+		approval: "Waiting for your OK",
+		approvalHint: "Tap your choice in the chat.",
+		interruptTalk: "Talk or tap here to interrupt.",
+		interruptTap: "Tap here to interrupt.",
+		end: "End",
+		errorDenied: "The microphone is blocked. Allow it for this site in your browser, then try again.",
+		errorMicrophone: "Couldn't use the microphone. You can keep typing.",
+		errorSpeech: "Voice isn't answering right now. You can keep typing.",
+		errorConnection: "The connection dropped, so the voice conversation ended.",
+	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {
 		saving: "Saving to your memories\u2026",

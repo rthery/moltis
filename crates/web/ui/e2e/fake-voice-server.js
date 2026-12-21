@@ -1,0 +1,130 @@
+// OpenAI-compatible stand-in for the speech server and the model, for family-voice.spec.js.
+const http = require("node:http");
+
+const RATE = 16_000;
+
+/** Speech-like sound: a gliding voice with harmonics, in syllables. Tones alone get filtered as noise. */
+function speechSamples(seconds, volume = 0.3) {
+	const samples = new Float32Array(Math.round(seconds * RATE));
+	let phase = 0;
+	for (let i = 0; i < samples.length; i++) {
+		const at = i / RATE;
+		phase += (2 * Math.PI * (150 + 40 * Math.sin(at * 5) + 20 * Math.sin(at * 13))) / RATE;
+		const syllable = Math.max(0, Math.sin(at * 2 * Math.PI * 2.2)) ** 0.4;
+		let value = 0;
+		for (let h = 1; h <= 12; h++) value += Math.sin(phase * h + h) / h;
+		samples[i] = volume * syllable * value * 0.5;
+	}
+	return samples;
+}
+
+function wav(samples) {
+	const out = Buffer.alloc(44 + samples.length * 2);
+	out.write("RIFF", 0);
+	out.writeUInt32LE(36 + samples.length * 2, 4);
+	out.write("WAVEfmt ", 8);
+	out.writeUInt32LE(16, 16);
+	out.writeUInt16LE(1, 20);
+	out.writeUInt16LE(1, 22);
+	out.writeUInt32LE(RATE, 24);
+	out.writeUInt32LE(RATE * 2, 28);
+	out.writeUInt16LE(2, 32);
+	out.writeUInt16LE(16, 34);
+	out.write("data", 36);
+	out.writeUInt32LE(samples.length * 2, 40);
+	for (let i = 0; i < samples.length; i++) {
+		out.writeInt16LE(Math.round(Math.max(-1, Math.min(1, samples[i])) * 32_767), 44 + i * 2);
+	}
+	return out;
+}
+
+/** A microphone recording: `[start, length]` spans of speech in seconds, silence around them. */
+function recording(spans, seconds) {
+	const samples = new Float32Array(Math.round(seconds * RATE));
+	for (const [start, length] of spans) samples.set(speechSamples(length), Math.round(start * RATE));
+	return wav(samples);
+}
+
+/** The WAV inside a multipart body, or null when it is not a 16 kHz mono one. */
+function uploadedWav(body) {
+	const at = body.indexOf("RIFF");
+	if (at < 0 || body.readUInt32LE(at + 24) !== RATE || body.readUInt16LE(at + 22) !== 1) return null;
+	const bytes = body.readUInt32LE(at + 40);
+	let peak = 0;
+	for (let i = 0; i < bytes; i += 2) peak = Math.max(peak, Math.abs(body.readInt16LE(at + 44 + i)));
+	return { seconds: bytes / 2 / RATE, silent: peak < 300 };
+}
+
+function readBody(req) {
+	return new Promise((resolve) => {
+		const chunks = [];
+		req.on("data", (chunk) => chunks.push(chunk));
+		req.on("end", () => resolve(Buffer.concat(chunks)));
+	});
+}
+
+/**
+ * `heard` holds the transcripts to return, in order; the last one repeats.
+ * `answer(text)` returns `{ deltas, hang }` for a user message, and `clipSeconds(text)` the length of a spoken clip.
+ */
+function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4 }) {
+	const log = { transcribed: [], spoken: [], chats: [] };
+	let next = 0;
+
+	async function transcribe(req, res) {
+		const upload = uploadedWav(await readBody(req));
+		if (!upload) return res.writeHead(400).end("not a 16 kHz mono WAV");
+		const text = upload.silent ? "" : heard[Math.min(next++, heard.length - 1)];
+		if (!upload.silent) log.transcribed.push({ text, seconds: upload.seconds });
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(JSON.stringify({ text, language: "fr", duration: upload.seconds }));
+	}
+
+	async function speak(req, res) {
+		const body = JSON.parse((await readBody(req)).toString());
+		log.spoken.push(body.input);
+		res.writeHead(200, { "content-type": "audio/wav" });
+		res.end(wav(speechSamples(clipSeconds(body.input), 0.05)));
+	}
+
+	async function chat(req, res) {
+		const body = JSON.parse((await readBody(req)).toString());
+		const content = body.messages.findLast((m) => m.role === "user")?.content ?? "";
+		const user = typeof content === "string" ? content : content.map((part) => part.text || "").join("");
+		const system = JSON.stringify(body.messages.filter((m) => m.role !== "user"));
+		log.chats.push({ user, system, prompt: JSON.stringify([body.messages[0], body.tools]) });
+		const { deltas, hang } = answer(user);
+		if (!body.stream) {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: deltas.join("") } }] }));
+			return;
+		}
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		const send = (event) => res.write(`data: ${JSON.stringify(event)}\n\n`);
+		for (const text of deltas) send({ choices: [{ index: 0, delta: { content: text }, finish_reason: null }] });
+		if (hang) return;
+		send({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+		res.end("data: [DONE]\n\n");
+	}
+
+	const routes = { "/v1/audio/transcriptions": transcribe, "/v1/audio/speech": speak, "/v1/chat/completions": chat };
+	const server = http.createServer((req, res) => {
+		if (req.url === "/health") return res.writeHead(200).end();
+		const route = routes[req.url];
+		if (!route) return res.writeHead(404).end();
+		route(req, res).catch(() => res.destroy());
+	});
+	return new Promise((resolve, reject) => {
+		server.on("error", reject);
+		server.listen(port, "127.0.0.1", () => {
+			const close = () =>
+				new Promise((done) => {
+					server.close(() => done());
+					server.closeAllConnections();
+				});
+			resolve({ log, close });
+		});
+	});
+}
+
+module.exports = { recording, startFakeVoiceServer };

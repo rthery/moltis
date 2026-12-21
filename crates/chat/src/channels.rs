@@ -593,7 +593,7 @@ async fn deliver_reply_to_target(
 ) {
     let tts_payload = match desired_reply_medium {
         ReplyMedium::Voice => build_tts_payload(state, session_key, target, text).await,
-        ReplyMedium::Text => None,
+        ReplyMedium::Text | ReplyMedium::Conversation => None,
     };
     let reply_to = target.message_id.as_deref();
 

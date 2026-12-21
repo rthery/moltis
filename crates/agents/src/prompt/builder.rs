@@ -270,7 +270,12 @@ pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) 
     };
     if runtime.host.follow_message_language {
         message.push('\n');
-        message.push_str(FOLLOW_MESSAGE_LANGUAGE);
+        match runtime.host.spoken_language.map(|l| l.english_name()) {
+            Some(name) => {
+                message.push_str(&format!("The user just spoke {name}. Reply in {name}."));
+            },
+            None => message.push_str(FOLLOW_MESSAGE_LANGUAGE),
+        }
     }
     Some(message)
 }

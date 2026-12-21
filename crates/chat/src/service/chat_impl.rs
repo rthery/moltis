@@ -6,6 +6,7 @@ mod public_context;
 mod queue_drain;
 mod send;
 mod send_params;
+mod session_prompt;
 mod tool_policy;
 
 use std::{path::Path, sync::Arc};
@@ -45,6 +46,8 @@ use crate::{
     },
     types::*,
 };
+
+use self::session_prompt::SessionPrompt;
 
 use super::{
     types::{RunHandleDisposition, cancel_queued_messages},
@@ -944,122 +947,12 @@ impl ChatService for LiveChatService {
     async fn full_context(&self, params: Value) -> ServiceResult {
         let session_key = self.resolve_session_key_from_params(&params).await;
 
-        let conn_id = params
-            .get("_conn_id")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-
-        // Resolve provider.
-        let history = self
-            .session_store
-            .read(&session_key)
-            .await
-            .unwrap_or_default();
-        let provider = self
-            .resolve_provider(&session_key, &history)
-            .await
-            .map_err(ServiceError::message)?;
-        let tool_mode = effective_tool_mode(&*provider);
-        let native_tools = matches!(tool_mode, ToolMode::Native);
-        let tools_enabled = !matches!(tool_mode, ToolMode::Off);
-
-        // Build runtime context.
-        let session_entry = self.session_metadata.get(&session_key).await;
-        let persona = load_prompt_persona_for_session(
-            &session_key,
-            session_entry.as_ref(),
-            self.session_state_store.as_deref(),
-        )
-        .await;
-        let mut runtime_context = build_prompt_runtime_context(
-            &self.state,
-            &persona.config,
-            &provider,
-            &session_key,
-            session_entry.as_ref(),
-        )
-        .await;
-        runtime_context.mode = resolve_prompt_mode_context(&persona.config, session_entry.as_ref());
-        apply_request_runtime_context(&mut runtime_context.host, &params);
-
-        // Resolve project context plus optional command-generated context.
-        let (project_context, working_dir) = self
-            .resolve_turn_context(&session_key, conn_id.as_deref())
-            .await;
-        runtime_context.host.working_dir = working_dir
-            .as_ref()
-            .map(|directory| directory.display().to_string());
-
-        // Discover skills (gated on `[skills] enabled` — see #655).
-        let discovered_skills = discover_skills_if_enabled(&persona.config).await;
-
-        // Check MCP disabled.
-        let mcp_disabled = session_entry
-            .as_ref()
-            .and_then(|entry| entry.mcp_disabled)
-            .unwrap_or(false);
-
-        // Build filtered tool registry.
-        let full_ctx_agent_id = resolve_prompt_agent_id(session_entry.as_ref());
-
-        // Apply per-agent skill policy.
-        let discovered_skills =
-            if let Some(preset) = persona.config.agents.get_preset(&full_ctx_agent_id) {
-                filter_skills_for_agent(discovered_skills, &preset.skills)
-            } else {
-                discovered_skills
-            };
-        let policy_ctx =
-            build_policy_context(&full_ctx_agent_id, Some(&runtime_context), Some(&params));
-        let filtered_registry = {
-            let registry_guard = self.tool_registry.read().await;
-            if tools_enabled {
-                apply_runtime_tool_filters(
-                    &registry_guard,
-                    &persona.config,
-                    &discovered_skills,
-                    mcp_disabled,
-                    &policy_ctx,
-                )
-            } else {
-                registry_guard.clone_without(&[])
-            }
-        };
-
-        // Build the system prompt.
-        let prompt_limits = prompt_build_limits_from_config(&persona.config);
-        let prompt_build = if tools_enabled {
-            build_system_prompt_with_session_runtime_details(
-                &filtered_registry,
-                native_tools,
-                project_context.as_deref(),
-                &discovered_skills,
-                Some(&persona.identity),
-                Some(&persona.user),
-                persona.soul_text.as_deref(),
-                persona.boot_text.as_deref(),
-                persona.agents_text.as_deref(),
-                persona.tools_text.as_deref(),
-                Some(&runtime_context),
-                persona.memory_text.as_deref(),
-                prompt_limits,
-                persona.guidelines_text.as_deref(),
-            )
-        } else {
-            build_system_prompt_minimal_runtime_details(
-                project_context.as_deref(),
-                Some(&persona.identity),
-                Some(&persona.user),
-                persona.soul_text.as_deref(),
-                persona.boot_text.as_deref(),
-                persona.agents_text.as_deref(),
-                persona.tools_text.as_deref(),
-                Some(&runtime_context),
-                persona.memory_text.as_deref(),
-                prompt_limits,
-                persona.guidelines_text.as_deref(),
-            )
-        };
+        let SessionPrompt {
+            history,
+            persona,
+            prompt_build,
+            ..
+        } = self.session_prompt(&session_key, &params).await?;
 
         let truncated = prompt_build.metadata.truncated();
         let workspace_files = prompt_build.metadata.workspace_files.clone();
@@ -1101,6 +994,10 @@ impl ChatService for LiveChatService {
             "workspaceFiles": workspace_files,
             "promptMemory": persona.memory_status,
         }))
+    }
+
+    async fn warm(&self, params: Value) -> ServiceResult {
+        self.warm_impl(params).await
     }
 
     async fn refresh_prompt_memory(&self, params: Value) -> ServiceResult {

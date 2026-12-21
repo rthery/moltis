@@ -181,7 +181,9 @@ pub(crate) async fn run_with_tools(
     // Before building the system prompt, query long-term memory with the
     // user's message and inject relevant results as `<recalled_context>`.
     let mut memory_text_with_prefetch: Option<String> = None;
-    if private_context && persona.config.memory.enable_prefetch {
+    // A spoken turn keeps the prompt stable: a local model answers from its cache.
+    let prefetch = desired_reply_medium != ReplyMedium::Conversation;
+    if private_context && prefetch && persona.config.memory.enable_prefetch {
         let query_text = match user_content {
             UserContent::Text(t) => Some(t.as_str()),
             UserContent::Multimodal(parts) => parts.iter().find_map(|p| match p {

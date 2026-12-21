@@ -12,9 +12,9 @@ pub use {
         runtime_datetime_message,
     },
     types::{
-        DEFAULT_WORKSPACE_FILE_MAX_CHARS, ModelFamily, PromptBuildLimits, PromptBuildMetadata,
-        PromptBuildOutput, PromptHostRuntimeContext, PromptModeRuntimeContext, PromptNodeInfo,
-        PromptNodesRuntimeContext, PromptRuntimeContext, PromptSandboxRuntimeContext,
-        VOICE_REPLY_SUFFIX, WorkspaceFilePromptStatus,
+        CONVERSATION_REPLY_SUFFIX, DEFAULT_WORKSPACE_FILE_MAX_CHARS, ModelFamily,
+        PromptBuildLimits, PromptBuildMetadata, PromptBuildOutput, PromptHostRuntimeContext,
+        PromptModeRuntimeContext, PromptNodeInfo, PromptNodesRuntimeContext, PromptRuntimeContext,
+        PromptSandboxRuntimeContext, VOICE_REPLY_SUFFIX, WorkspaceFilePromptStatus,
     },
 };

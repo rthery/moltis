@@ -356,6 +356,11 @@ pub trait ChatService: Send + Sync {
     async fn raw_prompt(&self, params: Value) -> ServiceResult;
     async fn full_context(&self, params: Value) -> ServiceResult;
 
+    /// Prepares the model for the next spoken turn of a session, without adding a turn.
+    async fn warm(&self, _params: Value) -> ServiceResult {
+        Err("chat not configured".into())
+    }
+
     async fn refresh_prompt_memory(&self, _params: Value) -> ServiceResult {
         Err("chat not configured".into())
     }

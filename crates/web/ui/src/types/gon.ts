@@ -296,6 +296,8 @@ export interface FamilyGon {
 	atrium_url?: string | null;
 	/** Top bar launcher entries; http(s) urls only. */
 	apps?: FamilyApp[];
+	/** Speech to text and text to speech are configured. */
+	voice?: boolean;
 }
 
 export interface FamilyApp {

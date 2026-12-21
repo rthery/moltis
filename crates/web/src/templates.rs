@@ -121,6 +121,8 @@ struct FamilyGon {
     vesta_version: Option<String>,
     atrium_url: Option<String>,
     apps: Vec<FamilyAppGon>,
+    /// Speech to text and text to speech are both set in `[voice]`.
+    voice: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -157,6 +159,15 @@ struct FamilyServiceGon {
 }
 
 const FAMILY_SUGGESTIONS_MAX: usize = 3;
+
+/// Explicit providers only: auto-selected ones can be unreachable defaults or cloud services.
+fn family_voice(voice: &moltis_config::schema::VoiceConfig) -> bool {
+    cfg!(feature = "voice")
+        && voice.stt.enabled
+        && voice.stt.provider.is_some()
+        && voice.tts.enabled
+        && voice.tts.provider.is_some()
+}
 
 async fn build_family_gon(gw: &GatewayState) -> FamilyGon {
     let family = &gw.config.family;
@@ -213,6 +224,7 @@ async fn build_family_gon(gw: &GatewayState) -> FamilyGon {
             })
             .collect(),
         user: moltis_auth::front_door::get().map(|fd| fd.owner().to_owned()),
+        voice: family_voice(&gw.config.voice),
         default_model: gw.config.chat.priority_models.first().cloned(),
         vesta_version: family.vesta_version.clone(),
         atrium_url: family
@@ -1204,6 +1216,21 @@ mod tests {
             parse_git_branch("feature/foo"),
             Some("feature/foo".to_owned())
         );
+    }
+
+    #[cfg(feature = "voice")]
+    #[test]
+    fn family_voice_needs_both_providers_set() {
+        use moltis_config::schema::{VoiceConfig, VoiceSttProvider, VoiceTtsProvider};
+
+        let mut voice = VoiceConfig::default();
+        assert!(!family_voice(&voice));
+        voice.stt.provider = Some(VoiceSttProvider::Whisper);
+        assert!(!family_voice(&voice));
+        voice.tts.provider = Some(VoiceTtsProvider::OpenAi);
+        assert!(family_voice(&voice));
+        voice.tts.enabled = false;
+        assert!(!family_voice(&voice));
     }
 
     #[test]

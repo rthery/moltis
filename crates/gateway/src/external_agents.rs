@@ -941,6 +941,10 @@ impl ChatService for ExternalAgentChatService {
         self.inner.raw_prompt(params).await
     }
 
+    async fn warm(&self, params: Value) -> ServiceResult {
+        self.inner.warm(params).await
+    }
+
     async fn full_context(&self, params: Value) -> ServiceResult {
         if let Some(context) = self.external_full_context(&params).await {
             return context;

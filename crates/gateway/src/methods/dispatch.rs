@@ -204,6 +204,7 @@ const WRITE_METHODS: &[&str] = &[
     "nodes.set_session",
     "chat.send",
     "chat.send_sync",
+    "chat.warm",
     "chat.abort",
     "chat.cancel_queued",
     "external_agents.bind",
@@ -351,6 +352,8 @@ const FAMILY_HIDDEN_PREFIXES: &[&str] = &[
     "hermes.",
     "openclaw.",
     "voice.",
+    "tts.",
+    "stt.",
     "phone.",
     "voicecall.",
     "config.",
@@ -371,10 +374,6 @@ const FAMILY_HIDDEN_METHODS: &[&str] = &[
     "set-heartbeats",
     "last-heartbeat",
     "update.run",
-    "tts.enable",
-    "tts.disable",
-    "tts.setProvider",
-    "stt.setProvider",
 ];
 
 // Reads and actions the family chat, profile and MCP pages still call.
@@ -394,7 +393,7 @@ const FAMILY_ALLOWED_METHODS: &[&str] = &[
     "mcp.restart",
     "mcp.oauth.start",
     "mcp.oauth.complete",
-    "voice.providers.all",
+    "tts.convert",
     "logs.status",
     "logs.ack",
     "external_agents.list",
@@ -1153,7 +1152,15 @@ mod tests {
             "openclaw.import",
             "claude.import",
             "voice.config.save_settings",
+            "voice.providers.all",
+            "voice.config.save_key",
+            "voice.provider.toggle",
             "tts.setProvider",
+            "tts.enable",
+            "tts.status",
+            "tts.generate_phrase",
+            "stt.setProvider",
+            "stt.transcribe",
             "config.set",
             "exec.approvals.set",
             "logs.tail",
@@ -1166,6 +1173,7 @@ mod tests {
     #[test]
     fn family_mode_allows_chat_and_sessions() {
         for method in [
+            "chat.warm",
             "chat.send",
             "chat.abort",
             "chat.clear",
@@ -1200,7 +1208,6 @@ mod tests {
             "mcp.list",
             "logs.status",
             "tts.convert",
-            "voice.providers.all",
         ] {
             assert!(!family_refuses(method), "family mode should allow {method}");
         }

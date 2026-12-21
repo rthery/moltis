@@ -56,6 +56,7 @@ function escapeRegExp(value) {
 function defaultSpecFiles() {
 	const ignored = [
 		/agents\.spec\.js$/,
+		/family-voice\.spec\.js$/,
 		/auth\.spec\.js$/,
 		/onboarding\.spec\.js$/,
 		/onboarding-openai\.spec\.js$/,
@@ -141,6 +142,9 @@ const onboardingAuthBaseURL = `http://127.0.0.1:${onboardingAuthPort}`;
 
 const familyPort = resolvePort("MOLTIS_E2E_FAMILY_PORT", usedPorts);
 const familyBaseURL = `http://127.0.0.1:${familyPort}`;
+const familyVoicePort = resolvePort("MOLTIS_E2E_FAMILY_VOICE_PORT", usedPorts);
+const familyVoiceBaseURL = `http://127.0.0.1:${familyVoicePort}`;
+const speechPort = resolvePort("MOLTIS_E2E_SPEECH_PORT", usedPorts);
 const familyOwner = "e2e-family";
 const familySecret = "e2e-family-secret-0123456789abcdef";
 
@@ -171,7 +175,7 @@ const defaultProjectIgnore = [
 	/openai-live\.spec/,
 	/ollama-qwen-live\.spec/,
 	/oauth\.spec/,
-	/family-mode\.spec/,
+	/family-(?:mode|voice)\.spec/,
 	/remote-sandbox-live\.spec/,
 ];
 const defaultProjects = (() => {
@@ -254,6 +258,16 @@ const projects = defaultProjects.concat(
 					testMatch: /family-mode\.spec/,
 					use: {
 						baseURL: familyBaseURL,
+					},
+				}
+			: null,
+		includeProject("family-voice")
+			? {
+					name: "family-voice",
+					testMatch: /family-voice\.spec/,
+					workers: 1,
+					use: {
+						baseURL: familyVoiceBaseURL,
 					},
 				}
 			: null,
@@ -379,6 +393,23 @@ const webServer = defaultWebServers.concat(
 						MOLTIS_E2E_FAMILY_PORT: familyPort,
 						MOLTIS_E2E_FAMILY_OWNER: familyOwner,
 						MOLTIS_E2E_FAMILY_SECRET: familySecret,
+						MOLTIS_E2E_SPEECH_PORT: "",
+					},
+				}
+			: null,
+		includeProject("family-voice")
+			? {
+					command: "./e2e/start-gateway-family.sh",
+					cwd: __dirname,
+					url: `${familyVoiceBaseURL}/health`,
+					reuseExistingServer: reuseExistingServer,
+					timeout: 60_000,
+					env: {
+						...process.env,
+						MOLTIS_E2E_FAMILY_PORT: familyVoicePort,
+						MOLTIS_E2E_FAMILY_OWNER: familyOwner,
+						MOLTIS_E2E_FAMILY_SECRET: familySecret,
+						MOLTIS_E2E_SPEECH_PORT: speechPort,
 					},
 				}
 			: null,
