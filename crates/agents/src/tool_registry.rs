@@ -4,10 +4,37 @@ use {
     moltis_config::schema::McpServerId,
     std::{
         collections::HashMap,
-        sync::{Arc, Mutex},
+        sync::{Arc, Mutex, OnceLock},
     },
-    tracing::warn,
+    tracing::{debug, warn},
 };
+
+/// Tool name patterns from `MOLTIS_TOOLS_PINNED` (comma-separated, `*` suffix
+/// wildcard). When set, no tool outside them can enter any registry, whatever
+/// the config says.
+fn pinned_patterns() -> Option<&'static [String]> {
+    static PINNED: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    PINNED
+        .get_or_init(|| {
+            std::env::var("MOLTIS_TOOLS_PINNED").ok().map(|v| {
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+        })
+        .as_deref()
+}
+
+fn pinned_allows(patterns: Option<&[String]>, name: &str) -> bool {
+    patterns.is_none_or(|patterns| {
+        patterns.iter().any(|p| match p.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix),
+            None => p == name,
+        })
+    })
+}
 
 /// Agent-callable tool.
 #[async_trait]
@@ -144,6 +171,10 @@ impl ToolRegistry {
 
     fn insert(&mut self, tool: Box<dyn AgentTool>, source: ToolSource, audience: ToolAudience) {
         let name = tool.name().to_string();
+        if !pinned_allows(pinned_patterns(), &name) {
+            debug!(tool = %name, "tool not in MOLTIS_TOOLS_PINNED; not registered");
+            return;
+        }
         if let Some(existing) = self.tools.get(&name) {
             warn!(
                 tool = %name,
@@ -165,6 +196,10 @@ impl ToolRegistry {
     /// Returns `true` if an existing tool was replaced, `false` if this was a new entry.
     pub fn replace(&mut self, tool: Box<dyn AgentTool>) -> bool {
         let name = tool.name().to_string();
+        if !pinned_allows(pinned_patterns(), &name) {
+            debug!(tool = %name, "tool not in MOLTIS_TOOLS_PINNED; not registered");
+            return false;
+        }
         let metadata = self
             .tools
             .get(&name)
@@ -408,6 +443,17 @@ fn hex_component_hash(component_hash: [u8; 32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_patterns_admit_only_matching_tools() {
+        let pinned = ["mcp__*".to_string(), "memory_save".to_string()];
+        assert!(pinned_allows(None, "exec"));
+        assert!(pinned_allows(Some(&pinned), "mcp__visum__photos_search"));
+        assert!(pinned_allows(Some(&pinned), "memory_save"));
+        assert!(!pinned_allows(Some(&pinned), "memory_save_all"));
+        assert!(!pinned_allows(Some(&pinned), "exec"));
+        assert!(!pinned_allows(Some(&[]), "exec"));
+    }
 
     struct DummyTool {
         name: String,
