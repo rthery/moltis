@@ -771,6 +771,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn user_preferences_update_persists_answer_language() {
+        let _guard = MemoryConfigTestGuard::new();
+        let initial = dispatch_memory_method("user.preferences.get", serde_json::json!({})).await;
+        assert!(initial["answer_language"].is_null());
+
+        let updated = dispatch_memory_method(
+            "user.preferences.update",
+            serde_json::json!({ "answer_language": "fr" }),
+        )
+        .await;
+        assert_eq!(updated["answer_language"], "fr");
+        assert_eq!(
+            moltis_config::resolve_user_profile().answer_language,
+            Some(moltis_config::AnswerLanguage::Fr)
+        );
+
+        let invalid = dispatch_memory_method_response(
+            "user.preferences.update",
+            serde_json::json!({ "answer_language": "de" }),
+        )
+        .await;
+        assert!(!invalid.ok);
+
+        let cleared = dispatch_memory_method(
+            "user.preferences.update",
+            serde_json::json!({ "answer_language": null }),
+        )
+        .await;
+        assert!(cleared["answer_language"].is_null());
+        assert_eq!(moltis_config::load_answer_language(), None);
+    }
+
+    #[tokio::test]
     async fn memory_config_get_reports_typed_memory_fields() {
         let _guard = MemoryConfigTestGuard::new();
         let update_result = moltis_config::update_config(|cfg| {

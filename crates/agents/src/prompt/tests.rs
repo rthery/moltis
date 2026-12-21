@@ -15,7 +15,7 @@ use {
         },
         tool_registry::ToolRegistry,
     },
-    moltis_config::{AgentIdentity, UserProfile},
+    moltis_config::{AgentIdentity, AnswerLanguage, UserProfile},
     moltis_skills::types::SkillMetadata,
 };
 
@@ -199,8 +199,7 @@ fn test_identity_injected_into_prompt() {
     };
     let user = UserProfile {
         name: Some("Alice".into()),
-        timezone: None,
-        location: None,
+        ..Default::default()
     };
     let prompt = build_system_prompt_with_session_runtime(
         &tools,
@@ -222,6 +221,42 @@ fn test_identity_injected_into_prompt() {
     assert!(prompt.contains("The user's name is Alice."));
     assert!(prompt.contains("## Soul"));
     assert!(prompt.contains("Be genuinely helpful"));
+}
+
+#[test]
+fn answer_language_adds_a_reply_line_only_when_set() {
+    let tools = ToolRegistry::new();
+    let prompt_for = |answer_language| {
+        let user = UserProfile {
+            name: Some("Alice".into()),
+            answer_language,
+            ..Default::default()
+        };
+        build_system_prompt_with_session_runtime(
+            &tools,
+            true,
+            None,
+            &[],
+            None,
+            Some(&user),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    assert!(
+        prompt_for(Some(AnswerLanguage::Fr))
+            .contains("Always reply in French, whatever language the user writes in.\n")
+    );
+    assert!(
+        prompt_for(Some(AnswerLanguage::En))
+            .contains("Always reply in English, whatever language the user writes in.\n")
+    );
+    assert!(!prompt_for(None).contains("Always reply in"));
 }
 
 #[test]

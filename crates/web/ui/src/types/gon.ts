@@ -279,6 +279,8 @@ export interface FamilyService {
 export interface FamilyProvider {
 	name: string;
 	label: string;
+	/** First model of its `[providers.<name>]` entry. */
+	model?: string | null;
 }
 
 export interface FamilyGon {
@@ -286,4 +288,8 @@ export interface FamilyGon {
 	suggestions: string[];
 	services: FamilyService[];
 	providers: FamilyProvider[];
+	/** Front-door user name. */
+	user?: string | null;
+	default_model?: string | null;
+	vesta_version?: string | null;
 }

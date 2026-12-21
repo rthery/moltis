@@ -17,7 +17,7 @@ function readPrefs(): Record<string, string> {
 	return prefs;
 }
 
-function savedMode(): string {
+export function savedMode(): string {
 	if (familyMode()) {
 		const theme = readPrefs().theme;
 		return theme && THEMES.includes(theme) ? theme : "system";
@@ -25,7 +25,7 @@ function savedMode(): string {
 	return localStorage.getItem("moltis-theme") || "system";
 }
 
-function saveMode(mode: string): void {
+export function saveMode(mode: string): void {
 	if (!familyMode()) {
 		localStorage.setItem("moltis-theme", mode);
 		return;

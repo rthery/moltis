@@ -131,6 +131,7 @@ const READ_METHODS: &[&str] = &[
     "memory.config.get",
     "memory.search",
     "memory.list",
+    "user.preferences.get",
     "memory.qmd.status",
     "hooks.list",
     "network.audit.list",
@@ -282,6 +283,7 @@ const WRITE_METHODS: &[&str] = &[
     "memory.config.update",
     "memory.delete",
     "memory.restore",
+    "user.preferences.update",
     "location.result",
     "openclaw.import",
     "voicecall.initiate",
@@ -631,6 +633,34 @@ mod tests {
             );
             assert!(authorize_method(method, "operator", &scopes(&["operator.write"])).is_none());
         }
+    }
+
+    #[test]
+    fn user_preferences_read_and_update_scopes() {
+        assert!(
+            authorize_method(
+                "user.preferences.get",
+                "operator",
+                &scopes(&["operator.read"])
+            )
+            .is_none()
+        );
+        assert_error_code(
+            authorize_method(
+                "user.preferences.update",
+                "operator",
+                &scopes(&["operator.read"]),
+            ),
+            "UNAUTHORIZED",
+        );
+        assert!(
+            authorize_method(
+                "user.preferences.update",
+                "operator",
+                &scopes(&["operator.write"])
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -1151,6 +1181,9 @@ mod tests {
             "memory.list",
             "memory.delete",
             "memory.restore",
+            "user.preferences.get",
+            "user.preferences.update",
+            "sessions.clear_all",
             "exec.approval.request",
             "exec.approval.resolve",
             "subscribe",

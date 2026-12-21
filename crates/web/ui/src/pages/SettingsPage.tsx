@@ -42,7 +42,9 @@ import {
 } from "./sections/_shared";
 import { ConfigSection, GraphqlSection } from "./sections/ConfigSection";
 import { EnvironmentSection } from "./sections/EnvironmentSection";
+import { FamilyAboutSection } from "./sections/FamilyAboutSection";
 import { FamilyMemoriesSection } from "./sections/FamilyMemoriesSection";
+import { FamilyProfileSection } from "./sections/FamilyProfileSection";
 import { FilesSection } from "./sections/FilesSection";
 import { IdentitySection } from "./sections/IdentitySection";
 import { ImportSection } from "./sections/ImportSection";
@@ -229,9 +231,14 @@ const FAMILY_SECTIONS = ["profile", "memory", "mcp"];
 
 function getVisibleSections(): SectionItem[] {
 	if (gon.familyMode()) {
-		return sections
+		const family = sections
 			.filter((s) => s.id != null && FAMILY_SECTIONS.includes(s.id))
-			.map((s) => (s.id === "memory" ? { ...s, label: t("settings:familyMemories.title") } : s));
+			.map((s) => {
+				if (s.id === "memory") return { ...s, label: t("settings:familyMemories.title") };
+				if (s.id === "profile") return { ...s, label: t("settings:familyProfile.title") };
+				return s;
+			});
+		return [...family, { id: "about", label: t("settings:familyAbout.title") }];
 	}
 	const vs = gon.get("vault_status");
 	return sections.filter((s) => {
@@ -408,7 +415,8 @@ function SettingsPage(): VNode {
 							<PageSection key={`${section}:${subPath}`} initFn={ps.init} teardownFn={ps.teardown} subPath={subPath} />
 						)
 					) : null}
-					{section === "profile" ? <IdentitySection /> : null}
+					{section === "profile" ? gon.familyMode() ? <FamilyProfileSection /> : <IdentitySection /> : null}
+					{section === "about" && gon.familyMode() ? <FamilyAboutSection /> : null}
 					{section === "files" ? <FilesSection /> : null}
 					{section === "memory" ? gon.familyMode() ? <FamilyMemoriesSection /> : <MemorySection /> : null}
 					{section === "environment" ? <EnvironmentSection /> : null}

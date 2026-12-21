@@ -1234,3 +1234,173 @@ html[data-family] .app-toast {
 	border-radius: 12px !important;
 	font-size: 14px !important;
 }
+
+/* Profile and About settings pages, board "Settings". */
+html[data-family] .settings-nav-item[data-section="about"]::before {
+	-webkit-mask-image: url("../icons/masks/mask-5e097dad86c326a8.svg");
+	mask-image: url("../icons/masks/mask-5e097dad86c326a8.svg");
+}
+
+html[data-family] .family-settings {
+	max-width: 720px;
+}
+
+html[data-family] .family-settings-title {
+	margin: 0;
+	font-size: 24px;
+	line-height: 32px;
+	font-weight: 600;
+	color: var(--text-strong);
+}
+
+html[data-family] .family-settings-subtitle {
+	margin: 24px 0 0;
+	font-size: 20px;
+	line-height: 28px;
+	font-weight: 600;
+	color: var(--text-strong);
+}
+
+html[data-family] .family-settings-intro {
+	margin: 0 0 8px;
+	color: var(--muted);
+	font-size: 14px;
+	line-height: 20px;
+}
+
+html[data-family] .family-settings-card {
+	border: 1px solid var(--border);
+	border-radius: 16px;
+}
+
+html[data-family] .family-settings-row {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	min-height: 64px;
+	padding: 16px;
+	color: var(--text);
+	font-size: 14px;
+	line-height: 20px;
+}
+
+html[data-family] .family-settings-row + .family-settings-row {
+	border-top: 1px solid var(--border);
+}
+
+html[data-family] .family-settings-text {
+	flex: 1;
+	min-width: 0;
+}
+
+html[data-family] .family-settings-chat {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 15px;
+}
+
+html[data-family] .family-settings-label {
+	font-weight: 500;
+}
+
+html[data-family] .family-settings-caption {
+	margin-top: 2px;
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 500;
+}
+
+html[data-family] .family-settings-value {
+	text-align: right;
+	overflow-wrap: anywhere;
+}
+
+html[data-family] .family-settings-value.is-muted {
+	color: var(--muted);
+}
+
+html[data-family] .family-seg {
+	display: inline-flex;
+	flex: none;
+	gap: 4px;
+	min-width: 0;
+	margin: 0;
+	border: 0;
+	padding: 4px;
+	border-radius: 12px;
+	background: var(--surface2);
+}
+
+html[data-family] .family-seg button {
+	height: 36px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+html[data-family] .family-seg button[aria-pressed="true"] {
+	background: var(--bg);
+	box-shadow: 0 0 0 1px var(--border);
+}
+
+html[data-family] .family-settings-btn {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	height: 36px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 8px;
+	background: var(--surface2);
+	color: var(--text);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+html[data-family] .family-settings-btn.is-ghost {
+	background: transparent;
+}
+
+html[data-family] .family-settings-btn:hover,
+html[data-family] .family-seg button:hover:not([aria-pressed="true"]) {
+	background: var(--border);
+}
+
+html[data-family] :is(.family-settings-btn, .family-seg button):focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+	html[data-family] .family-settings-row-control {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 8px;
+	}
+
+	html[data-family] .family-settings-row-control .family-settings-text {
+		width: 100%;
+	}
+
+	html[data-family] .family-seg {
+		display: flex;
+		width: 100%;
+	}
+
+	html[data-family] .family-seg button {
+		flex: 1 1 auto;
+		padding: 0 10px;
+	}
+}

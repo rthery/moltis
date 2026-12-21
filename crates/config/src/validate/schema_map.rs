@@ -719,6 +719,7 @@ pub(super) fn build_schema_map() -> KnownKeys {
             Struct(HashMap::from([
                 ("intro", Leaf),
                 ("suggestions", Array(Box::new(Leaf))),
+                ("vesta_version", Leaf),
                 (
                     "services",
                     Array(Box::new(Struct(HashMap::from([

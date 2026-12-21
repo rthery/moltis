@@ -257,6 +257,27 @@ pub struct UserProfile {
     pub name: Option<String>,
     pub timezone: Option<Timezone>,
     pub location: Option<GeoLocation>,
+    /// From the data-dir preferences file, not the config file; `None` follows the message.
+    #[serde(skip)]
+    pub answer_language: Option<AnswerLanguage>,
+}
+
+/// Language the assistant always answers in, whatever the message language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnswerLanguage {
+    Fr,
+    En,
+}
+
+impl AnswerLanguage {
+    #[must_use]
+    pub fn english_name(self) -> &'static str {
+        match self {
+            Self::Fr => "French",
+            Self::En => "English",
+        }
+    }
 }
 
 /// Resolved identity combining agent identity and user profile.
@@ -376,6 +397,7 @@ pub struct MoltisConfig {
 /// [family]
 /// intro = "I'm Vesta, the family assistant."
 /// suggestions = ["Photos from last Christmas"]
+/// vesta_version = "0.1.0"
 ///
 /// [[family.services]]
 /// mcp = "visum"
@@ -399,6 +421,8 @@ pub struct FamilyConfig {
     pub services: Vec<FamilyService>,
     /// The first is the default; replies from the others name their provider.
     pub providers: Vec<FamilyProvider>,
+    /// Shown on the About page; written by the front door.
+    pub vesta_version: Option<String>,
 }
 
 impl FamilyConfig {
@@ -408,6 +432,7 @@ impl FamilyConfig {
             && self.suggestions.is_empty()
             && self.services.is_empty()
             && self.providers.is_empty()
+            && self.vesta_version.is_none()
     }
 }
 

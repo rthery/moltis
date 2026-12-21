@@ -381,6 +381,12 @@ fn append_identity_and_user_sections(
     if let Some(name) = user.and_then(|profile| profile.name.as_deref()) {
         prompt.push_str(&format!("The user's name is {name}.\n"));
     }
+    if let Some(language) = user.and_then(|profile| profile.answer_language) {
+        prompt.push_str(&format!(
+            "Always reply in {}, whatever language the user writes in.\n",
+            language.english_name()
+        ));
+    }
     if identity.is_some() || user.is_some() {
         prompt.push('\n');
     }

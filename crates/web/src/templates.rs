@@ -113,7 +113,20 @@ struct FamilyGon {
     intro: Option<String>,
     suggestions: Vec<String>,
     services: Vec<FamilyServiceGon>,
-    providers: Vec<moltis_config::schema::FamilyProvider>,
+    providers: Vec<FamilyProviderGon>,
+    /// Front-door user name, shown when `[user] name` is unset.
+    user: Option<String>,
+    /// First `[chat] priority_models` entry, for when no family provider is set.
+    default_model: Option<String>,
+    vesta_version: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct FamilyProviderGon {
+    name: String,
+    label: String,
+    /// First model of its `[providers.<name>]` entry.
+    model: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -170,7 +183,22 @@ async fn build_family_gon(gw: &GatewayState) -> FamilyGon {
             .cloned()
             .collect(),
         services,
-        providers: family.providers.clone(),
+        providers: family
+            .providers
+            .iter()
+            .map(|p| FamilyProviderGon {
+                name: p.name.clone(),
+                label: p.label.clone(),
+                model: gw
+                    .config
+                    .providers
+                    .get(&p.name)
+                    .and_then(|entry| entry.models.first().cloned()),
+            })
+            .collect(),
+        user: moltis_auth::front_door::get().map(|fd| fd.owner().to_owned()),
+        default_model: gw.config.chat.priority_models.first().cloned(),
+        vesta_version: family.vesta_version.clone(),
     }
 }
 

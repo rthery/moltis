@@ -1,6 +1,6 @@
 use {
     super::*,
-    crate::schema::{AgentIdentity, MoltisConfig, ResolvedIdentity, UserProfile},
+    crate::schema::{AgentIdentity, AnswerLanguage, MoltisConfig, ResolvedIdentity, UserProfile},
     serde::{Deserialize, Serialize},
     std::path::{Path, PathBuf},
     tracing::debug,
@@ -97,6 +97,7 @@ pub fn resolve_user_profile_from_config(config: &MoltisConfig) -> UserProfile {
             user.location = file_user.location;
         }
     }
+    user.answer_language = load_answer_language();
     user
 }
 
@@ -125,6 +126,38 @@ pub fn resolve_identity_from_config(config: &MoltisConfig) -> ResolvedIdentity {
 
     id.soul = load_soul_for_agent("main");
     id
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct UserPreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer_language: Option<AnswerLanguage>,
+}
+
+fn load_user_preferences() -> UserPreferences {
+    std::fs::read(user_preferences_path())
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// The answer language set in the UI; `None` answers in the message language.
+pub fn load_answer_language() -> Option<AnswerLanguage> {
+    load_user_preferences().answer_language
+}
+
+/// Persist the answer language to [`user_preferences_path`].
+pub fn save_answer_language(language: Option<AnswerLanguage>) -> crate::Result<()> {
+    let mut prefs = load_user_preferences();
+    prefs.answer_language = language;
+    let path = user_preferences_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let raw = serde_json::to_vec(&prefs)?;
+    std::fs::write(path, raw)?;
+    Ok(())
 }
 
 /// Load user values from `USER.md` frontmatter if present.

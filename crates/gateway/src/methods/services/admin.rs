@@ -1202,6 +1202,41 @@ pub(super) fn register(reg: &mut MethodRegistry) {
         }),
     );
 
+    reg.register(
+        "user.preferences.get",
+        Box::new(|_ctx| {
+            Box::pin(async move {
+                Ok(serde_json::json!({
+                    "answer_language": moltis_config::load_answer_language(),
+                }))
+            })
+        }),
+    );
+
+    reg.register(
+        "user.preferences.update",
+        Box::new(|ctx| {
+            Box::pin(async move {
+                let language = match ctx.params.get("answer_language") {
+                    None => moltis_config::load_answer_language(),
+                    Some(serde_json::Value::Null) => None,
+                    Some(value) => Some(
+                        serde_json::from_value::<moltis_config::AnswerLanguage>(value.clone())
+                            .map_err(|_| {
+                                ErrorShape::new(
+                                    error_codes::INVALID_REQUEST,
+                                    "answer_language must be \"fr\", \"en\" or null",
+                                )
+                            })?,
+                    ),
+                };
+                moltis_config::save_answer_language(language)
+                    .map_err(|e| ErrorShape::new(error_codes::UNAVAILABLE, e.to_string()))?;
+                Ok(serde_json::json!({ "answer_language": language }))
+            })
+        }),
+    );
+
     // QMD status check
     reg.register(
         "memory.qmd.status",

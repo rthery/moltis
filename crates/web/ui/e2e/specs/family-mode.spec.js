@@ -11,9 +11,10 @@ test.describe("Family mode (Vesta front door)", () => {
 		await page.goto("/settings/agents");
 		await expect(page).toHaveURL(/\/settings\/profile$/);
 		const sections = page.locator(".settings-sidebar [data-section]");
-		await expect(sections).toHaveCount(3);
+		await expect(sections).toHaveCount(4);
 		await expect(page.locator('.settings-sidebar [data-section="memory"]')).toBeVisible();
 		await expect(page.locator('.settings-sidebar [data-section="mcp"]')).toBeVisible();
+		await expect(page.locator('.settings-sidebar [data-section="about"]')).toHaveText("About");
 	});
 
 	test("header keeps only settings, theme and chat", async ({ page }) => {
@@ -556,5 +557,122 @@ test.describe("Family mode memories", () => {
 		await expect(line.locator(".family-tool-label")).toHaveText("Memory removed");
 		const listed = await expectRpcOk(page, "memory.list", {});
 		expect(listed.payload.entries.map((e) => e.text)).not.toContain(content);
+	});
+});
+
+test.describe("Family mode profile and about", () => {
+	const { createSession } = require("../helpers");
+	const activeKey = (page) => page.evaluate(() => window.__moltis_stores.sessionStore.activeSessionKey.value);
+
+	async function openProfile(page) {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "user.preferences.update", { answer_language: null });
+		await page.goto("/settings/profile");
+		await expect(page.locator(".family-settings-title")).toHaveText("Profile");
+	}
+
+	test("Profile shows the read-only name, answer language persists after reload", async ({ page }) => {
+		await openProfile(page);
+		await expect(page.locator('.settings-sidebar [data-section="profile"]')).toHaveText("Profile");
+		await expect(page.locator("[data-profile-name]")).toHaveText("e2e-user");
+		await expect(page.locator(".family-settings input")).toHaveCount(0);
+
+		const answer = page.getByRole("group", { name: "Answer language" });
+		await expect(answer.getByRole("button", { name: "Same as my message" })).toHaveAttribute("aria-pressed", "true");
+		await answer.getByRole("button", { name: "French" }).click();
+		await expect(answer.getByRole("button", { name: "French" })).toHaveAttribute("aria-pressed", "true");
+		await expect
+			.poll(async () => (await expectRpcOk(page, "user.preferences.get", {})).payload.answer_language)
+			.toBe("fr");
+
+		await page.reload();
+		await expect(answer.getByRole("button", { name: "French" })).toHaveAttribute("aria-pressed", "true");
+		await expect(answer.getByRole("button", { name: "Same as my message" })).toHaveAttribute("aria-pressed", "false");
+		await answer.getByRole("button", { name: "Same as my message" }).click();
+		await expect
+			.poll(async () => (await expectRpcOk(page, "user.preferences.get", {})).payload.answer_language)
+			.toBeNull();
+	});
+
+	test("Profile theme buttons write penates_prefs and data-theme", async ({ page, context }) => {
+		await openProfile(page);
+		const theme = page.getByRole("group", { name: "Theme" });
+		await theme.getByRole("button", { name: "Dark" }).click();
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+		await expect(theme.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+		let cookie = (await context.cookies()).find((c) => c.name === "penates_prefs");
+		expect(cookie?.value).toMatch(/^theme=dark&lang=/);
+
+		await theme.getByRole("button", { name: "Light" }).click();
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+		cookie = (await context.cookies()).find((c) => c.name === "penates_prefs");
+		expect(cookie?.value).toMatch(/^theme=light&lang=/);
+		await theme.getByRole("button", { name: "Auto" }).click();
+		cookie = (await context.cookies()).find((c) => c.name === "penates_prefs");
+		expect(cookie?.value).toMatch(/^theme=system&lang=/);
+	});
+
+	test("archived chat is listed and Unarchive brings it back to the chat list", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await createSession(page);
+		const key = await activeKey(page);
+		await expectRpcOk(page, "sessions.patch", { key, label: "Vieille recette", archived: true });
+
+		await page.goto("/settings/profile");
+		await page.getByRole("button", { name: "Show", exact: true }).click();
+		const row = page.locator(`.family-archived-row[data-session-key="${key}"]`);
+		await expect(row).toHaveText(/Vieille recette/);
+		await row.getByRole("button", { name: "Unarchive" }).click();
+		await expect(row).toHaveCount(0);
+		await expect
+			.poll(async () => {
+				const res = await expectRpcOk(page, "sessions.list", {});
+				return res.payload.find((s) => s.key === key)?.archived;
+			})
+			.toBe(false);
+
+		await page.goto("/chats/main");
+		await expect(page.locator(`.family-chat-row:has(a[data-session-key="${key}"])`)).toHaveCount(1);
+	});
+
+	test("Delete all chats asks for confirmation", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await createSession(page);
+		const key = await activeKey(page);
+		await expectRpcOk(page, "sessions.patch", { key, label: "\u00c0 effacer" });
+
+		await page.goto("/settings/profile");
+		await page.getByRole("button", { name: "Delete all\u2026" }).click();
+		const dialog = page.locator(".provider-modal", { hasText: "Delete all your chats?" });
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole("button", { name: "Cancel" }).click();
+		await expect(dialog).toBeHidden();
+		let listed = await expectRpcOk(page, "sessions.list", {});
+		expect(listed.payload.some((s) => s.key === key)).toBe(true);
+
+		await page.getByRole("button", { name: "Delete all\u2026" }).click();
+		await dialog.getByRole("button", { name: "Delete" }).click();
+		await expect(dialog).toBeHidden();
+		await expect
+			.poll(async () => {
+				listed = await expectRpcOk(page, "sessions.list", {});
+				return listed.payload.some((s) => s.key === key);
+			})
+			.toBe(false);
+	});
+
+	test("About shows the model label, the MacBook line and versions", async ({ page }) => {
+		await page.goto("/settings/about");
+		await expect(page.locator(".family-settings-title")).toHaveText(/^About /);
+		await expect(page.locator('[data-about="model"] .family-settings-value')).toHaveText(/Flamma$/);
+		const helper = page.locator('[data-about="helper"]');
+		await expect(helper.locator(".family-settings-label")).toHaveText("The MacBook");
+		await expect(helper.locator(".family-settings-value")).toHaveText("Configured");
+		await expect(page.locator('[data-about="version"] .family-settings-value')).toHaveText(
+			/^Vesta 0\.1\.0 \u00b7 Moltis \S+$/,
+		);
 	});
 });

@@ -205,6 +205,11 @@ pub fn user_path() -> PathBuf {
     data_dir().join("USER.md")
 }
 
+/// Path to the user preferences set in the UI, kept out of `moltis.toml`.
+pub fn user_preferences_path() -> PathBuf {
+    data_dir().join("user-preferences.json")
+}
+
 /// Path to workspace boot context markdown.
 pub fn boot_path() -> PathBuf {
     data_dir().join("BOOT.md")

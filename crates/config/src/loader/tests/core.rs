@@ -368,6 +368,7 @@ fn save_and_load_user_frontmatter() {
         name: Some("Alice".to_string()),
         timezone: Some(crate::schema::Timezone::from(chrono_tz::Europe::Berlin)),
         location: None,
+        answer_language: None,
     };
 
     let path = save_user(&user).expect("save user");
@@ -398,6 +399,7 @@ fn save_and_load_user_with_location() {
             place: Some("Paris, France".to_string()),
             updated_at: Some(1_700_000_000),
         }),
+        answer_language: None,
     };
 
     save_user(&user).expect("save user with location");
@@ -424,8 +426,7 @@ fn save_user_removes_empty_file() {
 
     let seeded = UserProfile {
         name: Some("Alice".to_string()),
-        timezone: None,
-        location: None,
+        ..Default::default()
     };
     let path = save_user(&seeded).expect("seed user");
     assert!(path.exists());
@@ -452,6 +453,7 @@ fn resolve_user_profile_prefers_user_md_over_config() {
                 place: Some("Config Place".to_string()),
                 updated_at: Some(100),
             }),
+            answer_language: None,
         },
         ..Default::default()
     };
@@ -464,6 +466,7 @@ fn resolve_user_profile_prefers_user_md_over_config() {
             place: Some("File Place".to_string()),
             updated_at: Some(200),
         }),
+        answer_language: None,
     })
     .expect("save user");
 
@@ -476,6 +479,24 @@ fn resolve_user_profile_prefers_user_md_over_config() {
     let location = resolved.location.expect("resolved location");
     assert_eq!(location.place.as_deref(), Some("File Place"));
     assert_eq!(location.updated_at, Some(200));
+
+    clear_data_dir();
+}
+
+#[test]
+fn answer_language_persists_in_data_dir_and_resolves_into_profile() {
+    let _guard = DATA_DIR_TEST_LOCK.lock().unwrap();
+    let dir = tempfile::tempdir().expect("tempdir");
+    set_data_dir(dir.path().to_path_buf());
+
+    assert_eq!(load_answer_language(), None);
+    save_answer_language(Some(crate::schema::AnswerLanguage::Fr)).expect("save language");
+    assert_eq!(
+        resolve_user_profile_from_config(&MoltisConfig::default()).answer_language,
+        Some(crate::schema::AnswerLanguage::Fr)
+    );
+    save_answer_language(None).expect("clear language");
+    assert_eq!(load_answer_language(), None);
 
     clear_data_dir();
 }

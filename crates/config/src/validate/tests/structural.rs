@@ -74,6 +74,7 @@ fn family_section_is_known() {
 [family]
 intro = "I'm Vesta."
 suggestions = ["Photos from last Christmas"]
+vesta_version = "0.1.0"
 
 [[family.services]]
 mcp = "visum"

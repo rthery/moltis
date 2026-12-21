@@ -1452,6 +1452,7 @@ fn family_config_parses_and_is_omitted_when_empty() {
 [family]
 intro = "I'm Vesta."
 suggestions = ["Photos from last Christmas", "Remember that"]
+vesta_version = "0.1.0"
 
 [[family.services]]
 mcp = "visum"
@@ -1479,6 +1480,7 @@ label = "the MacBook"
     assert_eq!(config.family.services[1].label, "Music");
     assert_eq!(config.family.providers[1].name, "custom-macbook");
     assert_eq!(config.family.providers[1].label, "the MacBook");
+    assert_eq!(config.family.vesta_version.as_deref(), Some("0.1.0"));
 
     let serialized = toml::to_string(&MoltisConfig::default()).unwrap();
     assert!(!serialized.contains("[family]"));

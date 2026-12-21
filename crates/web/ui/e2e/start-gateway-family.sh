@@ -16,6 +16,7 @@ cat > "${CONFIG_TOML}" <<'EOF'
 [family]
 intro = "I'm Vesta, the family assistant. I run at home."
 suggestions = ["Photos from last Christmas", "Remember that Lea is allergic to nuts", "My beach photos", "A fourth one"]
+vesta_version = "0.1.0"
 
 [[family.services]]
 label = "Remember what you tell me"
