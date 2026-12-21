@@ -291,6 +291,7 @@ function renderHistoryAssistantMessage(msg: AssistantMsg): HTMLElement | null {
 			text: msg.content || "",
 			runId: msg.run_id || undefined,
 			hasAudio: !!msg.audio,
+			durationMs: msg.durationMs,
 		});
 	}
 	if (msg.inputTokens || msg.outputTokens) {

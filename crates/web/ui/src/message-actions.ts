@@ -7,7 +7,7 @@
 
 import { isChatAtBottom, scrollChatToBottom } from "./chat-ui";
 import * as gon from "./gon";
-import { sendRpc } from "./helpers";
+import { formatAnswerDuration, sendRpc } from "./helpers";
 import { buildFeedbackButtons, feedbackStatus } from "./message-feedback";
 import { renderPersistedAudio } from "./message-voice";
 import { copyToClipboard, showToast } from "./ui";
@@ -47,6 +47,7 @@ export interface MessageActionContext {
 	text?: string;
 	runId?: string;
 	hasAudio?: boolean;
+	durationMs?: number;
 	audioWarning?: string;
 }
 
@@ -167,6 +168,16 @@ export function appendMessageActions(ctx: MessageActionContext): void {
 		});
 	});
 	bar.appendChild(forkBtn);
+
+	if (gon.familyMode()) {
+		const label = formatAnswerDuration(ctx.durationMs);
+		if (label) {
+			const duration = document.createElement("span");
+			duration.className = "msg-answer-duration";
+			duration.textContent = label;
+			bar.appendChild(duration);
+		}
+	}
 
 	messageEl.appendChild(bar);
 	if (shouldKeepBottomAnchored) scrollChatToBottom(true);

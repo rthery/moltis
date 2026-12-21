@@ -427,6 +427,17 @@ export function formatAssistantTokenUsage(
 	return `${inputText} / ${formatTokens(output)} out`;
 }
 
+export function formatAnswerDuration(durationMs: number | undefined | null): string | null {
+	const ms = Number(durationMs || 0);
+	if (!(Number.isFinite(ms) && ms > 0)) return null;
+	const tenths = Math.max(1, Math.round(ms / 100));
+	if (tenths < 600) return `${(tenths / 10).toFixed(1)} s`;
+	const totalSeconds = Math.round(ms / 1000);
+	const minutes = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
+	return seconds === 0 ? `${minutes} min` : `${minutes} min ${seconds} s`;
+}
+
 const TOKEN_SPEED_SLOW_TPS = 10;
 const TOKEN_SPEED_FAST_TPS = 25;
 

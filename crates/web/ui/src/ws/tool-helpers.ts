@@ -370,6 +370,7 @@ export function appendFinalFooter(msgEl: HTMLElement | null, p: ChatPayload, eve
 		text: p.text || "",
 		runId: p.runId,
 		hasAudio: !!p.audio,
+		durationMs: p.durationMs,
 		audioWarning: p.audioWarning || undefined,
 	});
 }

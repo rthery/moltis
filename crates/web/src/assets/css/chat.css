@@ -942,6 +942,13 @@
   position: relative;
 }
 
+.msg-answer-duration {
+  margin-left: 6px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .msg-action-btn {
   display: inline-flex;
   align-items: center;

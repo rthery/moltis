@@ -130,6 +130,55 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(second.locator(":scope > :first-child")).toHaveClass(/msg-provider-note/);
 		await expect(second).not.toContainText("custom-macbook");
 	});
+	test("answer duration sits in the action row, no tokens", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expectRpcOk(page, "chat.clear", {});
+		await expectRpcOk(page, "system-event", {
+			event: "chat",
+			payload: {
+				sessionKey: "main",
+				state: "final",
+				text: "took a while",
+				messageIndex: 999811,
+				model: "qwen",
+				provider: "custom-splash",
+				inputTokens: 100,
+				outputTokens: 40,
+				durationMs: 72000,
+			},
+		});
+		const msg = page.locator("#messages .msg.assistant").last();
+		await expect(msg).toContainText("took a while");
+		await expect(msg.locator(".msg-action-bar .msg-answer-duration")).toHaveText("1 min 12 s");
+		await expect(msg).not.toContainText("tok/s");
+	});
+
+	test("formatAnswerDuration", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		const out = await page.evaluate(async () => {
+			const appScript = document.querySelector('script[type="module"][src*="js/app.js"]');
+			const appUrl = new URL(appScript.src, window.location.origin);
+			const prefix = appUrl.href.slice(0, appUrl.href.length - "js/app.js".length);
+			const { formatAnswerDuration: f } = await import(`${prefix}js/helpers.js`);
+			return [0, undefined, 40, 4200, 12000, 59940, 59960, 60000, 72000, 125000, 3600000].map(f);
+		});
+		expect(out).toEqual([
+			null,
+			null,
+			"0.1 s",
+			"4.2 s",
+			"12.0 s",
+			"59.9 s",
+			"1 min",
+			"1 min",
+			"1 min 12 s",
+			"2 min 5 s",
+			"60 min",
+		]);
+	});
+
 	const mcpApproval = (requestId, overrides = {}) => ({
 		event: "exec.approval.requested",
 		payload: {
