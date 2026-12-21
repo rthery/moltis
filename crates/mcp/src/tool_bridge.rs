@@ -76,6 +76,7 @@ pub struct McpToolBridge {
     server_name: McpServerId,
     description: String,
     input_schema: serde_json::Value,
+    read_only: bool,
     client_slot: Arc<ClientSlot>,
 }
 
@@ -107,6 +108,7 @@ impl McpToolBridge {
                 .clone()
                 .unwrap_or_else(|| format!("MCP tool: {}", tool_def.name)),
             input_schema: tool_def.input_schema.clone(),
+            read_only: tool_def.is_read_only(),
             client_slot,
         }
     }
@@ -137,6 +139,11 @@ impl McpToolBridge {
 
     pub fn prefixed_name(&self) -> &str {
         &self.prefixed_name
+    }
+
+    /// True when the server declares the tool read-only (`readOnlyHint: true`).
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// The MCP server this tool belongs to.
@@ -347,6 +354,7 @@ mod tests {
             name: name.to_string(),
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         });
 
         let bridges = McpToolBridge::from_client("test", &tools, client);
@@ -370,6 +378,7 @@ mod tests {
             name: "read_file".to_string(),
             description: Some("Read a file".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         };
         let bridge = McpToolBridge::new("fs", &tool_def, client);
 
@@ -414,6 +423,7 @@ mod tests {
             name: "echo".to_string(),
             description: Some("Echo".to_string()),
             input_schema: serde_json::json!({"type": "string"}),
+            annotations: None,
         };
         let bridge = McpToolBridge::new("test", &tool_def, client);
 
@@ -437,6 +447,7 @@ mod tests {
             name: "add_task".to_string(),
             description: Some("Add a task".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         };
         let bridge = McpToolBridge::new("todoist", &tool_def, client);
 
@@ -484,6 +495,7 @@ mod tests {
             name: "create".to_string(),
             description: Some("Create".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         };
         let bridge = McpToolBridge::new("svc", &tool_def, client);
 
@@ -532,6 +544,7 @@ mod tests {
             name: "query".to_string(),
             description: Some("Search".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         };
         let bridge = McpToolBridge::from_slot_tool("search", &tool_def, Arc::clone(&slot));
 
@@ -560,6 +573,7 @@ mod tests {
             name: "query".to_string(),
             description: Some("Search".to_string()),
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         };
         let bridge = McpToolBridge::from_slot_tool("search", &tool_def, Arc::clone(&old_slot));
 
@@ -623,6 +637,7 @@ mod tests {
             name: "list".to_string(),
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         };
 
         let structured = serde_json::json!({"ok": true, "items": [1, 2]});
@@ -664,6 +679,7 @@ mod tests {
             name: "search".to_string(),
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         };
         let structured = serde_json::json!({"count": 2, "ids": ["a", "b"]});
         let client: Arc<RwLock<dyn McpClientTrait>> = Arc::new(RwLock::new(StaticResultClient {
@@ -689,6 +705,7 @@ mod tests {
             name: "fetch".to_string(),
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
         };
         let client: Arc<RwLock<dyn McpClientTrait>> = Arc::new(RwLock::new(StaticResultClient {
             result: ToolsCallResult {

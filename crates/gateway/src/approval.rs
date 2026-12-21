@@ -169,6 +169,54 @@ impl ApprovalBroadcaster for GatewayApprovalBroadcaster {
     }
 }
 
+/// Approval for MCP tools that are not read-only, through the same requests and prompt
+/// as exec commands (Vesta fork). The prompt shows the tool and its JSON arguments.
+pub struct McpApprovalGate {
+    manager: Arc<ApprovalManager>,
+    broadcaster: Arc<dyn ApprovalBroadcaster>,
+}
+
+impl McpApprovalGate {
+    pub fn new(manager: Arc<ApprovalManager>, broadcaster: Arc<dyn ApprovalBroadcaster>) -> Self {
+        Self {
+            manager,
+            broadcaster,
+        }
+    }
+}
+
+#[async_trait]
+impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
+    async fn approve(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        session_key: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let command = format!("{tool} {arguments}");
+        let (request_id, receiver) = self.manager.create_request(&command, session_key).await;
+        if let Err(error) = self
+            .broadcaster
+            .broadcast_request(&request_id, &command, session_key)
+            .await
+        {
+            warn!(%error, tool, "failed to broadcast MCP approval request");
+        }
+        match self.manager.wait_for_decision(receiver).await {
+            ApprovalDecision::Approved => {
+                info!(tool, "MCP call approved");
+                Ok(())
+            },
+            ApprovalDecision::Denied => {
+                anyhow::bail!("the user refused this call to {tool}; it did not run")
+            },
+            ApprovalDecision::Timeout => {
+                anyhow::bail!("nobody answered the approval request for {tool}; it did not run")
+            },
+        }
+    }
+}
+
 /// Truncate a command string for safe display in channel notifications.
 /// Prevents leaking full command text (which may contain secrets) to group chats.
 pub(crate) const MAX_COMMAND_PREVIEW_LEN: usize = 80;
@@ -216,6 +264,54 @@ mod tests {
         // The receiver should get Denied.
         let decision = rx.try_recv().unwrap();
         assert_eq!(decision, ApprovalDecision::Denied);
+    }
+
+    struct NoBroadcast;
+
+    #[async_trait]
+    impl ApprovalBroadcaster for NoBroadcast {
+        async fn broadcast_request(
+            &self,
+            _request_id: &str,
+            _command: &str,
+            _session_key: Option<&str>,
+        ) -> moltis_tools::Result<()> {
+            Ok(())
+        }
+    }
+
+    async fn gated_call(decision: &str) -> anyhow::Result<()> {
+        use moltis_mcp_agent_bridge::McpCallGate;
+        let mgr = Arc::new(ApprovalManager::default());
+        let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));
+        let svc = LiveExecApprovalService::new(Arc::clone(&mgr));
+        let args = serde_json::json!({"name": "Vacances"});
+        let call = gate.approve("mcp__visum__album_create", &args, Some("session:a"));
+        let answer = async {
+            // The call waits until the user answers the pending request.
+            let request = loop {
+                if let Some(r) = mgr.pending_requests_for_session("session:a").await.pop() {
+                    break r;
+                }
+                tokio::task::yield_now().await;
+            };
+            assert_eq!(
+                request.command,
+                r#"mcp__visum__album_create {"name":"Vacances"}"#
+            );
+            svc.resolve(serde_json::json!({"requestId": request.id, "decision": decision}))
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(call, answer);
+        result
+    }
+
+    #[tokio::test]
+    async fn mcp_gate_runs_after_approval_and_refuses_after_denial() {
+        assert!(gated_call("approved").await.is_ok());
+        let err = gated_call("denied").await.unwrap_err().to_string();
+        assert!(err.contains("refused"), "{err}");
     }
 
     #[tokio::test]

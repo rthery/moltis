@@ -4,7 +4,7 @@
 //! to [`AgentTool`] (agents crate) and provides sync logic to register MCP tools
 //! into a [`ToolRegistry`].
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use {async_trait::async_trait, tokio::sync::RwLock};
 
@@ -16,9 +16,60 @@ use {
     moltis_mcp::tool_bridge::{McpAgentTool, McpToolBridge},
 };
 
+/// Asks the user before an MCP tool that is not read-only runs (Vesta fork).
+#[async_trait]
+pub trait McpCallGate: Send + Sync {
+    /// `Ok` runs the call; `Err` is the refusal the model receives instead.
+    async fn approve(
+        &self,
+        tool: &str,
+        arguments: &serde_json::Value,
+        session_key: Option<&str>,
+    ) -> anyhow::Result<()>;
+}
+
+static CALL_GATE: OnceLock<Arc<dyn McpCallGate>> = OnceLock::new();
+
+/// Installs the gate every MCP tool without `readOnlyHint: true` goes through. Set once
+/// per process; false when one was already set.
+pub fn set_call_gate(gate: Arc<dyn McpCallGate>) -> bool {
+    CALL_GATE.set(gate).is_ok()
+}
+
 /// Thin adapter that implements `AgentTool` (agents crate) by delegating to
 /// `McpToolBridge` which implements `McpAgentTool` (mcp crate).
 pub struct McpToolAdapter(pub McpToolBridge);
+
+impl McpToolAdapter {
+    async fn approve(&self, params: &serde_json::Value) -> anyhow::Result<()> {
+        if self.0.is_read_only() {
+            return Ok(());
+        }
+        let Some(gate) = CALL_GATE.get() else {
+            return Ok(());
+        };
+        approve_with(gate.as_ref(), McpAgentTool::name(&self.0), params).await
+    }
+}
+
+/// Shows the call without the runner's internal keys (`_session_key`, ...).
+async fn approve_with(
+    gate: &dyn McpCallGate,
+    tool: &str,
+    params: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let session_key = params.get("_session_key").and_then(|v| v.as_str());
+    let arguments = match params {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .filter(|(k, v)| !k.starts_with('_') && !v.is_null())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        ),
+        other => other.clone(),
+    };
+    gate.approve(tool, &arguments, session_key).await
+}
 
 #[async_trait]
 impl AgentTool for McpToolAdapter {
@@ -35,6 +86,7 @@ impl AgentTool for McpToolAdapter {
     }
 
     async fn execute(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        self.approve(&params).await?;
         Ok(McpAgentTool::execute(&self.0, params).await?)
     }
 }
@@ -70,6 +122,63 @@ pub async fn sync_mcp_tools(
 #[cfg(test)]
 mod tests {
     use {super::*, moltis_mcp::McpRegistry};
+
+    /// Records what it was asked and answers with `allow`.
+    struct RecordingGate {
+        allow: bool,
+        seen: std::sync::Mutex<Vec<(String, serde_json::Value, Option<String>)>>,
+    }
+
+    #[async_trait]
+    impl McpCallGate for RecordingGate {
+        async fn approve(
+            &self,
+            tool: &str,
+            arguments: &serde_json::Value,
+            session_key: Option<&str>,
+        ) -> anyhow::Result<()> {
+            self.seen.lock().unwrap_or_else(|e| e.into_inner()).push((
+                tool.to_owned(),
+                arguments.clone(),
+                session_key.map(str::to_owned),
+            ));
+            if self.allow {
+                Ok(())
+            } else {
+                anyhow::bail!("denied by the user")
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn gate_sees_arguments_without_internal_keys() {
+        let gate = RecordingGate {
+            allow: true,
+            seen: std::sync::Mutex::new(Vec::new()),
+        };
+        let params = serde_json::json!({"name": "Vacances", "_session_key": "s1", "skip": null});
+        approve_with(&gate, "mcp__visum__album_create", &params)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let seen = gate.seen.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, "mcp__visum__album_create");
+        assert_eq!(seen[0].1, serde_json::json!({"name": "Vacances"}));
+        assert_eq!(seen[0].2.as_deref(), Some("s1"));
+    }
+
+    #[tokio::test]
+    async fn denied_call_returns_the_refusal() {
+        let gate = RecordingGate {
+            allow: false,
+            seen: std::sync::Mutex::new(Vec::new()),
+        };
+        let err = approve_with(&gate, "mcp__visum__album_add", &serde_json::json!({}))
+            .await
+            .err()
+            .map(|e| e.to_string());
+        assert_eq!(err.as_deref(), Some("denied by the user"));
+    }
 
     /// Minimal fake tool implementing AgentTool for testing sync logic.
     struct FakeTool(&'static str);
