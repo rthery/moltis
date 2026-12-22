@@ -288,6 +288,16 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(card).not.toContainText("Allow in this chat");
 	});
 
+	test("an approval that asks every time offers Allow and Don't allow only", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		const always = mcpApproval("e2e-mcp-always", { canRemember: false, title: "Move or rename" });
+		await expectRpcOk(page, "system-event", always);
+		const card = page.locator("#approval-e2e-mcp-always");
+		await expect(card.locator(".mcp-approval-question")).toHaveText("Move or rename?");
+		await expect(card.locator(".mcp-approval-actions button")).toHaveText(["Allow", "Don't allow"]);
+	});
+
 	test("Allow in this chat sends remember=session, unknown request expires", async ({ page }) => {
 		const sent = [];
 		page.on("websocket", (ws) => {

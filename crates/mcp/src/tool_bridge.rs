@@ -6,6 +6,7 @@ use async_trait::async_trait;
 
 use {
     crate::{
+        ask_rule::AskRule,
         client_slot::ClientSlot,
         error::{Error, Result},
         traits::McpClientTrait,
@@ -78,6 +79,7 @@ pub struct McpToolBridge {
     input_schema: serde_json::Value,
     read_only: bool,
     open_world: bool,
+    ask: AskRule,
     title: Option<String>,
     confirm: Option<String>,
     client_slot: Arc<ClientSlot>,
@@ -113,6 +115,7 @@ impl McpToolBridge {
             input_schema: tool_def.input_schema.clone(),
             read_only: tool_def.is_read_only(),
             open_world: tool_def.is_open_world(),
+            ask: AskRule::from_meta(tool_def.meta.as_ref()),
             title: tool_def.display_title().map(str::to_owned),
             confirm: tool_def.confirm_template().map(str::to_owned),
             client_slot,
@@ -175,6 +178,11 @@ impl McpToolBridge {
     /// True when the server declares the tool open-world (`openWorldHint: true`).
     pub fn is_open_world(&self) -> bool {
         self.open_world
+    }
+
+    /// What "Allow in this chat" covers for this tool.
+    pub fn ask_rule(&self) -> &AskRule {
+        &self.ask
     }
 
     /// The MCP server this tool belongs to.

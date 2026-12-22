@@ -870,7 +870,7 @@ function renderMcpApprovalCard(requestId: string, d: McpApprovalDetails): void {
 		button(t("chat:approval.dontSend"), "ghost", "deny");
 	} else {
 		button(t("chat:approval.allow"), "primary", "once");
-		button(t("chat:approval.allowSession"), "secondary", "session");
+		if (d.canRemember !== false) button(t("chat:approval.allowSession"), "secondary", "session");
 		button(t("chat:approval.deny"), "ghost", "deny");
 	}
 

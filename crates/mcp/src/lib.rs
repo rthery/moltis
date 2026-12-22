@@ -10,6 +10,7 @@
 //! Remote HTTP/SSE servers keep secret-bearing values (URLs, header values)
 //! in secret-aware types and only expose sanitized display projections.
 
+pub mod ask_rule;
 pub mod auth;
 pub mod client;
 mod client_slot;
@@ -27,6 +28,7 @@ pub mod transport;
 pub mod types;
 
 pub use {
+    ask_rule::{AreaRule, AskRule},
     auth::{McpAuthProvider, McpAuthState, McpOAuthOverride, McpOAuthProvider, SharedAuthProvider},
     client::{McpClient, McpClientState},
     config_parsing::{merge_env_overrides, parse_server_config},

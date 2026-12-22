@@ -184,6 +184,8 @@ export interface McpApprovalDetails {
 	summary?: string | null;
 	args?: McpApprovalArg[];
 	openWorld?: boolean;
+	/** False when the call asks every time. */
+	canRemember?: boolean;
 	timeoutSecs?: number;
 }
 

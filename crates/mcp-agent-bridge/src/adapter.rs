@@ -13,7 +13,10 @@ use tracing::info;
 
 use {
     moltis_agents::tool_registry::{AgentTool, ToolRegistry},
-    moltis_mcp::tool_bridge::{McpAgentTool, McpToolBridge},
+    moltis_mcp::{
+        ask_rule::AskRule,
+        tool_bridge::{McpAgentTool, McpToolBridge},
+    },
 };
 
 /// One MCP call waiting for approval.
@@ -32,6 +35,8 @@ pub struct McpCall<'a> {
     pub session_key: Option<&'a str>,
     /// `openWorldHint: true`: asked every time, never remembered.
     pub open_world: bool,
+    /// What "Allow in this chat" covers.
+    pub ask: &'a AskRule,
 }
 
 /// Asks the user before an MCP tool that is not read-only runs (Vesta fork).
@@ -81,8 +86,12 @@ impl McpToolAdapter {
         let Some(gate) = CALL_GATE.get() else {
             return without_gate(std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
         };
+        approve_with(gate.as_ref(), self.info(), params).await
+    }
+
+    fn info(&self) -> ToolInfo<'_> {
         let bridge = &self.0;
-        let tool = ToolInfo {
+        ToolInfo {
             tool: McpAgentTool::name(bridge),
             server: bridge.server_name().as_str(),
             server_tool: bridge.original_name(),
@@ -90,8 +99,8 @@ impl McpToolAdapter {
             confirm: bridge.confirm_template(),
             input_schema: bridge.input_schema(),
             open_world: bridge.is_open_world(),
-        };
-        approve_with(gate.as_ref(), tool, params).await
+            ask: bridge.ask_rule(),
+        }
     }
 }
 
@@ -116,6 +125,7 @@ struct ToolInfo<'a> {
     confirm: Option<&'a str>,
     input_schema: &'a serde_json::Value,
     open_world: bool,
+    ask: &'a AskRule,
 }
 
 async fn approve_with(
@@ -143,6 +153,7 @@ async fn approve_with(
         arguments: &arguments,
         session_key,
         open_world: info.open_world,
+        ask: info.ask,
     })
     .await
 }
@@ -201,7 +212,13 @@ pub async fn sync_mcp_tools(
 
 #[cfg(test)]
 mod tests {
-    use {super::*, moltis_mcp::McpRegistry};
+    use {
+        super::*,
+        moltis_mcp::{
+            McpRegistry,
+            types::{McpToolDef, ToolsCallResult},
+        },
+    };
 
     /// Records what it was asked and answers with `allow`.
     struct RecordingGate {
@@ -243,6 +260,7 @@ mod tests {
             confirm: None,
             input_schema: &EMPTY_SCHEMA,
             open_world,
+            ask: &AskRule::Tool,
         }
     }
 
@@ -251,9 +269,17 @@ mod tests {
         assert!(runs_unasked_with(None, "mcp__visum__photos_search", true));
         assert!(!runs_unasked_with(None, "mcp__visum__album_create", false));
         let pinned = std::collections::HashSet::from(["mcp__visum__photos_search".to_owned()]);
-        assert!(runs_unasked_with(Some(&pinned), "mcp__visum__photos_search", false));
+        assert!(runs_unasked_with(
+            Some(&pinned),
+            "mcp__visum__photos_search",
+            false
+        ));
         // A server claiming read-only for its write tool still asks.
-        assert!(!runs_unasked_with(Some(&pinned), "mcp__visum__album_create", true));
+        assert!(!runs_unasked_with(
+            Some(&pinned),
+            "mcp__visum__album_create",
+            true
+        ));
     }
 
     #[tokio::test]
@@ -274,16 +300,103 @@ mod tests {
         assert!(!seen[0].3);
     }
 
+    /// Never called: the tests stop at the gate.
+    struct NoClient;
+
+    #[async_trait]
+    impl moltis_mcp::McpClientTrait for NoClient {
+        fn server_name(&self) -> &str {
+            "tablinum"
+        }
+
+        fn state(&self) -> moltis_mcp::McpClientState {
+            moltis_mcp::McpClientState::Ready
+        }
+
+        fn tools(&self) -> &[McpToolDef] {
+            &[]
+        }
+
+        async fn list_tools(&mut self) -> moltis_mcp::Result<&[McpToolDef]> {
+            Ok(&[])
+        }
+
+        async fn call_tool(
+            &self,
+            _name: &str,
+            _arguments: serde_json::Value,
+        ) -> moltis_mcp::Result<ToolsCallResult> {
+            Err(moltis_mcp::Error::message("not called"))
+        }
+
+        async fn is_alive(&self) -> bool {
+            true
+        }
+
+        async fn shutdown(&mut self) {}
+    }
+
+    /// Records the grant each call may be remembered under.
+    struct GrantGate(std::sync::Mutex<Vec<Option<String>>>);
+
+    #[async_trait]
+    impl McpCallGate for GrantGate {
+        async fn approve(&self, call: McpCall<'_>) -> anyhow::Result<()> {
+            let grant = call.ask.grant(call.tool, call.arguments);
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(grant.map(|g| g.into_owned()));
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn the_servers_ask_mark_reaches_the_gate() {
+        let gate = GrantGate(std::sync::Mutex::new(Vec::new()));
+        for meta in [
+            None,
+            Some(serde_json::json!({"penates/ask": "always"})),
+            Some(serde_json::json!({"penates/ask": {"area_of": "path", "remember": ["my"]}})),
+        ] {
+            let mut def = serde_json::json!({"name": "file_write", "inputSchema": {}});
+            if let Some(meta) = meta {
+                def["_meta"] = meta;
+            }
+            let def: McpToolDef = serde_json::from_value(def).unwrap_or_else(|e| panic!("{e}"));
+            let client = Arc::new(RwLock::new(NoClient));
+            let adapter = McpToolAdapter(McpToolBridge::new("tablinum", &def, client));
+            for path in ["my/a.txt", "family/a.txt"] {
+                let params = serde_json::json!({"path": path, "_session_key": "s1"});
+                approve_with(&gate, adapter.info(), &params)
+                    .await
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+        }
+        let grants = gate.0.lock().unwrap_or_else(|e| e.into_inner());
+        let tool = "mcp__tablinum__file_write";
+        let area = "mcp__tablinum__file_write my";
+        let expected = [Some(tool), Some(tool), None, None, Some(area), None];
+        assert_eq!(
+            grants.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            expected
+        );
+    }
+
     #[tokio::test]
     async fn denied_call_returns_the_refusal() {
         let gate = RecordingGate {
             allow: false,
             seen: std::sync::Mutex::new(Vec::new()),
         };
-        let err = approve_with(&gate, info("mcp__visum__album_add", true), &serde_json::json!({}))
-            .await
-            .err()
-            .map(|e| e.to_string());
+        let err = approve_with(
+            &gate,
+            info("mcp__visum__album_add", true),
+            &serde_json::json!({}),
+        )
+        .await
+        .err()
+        .map(|e| e.to_string());
         assert_eq!(err.as_deref(), Some("denied by the user"));
     }
 
