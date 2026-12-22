@@ -1248,14 +1248,20 @@ pub(crate) fn refresh_runtime_prompt_time(
 
 /// [`crate::calendar::calendar_block`] for today in `timezone`.
 pub(crate) fn calendar_for(now: chrono::DateTime<chrono::Utc>, timezone: Option<&str>) -> String {
-    let today = timezone
+    crate::calendar::calendar_block(today_in(now, timezone))
+}
+
+pub(crate) fn today_in(
+    now: chrono::DateTime<chrono::Utc>,
+    timezone: Option<&str>,
+) -> chrono::NaiveDate {
+    timezone
         .map(str::trim)
         .and_then(|name| name.parse::<chrono_tz::Tz>().ok())
         .map_or_else(
             || now.with_timezone(&chrono::Local).date_naive(),
             |tz| now.with_timezone(&tz).date_naive(),
-        );
-    crate::calendar::calendar_block(today)
+        )
 }
 
 pub fn memory_write_mode_allows_save(mode: AgentMemoryWriteMode) -> bool {

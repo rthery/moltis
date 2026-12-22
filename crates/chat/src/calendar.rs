@@ -102,6 +102,42 @@ pub fn calendar_block(today: NaiveDate) -> String {
     out
 }
 
+/// The seasons `message` names as past, in the user's words, each with its exact range.
+/// Next to the question, the model takes the right one; from the block alone it often
+/// takes the latest season instead.
+#[must_use]
+pub fn named_seasons(message: &str, today: NaiveDate) -> Option<String> {
+    use std::fmt::Write as _;
+    /// Words, then the season's place in [`SEASONS`].
+    const NAMES: [(&str, usize); 10] = [
+        ("last spring", 0),
+        ("printemps dernier", 0),
+        ("last summer", 1),
+        ("été dernier", 1),
+        ("ete dernier", 1),
+        ("last autumn", 2),
+        ("last fall", 2),
+        ("automne dernier", 2),
+        ("last winter", 3),
+        ("hiver dernier", 3),
+    ];
+    let message = message.to_lowercase();
+    let mut out = String::new();
+    for (words, season) in NAMES {
+        if message.contains(words) {
+            let (_, start, end) = SEASONS[season];
+            let (from, to) = last_season(today, start, end);
+            let sep = if out.is_empty() {
+                ""
+            } else {
+                "\n"
+            };
+            let _ = write!(out, "{sep}[{words}: {from} to {to}]");
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// The most recent occurrence of a season that has ended before `today`. A
 /// season that is under way is "this" one, not the last.
 fn last_season(today: NaiveDate, start: (u32, u32), end: (u32, u32)) -> (NaiveDate, NaiveDate) {
@@ -179,6 +215,24 @@ mod tests {
             block.contains("last year: 2025-01-01 to 2025-12-31"),
             "{block}"
         );
+    }
+
+    #[test]
+    fn a_named_season_comes_with_its_range() {
+        let today = ymd(2026, 12, 22);
+        let named = |message| named_seasons(message, today);
+        assert_eq!(
+            named("Les photos de Rome de l'Été dernier").as_deref(),
+            Some("[été dernier: 2026-06-21 to 2026-09-22]")
+        );
+        assert_eq!(
+            named("From last winter to last summer").as_deref(),
+            Some(
+                "[last summer: 2026-06-21 to 2026-09-22]\n\
+                 [last winter: 2025-12-21 to 2026-03-19]"
+            )
+        );
+        assert_eq!(named("Les photos de l'été 2024"), None);
     }
 
     #[test]

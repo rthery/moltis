@@ -224,6 +224,17 @@ fn claim(reply: &str) -> Option<bool> {
         .map(|&(_, french)| french)
 }
 
+/// What the user typed or said, without the turn's notes.
+pub(super) fn user_text(content: &UserContent) -> Option<&str> {
+    match content {
+        UserContent::Text(text) => Some(text),
+        UserContent::Multimodal(parts) => parts.iter().find_map(|part| match part {
+            ContentPart::Text(text) => Some(text.as_str()),
+            _ => None,
+        }),
+    }
+}
+
 /// Watches one run for a successful save, then settles what the user asked for.
 pub(super) struct SaveCheck {
     message: String,
@@ -233,16 +244,7 @@ pub(super) struct SaveCheck {
 impl SaveCheck {
     /// Wraps the runner's callback to see its saves go by.
     pub(super) fn watch(user: &UserContent, on_event: OnRunnerEvent) -> (Self, OnRunnerEvent) {
-        let message = match user {
-            UserContent::Text(text) => text.clone(),
-            UserContent::Multimodal(parts) => parts
-                .iter()
-                .find_map(|part| match part {
-                    ContentPart::Text(text) => Some(text.clone()),
-                    _ => None,
-                })
-                .unwrap_or_default(),
-        };
+        let message = user_text(user).unwrap_or_default().to_string();
         let saved = Arc::new(AtomicBool::new(false));
         let seen = Arc::clone(&saved);
         let watched: OnRunnerEvent = Box::new(move |event| {

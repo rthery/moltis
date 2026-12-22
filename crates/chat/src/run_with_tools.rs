@@ -997,6 +997,14 @@ pub(crate) async fn run_with_tools(
         Some(chat_history)
     };
 
+    let seasons = prompt_runtime_context
+        .map(|context| &context.host)
+        .filter(|host| host.calendar.is_some())
+        .and_then(|host| {
+            let today = today_in(chrono::Utc::now(), host.timezone.as_deref());
+            crate::calendar::named_seasons(remember::user_text(user_content)?, today)
+        });
+
     // Fold datetime into the user message content so the message array before
     // it stays positionally stable, preserving KV cache prefix matching for
     // local LLMs (llama.cpp, Ollama, LM Studio) and prompt-cache hits for
@@ -1004,6 +1012,7 @@ pub(crate) async fn run_with_tools(
     let noted_user_content = prepend_turn_notes(user_content.clone(), &[
         recalled_context.as_deref(),
         conversation_note(desired_reply_medium),
+        seasons.as_deref(),
     ]);
     let effective_user_content = moltis_agents::prompt::prepend_datetime_to_user_content(
         &noted_user_content,
