@@ -288,6 +288,27 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(card).not.toContainText("Allow in this chat");
 	});
 
+	for (const [lang, fr, question, summary] of [
+		["fr", true, "Cr\u00e9er <b>un album</b> ?", "Album <img src=x> avec 25 photos"],
+		["fr", false, "Create an album ?", "Album No\u00ebl 2025 with 25 photos"],
+		["en", true, "Create an album?", "Album No\u00ebl 2025 with 25 photos"],
+	]) {
+		test(`MCP approval card in ${lang}, server ${fr ? "with" : "without"} French text`, async ({ page }) => {
+			await page.addInitScript((value) => localStorage.setItem("moltis-locale", value), lang);
+			await page.goto("/chats/main");
+			await waitForWsConnected(page);
+			const id = `e2e-mcp-${lang}-${fr}`;
+			const french = { title: "Cr\u00e9er <b>un album</b>", summary: "Album <img src=x> avec 25 photos" };
+			await expectRpcOk(page, "system-event", mcpApproval(id, { fr: fr ? french : null }));
+			const card = page.locator(`#approval-${id}`);
+			await expect(card.locator(".mcp-approval-question")).toHaveText(question);
+			await expect(card.locator(".mcp-approval-summary")).toHaveText(summary);
+			await expect(card.locator("b, img")).toHaveCount(0);
+			await card.locator(".mcp-approval-toggle").click();
+			await expect(card.locator(".mcp-approval-row dd").first()).toHaveText("No\u00ebl \u202e2025\u202c");
+		});
+	}
+
 	test("an approval that asks every time offers Allow and Don't allow only", async ({ page }) => {
 		await page.goto("/chats/main");
 		await waitForWsConnected(page);

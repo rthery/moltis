@@ -3,7 +3,7 @@
 import { decodeHTML, decodeHTMLAttribute } from "entities/lib/decode.js";
 import { familyMode, get as gonGet } from "./gon";
 import { formatTokens, parseErrorMessage, renderDocument, sendRpc, updateCountdown } from "./helpers";
-import { t } from "./i18n";
+import { locale, t } from "./i18n";
 import { defaultChatInputPlaceholder } from "./sessions/channel-binding";
 import * as S from "./state";
 import { sessionStore } from "./stores/session-store";
@@ -786,7 +786,8 @@ function mcpApprovalStatusKey(choice: McpChoice, openWorld: boolean): string {
 function renderMcpApprovalCard(requestId: string, d: McpApprovalDetails): void {
 	if (!S.chatMsgBox) return;
 	const openWorld = d.openWorld === true;
-	const question = t("chat:approval.question", { action: d.title || d.tool });
+	const text = (locale.value === "fr" && d.fr) || d;
+	const question = t("chat:approval.question", { action: text.title || d.tool });
 
 	const card = mkEl("div", "msg mcp-approval");
 	card.id = `approval-${requestId}`;
@@ -800,7 +801,7 @@ function renderMcpApprovalCard(requestId: string, d: McpApprovalDetails): void {
 	head.appendChild(mkEl("span", "mcp-approval-server", d.server));
 	card.appendChild(head);
 
-	if (d.summary) card.appendChild(mkEl("p", "mcp-approval-summary", d.summary));
+	if (text.summary) card.appendChild(mkEl("p", "mcp-approval-summary", text.summary));
 
 	const args = d.args ?? [];
 	if (args.length > 0) {

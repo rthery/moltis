@@ -182,6 +182,8 @@ export interface McpApprovalDetails {
 	tool: string;
 	title?: string | null;
 	summary?: string | null;
+	/** The server's French text, when it shows the same arguments. */
+	fr?: { title: string; summary: string } | null;
 	args?: McpApprovalArg[];
 	openWorld?: boolean;
 	/** False when the call asks every time. */

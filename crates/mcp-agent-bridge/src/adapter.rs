@@ -15,6 +15,7 @@ use {
     moltis_agents::tool_registry::{AgentTool, ToolRegistry},
     moltis_mcp::{
         ask_rule::AskRule,
+        french::FrenchCard,
         tool_bridge::{McpAgentTool, McpToolBridge},
     },
 };
@@ -29,6 +30,7 @@ pub struct McpCall<'a> {
     pub title: Option<&'a str>,
     /// Summary template with `{argument}` placeholders.
     pub confirm: Option<&'a str>,
+    pub french: Option<&'a FrenchCard>,
     pub input_schema: &'a serde_json::Value,
     /// Arguments without the runner's internal keys.
     pub arguments: &'a serde_json::Value,
@@ -97,6 +99,7 @@ impl McpToolAdapter {
             server_tool: bridge.original_name(),
             title: bridge.title(),
             confirm: bridge.confirm_template(),
+            french: bridge.french(),
             input_schema: bridge.input_schema(),
             open_world: bridge.is_open_world(),
             ask: bridge.ask_rule(),
@@ -123,6 +126,7 @@ struct ToolInfo<'a> {
     server_tool: &'a str,
     title: Option<&'a str>,
     confirm: Option<&'a str>,
+    french: Option<&'a FrenchCard>,
     input_schema: &'a serde_json::Value,
     open_world: bool,
     ask: &'a AskRule,
@@ -149,6 +153,7 @@ async fn approve_with(
         server_tool: info.server_tool,
         title: info.title,
         confirm: info.confirm,
+        french: info.french,
         input_schema: info.input_schema,
         arguments: &arguments,
         session_key,
@@ -258,6 +263,7 @@ mod tests {
             server_tool: tool,
             title: None,
             confirm: None,
+            french: None,
             input_schema: &EMPTY_SCHEMA,
             open_world,
             ask: &AskRule::Tool,

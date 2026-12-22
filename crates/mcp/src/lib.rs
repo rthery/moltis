@@ -16,6 +16,7 @@ pub mod client;
 mod client_slot;
 pub mod config_parsing;
 pub mod error;
+pub mod french;
 pub mod legacy_sse_transport;
 pub mod manager;
 pub mod registry;
@@ -33,6 +34,7 @@ pub use {
     client::{McpClient, McpClientState},
     config_parsing::{merge_env_overrides, parse_server_config},
     error::{Context, Error, Result},
+    french::FrenchCard,
     manager::McpManager,
     registry::{McpOAuthConfig, McpRegistry, McpServerConfig, TransportType},
     stdio_policy::validate_stdio_config,

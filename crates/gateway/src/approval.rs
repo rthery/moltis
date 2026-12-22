@@ -323,8 +323,13 @@ fn prompt_value(value: &Value) -> String {
 }
 
 /// Fills `{argument}` placeholders in one pass, so a value is never filled in turn.
-fn fill_template(template: &str, arguments: &serde_json::Map<String, Value>) -> String {
+/// Also returns the arguments it shows, sorted.
+fn fill_template<'a>(
+    template: &'a str,
+    arguments: &serde_json::Map<String, Value>,
+) -> (String, Vec<&'a str>) {
     let mut out = String::with_capacity(template.len());
+    let mut shown = Vec::new();
     let mut rest = template;
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
@@ -335,6 +340,7 @@ fn fill_template(template: &str, arguments: &serde_json::Map<String, Value>) -> 
         match found {
             Some((close, value)) => {
                 out.push_str(&prompt_value(value));
+                shown.push(&after[..close]);
                 rest = &after[close + 1..];
             },
             None => {
@@ -344,7 +350,25 @@ fn fill_template(template: &str, arguments: &serde_json::Map<String, Value>) -> 
         }
     }
     out.push_str(rest);
-    out
+    shown.sort_unstable();
+    (out, shown)
+}
+
+/// The card's French title and summary; `None` unless the summary shows the same
+/// arguments as the English one, so a translation cannot leave a value out.
+fn french_details(
+    call: &moltis_mcp_agent_bridge::McpCall<'_>,
+    arguments: &serde_json::Map<String, Value>,
+    english_shown: &[&str],
+) -> Option<Value> {
+    let french = call.french?;
+    let (summary, shown) = fill_template(&french.confirm, arguments);
+    (shown == english_shown).then(|| {
+        serde_json::json!({
+            "title": escape_for_prompt(&french.title),
+            "summary": escape_for_prompt(&summary),
+        })
+    })
 }
 
 /// The card the web UI draws for an MCP call: title, filled summary and one row per
@@ -368,15 +392,20 @@ fn mcp_prompt_details(call: &moltis_mcp_agent_bridge::McpCall<'_>, timeout_secs:
             })
         })
         .collect();
-    let summary = call
+    let filled = call
         .confirm
-        .map(|template| escape_for_prompt(&fill_template(template, arguments)).into_owned());
+        .map(|template| fill_template(template, arguments));
+    let shown = filled.as_ref().map_or(&[][..], |(_, shown)| shown);
+    let summary = filled
+        .as_ref()
+        .map(|(text, _)| escape_for_prompt(text).into_owned());
     serde_json::json!({
         "kind": "mcp",
         "server": escape_for_prompt(call.server),
         "tool": escape_for_prompt(call.server_tool),
         "title": call.title.map(|t| escape_for_prompt(t).into_owned()),
         "summary": summary,
+        "fr": french_details(call, arguments, shown),
         "args": args,
         "openWorld": call.open_world,
         "canRemember": grant_key(call).is_some(),
@@ -419,7 +448,9 @@ mod tests {
         };
         assert_eq!(
             fill_template("Send {subject} to {to} ({n}) {other} {{n} {", arguments),
-            "Send {to} to {subject} (2) {other} {2 {"
+            ("Send {to} to {subject} (2) {other} {2 {".into(), vec![
+                "n", "n", "subject", "to"
+            ])
         );
     }
 
@@ -475,6 +506,7 @@ mod tests {
             server_tool: tool.rsplit("__").next().unwrap_or(tool),
             title: Some("Create an album"),
             confirm: Some("Album {name} with {count} photos"),
+            french: None,
             input_schema: &ALBUM_SCHEMA,
             arguments,
             session_key: Some(session_key),
@@ -731,6 +763,45 @@ mod tests {
             "key": "name", "title": "Name", "value": "No\\u{202E}l\\u{200B}"
         })));
         assert_eq!(details["timeoutSecs"], 120);
+    }
+
+    #[test]
+    fn french_card_must_show_the_same_arguments() {
+        let args = serde_json::json!({"name": "<b>No\u{202E}l</b>", "count": 25, "note": "x"});
+        let details = |title: &str, confirm: &str| {
+            let french = moltis_mcp::FrenchCard {
+                title: title.into(),
+                confirm: confirm.into(),
+            };
+            let mut call = mcp_call("mcp__visum__album_create", &args, "session:a", false);
+            call.french = Some(&french);
+            mcp_prompt_details(&call, 120)
+        };
+        let good = details("Créer un album", "{count} photos dans « {name} »");
+        assert_eq!(
+            good["fr"],
+            serde_json::json!({
+                "title": "Créer un album",
+                "summary": "25 photos dans « <b>No\\u{202E}l</b> »"
+            })
+        );
+        assert_eq!(
+            details("Cr\u{202E}éer", "{name} {count}")["fr"]["title"],
+            "Cr\\u{202E}éer"
+        );
+        for confirm in [
+            "Album",
+            "Album {name}",
+            "Album {name} : {note} photos",
+            "Album {name} {count} {note}",
+            "Album {name} {name} {count}",
+            "Album {name} avec {nombre} photos",
+        ] {
+            let kept = details("Créer un album", confirm);
+            assert_eq!(kept["fr"], Value::Null, "{confirm}");
+            assert_eq!(kept["title"], "Create an album");
+            assert_eq!(kept["args"], good["args"]);
+        }
     }
 
     #[test]

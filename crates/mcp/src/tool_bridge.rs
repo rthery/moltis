@@ -9,6 +9,7 @@ use {
         ask_rule::AskRule,
         client_slot::ClientSlot,
         error::{Error, Result},
+        french::FrenchCard,
         traits::McpClientTrait,
         types::{McpToolDef, ToolContent},
     },
@@ -82,6 +83,7 @@ pub struct McpToolBridge {
     ask: AskRule,
     title: Option<String>,
     confirm: Option<String>,
+    french: Option<FrenchCard>,
     client_slot: Arc<ClientSlot>,
 }
 
@@ -118,6 +120,7 @@ impl McpToolBridge {
             ask: AskRule::from_meta(tool_def.meta.as_ref()),
             title: tool_def.display_title().map(str::to_owned),
             confirm: tool_def.confirm_template().map(str::to_owned),
+            french: FrenchCard::from_meta(tool_def.meta.as_ref()),
             client_slot,
         }
     }
@@ -168,6 +171,11 @@ impl McpToolBridge {
     /// Approval summary template the server declares, if any.
     pub fn confirm_template(&self) -> Option<&str> {
         self.confirm.as_deref()
+    }
+
+    /// French approval text the server declares, if usable.
+    pub fn french(&self) -> Option<&FrenchCard> {
+        self.french.as_ref()
     }
 
     /// The tool's JSON input schema.
