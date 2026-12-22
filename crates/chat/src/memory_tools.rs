@@ -793,7 +793,12 @@ impl AgentTool for AgentScopedMemorySaveTool {
     }
 
     fn description(&self) -> &str {
-        "Save content to long-term memory. Writes to MEMORY.md or memory/<name>.md. Content persists across sessions and is searchable via memory_search."
+        concat!(
+            "Save a fact the user tells you to keep, dates and appointments included. ",
+            "Call this every time they say remember, note that, don't forget, retiens, note que, ",
+            "souviens-toi, n'oublie pas: nothing is kept unless this tool is called, ",
+            "so never answer \"noted\" without it."
+        )
     }
 
     fn parameters_schema(&self) -> Value {

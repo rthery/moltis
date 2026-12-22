@@ -67,6 +67,15 @@ use crate::{
 mod channel_tasks;
 use channel_tasks::channel_task_update;
 
+#[path = "run_with_tools/recall.rs"]
+mod recall;
+pub(crate) use recall::format_recalled_context;
+#[cfg(feature = "metrics")]
+use recall::record_prefetch_metric;
+
+#[path = "run_with_tools/remember.rs"]
+mod remember;
+
 #[cfg(feature = "push-notifications")]
 use crate::channel_push::send_chat_push_notification;
 
@@ -325,6 +334,7 @@ pub(crate) async fn run_with_tools(
     let provider_name_for_events = provider_name.to_string();
     let active_partial_for_events = active_partial_assistant.as_ref().map(Arc::clone);
     let (on_event, mut event_rx) = ordered_runner_event_callback();
+    let (save_check, on_event) = remember::SaveCheck::watch(user_content, on_event);
     let buffer_text = crate::message_lifecycle::buffers_text(hook_registry.as_deref());
     let channel_stream_dispatcher = if buffer_text {
         None
@@ -438,6 +448,9 @@ pub(crate) async fn run_with_tools(
                     });
                     if let Some(title) = tool_titles.get(&name) {
                         payload["toolTitle"] = serde_json::json!(title);
+                    }
+                    if id.starts_with(remember::LATE_SAVE_ID) {
+                        payload["afterReply"] = serde_json::json!(true);
                     }
                     if is_browser {
                         payload["executionMode"] = serde_json::json!(if session_is_sandboxed {
@@ -1057,7 +1070,7 @@ pub(crate) async fn run_with_tools(
             .await;
 
     // On context-window overflow, compact the session and retry once.
-    let result = match first_result {
+    let mut result = match first_result {
         Err(AgentRunError::ContextWindowExceeded(ref msg))
             if private_context && session_store.is_some() =>
         {
@@ -1154,7 +1167,7 @@ pub(crate) async fn run_with_tools(
                         &effective_user_content,
                         Some(&on_event),
                         retry_hist,
-                        Some(tool_context),
+                        Some(tool_context.clone()),
                         hook_registry.clone(),
                         sender_name,
                         Some(steer_inbox.clone()),
@@ -1192,6 +1205,20 @@ pub(crate) async fn run_with_tools(
         other => other,
     };
     drop(steer_task);
+
+    if let Ok(run) = &mut result {
+        let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
+        run.tool_calls_made += save_check
+            .settle(
+                &filtered_registry,
+                &tool_context,
+                &prompt_today_for_timezone_at(chrono::Utc::now(), timezone),
+                run.tool_calls_made,
+                &on_event,
+                &mut run.text,
+            )
+            .await;
+    }
 
     // Ensure all runner events (including deltas) are broadcast in order before
     // emitting terminal final/error frames.
@@ -1450,44 +1477,6 @@ where
             "agent run timed out after {timeout_secs}s"
         ))),
     }
-}
-
-/// Format recalled context, escaping XML metacharacters to prevent prompt injection.
-pub(crate) fn format_recalled_context(results: &[moltis_memory::search::SearchResult]) -> String {
-    if results.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from(
-        "<recalled_context>\nRecalled from long-term memory as potentially relevant:\n\n",
-    );
-    for r in results {
-        // Truncate long chunks to avoid prompt bloat.
-        let text = if r.text.len() > 300 {
-            format!("{}…", &r.text[..r.text.floor_char_boundary(300)])
-        } else {
-            r.text.clone()
-        };
-        // Escape XML metacharacters to prevent injection through memory content.
-        let safe_path = escape_xml(&r.path);
-        let safe_text = escape_xml(&text.replace('\n', " "));
-        out.push_str(&format!("- [{safe_path}] {safe_text}\n"));
-    }
-    out.push_str("</recalled_context>");
-    out
-}
-
-#[cfg(feature = "metrics")]
-fn record_prefetch_metric(status: &'static str, start: Instant) {
-    use moltis_metrics::{counter, histogram, labels, memory as mem_metrics};
-    counter!(mem_metrics::PREFETCH_TOTAL, labels::STATUS => status).increment(1);
-    histogram!(mem_metrics::PREFETCH_DURATION_SECONDS).record(start.elapsed().as_secs_f64());
-}
-
-/// Escape XML metacharacters that could break prompt structure.
-fn escape_xml(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 #[cfg(test)]

@@ -79,6 +79,8 @@ export interface ToolCallPayload {
 	toolName?: string;
 	/** MCP tool display title. */
 	toolTitle?: string | null;
+	/** Made once the reply was streamed: goes above it. */
+	afterReply?: boolean;
 	arguments?: Record<string, unknown>;
 	executionMode?: string;
 	messageIndex?: number;
@@ -146,6 +148,8 @@ export interface ChatPayload {
 	toolName?: string;
 	/** MCP tool display title. */
 	toolTitle?: string | null;
+	/** Made once the reply was streamed: goes above it. */
+	afterReply?: boolean;
 	arguments?: Record<string, unknown>;
 	executionMode?: string;
 	success?: boolean;

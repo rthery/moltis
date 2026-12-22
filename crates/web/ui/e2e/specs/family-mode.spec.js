@@ -761,6 +761,21 @@ test.describe("Family mode memories", () => {
 		const listed = await expectRpcOk(page, "memory.list", {});
 		expect(listed.payload.entries.map((e) => e.text)).not.toContain(content);
 	});
+
+	test("a save made after the reply goes above it and leaves one reply", async ({ page }) => {
+		await openMemories(page);
+		await expectRpcOk(page, "chat.clear", {});
+		await expectRpcOk(page, "system-event", memoryEvent("delta", { text: "Noted.", toolCallId: undefined }));
+		const reply = page.locator("#messages .msg.assistant");
+		await expect(reply).toHaveText("Noted.");
+		const start = { arguments: { content: "The code is 12" }, afterReply: true };
+		await expectRpcOk(page, "system-event", memoryEvent("tool_call_start", start));
+		await expectRpcOk(page, "system-event", memoryEvent("tool_call_end", { success: true, result: { saved: true } }));
+		await expectRpcOk(page, "system-event", memoryEvent("final", { text: "Noted.", messageIndex: 999999 }));
+		await expect(reply).toHaveCount(1);
+		await expect(reply).toContainText("Noted.");
+		await expect(page.locator("#messages .family-memory + .msg.assistant")).toHaveCount(1);
+	});
 });
 
 test.describe("Family mode profile and about", () => {

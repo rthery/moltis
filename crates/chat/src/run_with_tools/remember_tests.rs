@@ -1,0 +1,236 @@
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Mutex;
+
+use {async_trait::async_trait, moltis_agents::tool_registry::AgentTool};
+
+use super::*;
+
+fn fact(text: &str, french: bool) -> Option<Ask> {
+    Some(Ask::Fact {
+        text: text.to_string(),
+        french,
+    })
+}
+
+#[test]
+fn finds_the_fact_in_a_request_to_remember() {
+    for (message, expected, french) in [
+        (
+            "Retiens que le chat s'appelle Moka.",
+            "le chat s'appelle Moka.",
+            true,
+        ),
+        (
+            "Remember that my sister is allergic to nuts.",
+            "my sister is allergic to nuts.",
+            false,
+        ),
+        (
+            "Note que la réunion de l'école est le 12 janvier à 18 h.",
+            "la réunion de l'école est le 12 janvier à 18 h.",
+            true,
+        ),
+        (
+            "Souviens-toi que je préfère le thé au café.",
+            "je préfère le thé au café.",
+            true,
+        ),
+        (
+            "Please note that the spare key is with the neighbour.",
+            "the spare key is with the neighbour.",
+            false,
+        ),
+        (
+            "N’oublie pas que Léa est végétarienne.",
+            "Léa est végétarienne.",
+            true,
+        ),
+        (
+            "Bonjour ! Retiens qu'il part\n\nlundi",
+            "il part lundi",
+            true,
+        ),
+        ("Remember this: the code is 12", "the code is 12", false),
+        (
+            "S'il te plaît, retiens que Moka a 3 ans. C'est bon ?",
+            "Moka a 3 ans. C'est bon ?",
+            true,
+        ),
+    ] {
+        assert_eq!(detect(message), fact(expected, french), "{message}");
+    }
+}
+
+#[test]
+fn leaves_questions_and_statements_alone() {
+    for message in [
+        "Do you remember that day in Rome?",
+        "Rappelle-moi ce qu'on a mangé à Noël ?",
+        "Note de musique : c'est quoi un si bémol ?",
+        "Je note que tu es en forme",
+        "I remember that trip",
+        "Remember that trip to Rome?",
+        "Bonjour !",
+        "",
+    ] {
+        assert_eq!(detect(message), None, "{message}");
+    }
+    assert_eq!(detect("Retiens ça"), Some(Ask::Vague { french: true }));
+    assert_eq!(detect("Remember that "), Some(Ask::Vague { french: false }));
+}
+
+#[test]
+fn lowercasing_that_changes_length_does_not_panic() {
+    assert_eq!(detect("İİİ, retiens que ça va"), fact("ça va", true));
+    assert_eq!(detect("İ retiens que"), None);
+}
+
+/// A `memory_save` that keeps its contents, or fails.
+struct Save {
+    kept: Arc<Mutex<Vec<String>>>,
+    fails: bool,
+}
+
+#[async_trait]
+impl AgentTool for Save {
+    fn name(&self) -> &str {
+        SAVE_TOOL
+    }
+
+    fn description(&self) -> &str {
+        ""
+    }
+
+    fn parameters_schema(&self) -> Value {
+        serde_json::json!({ "type": "object" })
+    }
+
+    async fn execute(&self, params: Value) -> anyhow::Result<Value> {
+        assert_eq!(params["_session_key"], "main");
+        if self.fails {
+            anyhow::bail!("disk full");
+        }
+        let content = params["content"].as_str().unwrap_or_default().to_string();
+        self.kept.lock().unwrap().push(content);
+        Ok(serde_json::json!({ "saved": true }))
+    }
+}
+
+struct Outcome {
+    reply: String,
+    kept: Vec<String>,
+    calls: usize,
+    events: Vec<&'static str>,
+}
+
+/// One run: `model_saved` is the outcome of the model's own save, if it made one.
+async fn run(message: &str, reply: &str, model_saved: Option<bool>, fails: bool) -> Outcome {
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::clone(&kept),
+        fails,
+    }));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&events);
+    let (check, on_event) = SaveCheck::watch(
+        &UserContent::Text(message.to_string()),
+        Box::new(move |event| {
+            log.lock().unwrap().push(match event {
+                RunnerEvent::ToolCallStart { .. } => "start",
+                RunnerEvent::ToolCallEnd { success: true, .. } => "saved",
+                RunnerEvent::ToolCallEnd { .. } => "failed",
+                _ => "other",
+            });
+        }),
+    );
+    if let Some(success) = model_saved {
+        on_event(RunnerEvent::ToolCallEnd {
+            id: "m".into(),
+            name: SAVE_TOOL.into(),
+            success,
+            error: None,
+            result: None,
+        });
+        events.lock().unwrap().clear();
+    }
+    let mut reply = reply.to_string();
+    let context = serde_json::json!({ "_session_key": "main" });
+    let made = usize::from(model_saved.is_some());
+    let calls = check
+        .settle(&tools, &context, "2026-12-22", made, &on_event, &mut reply)
+        .await;
+    let (kept, events) = (kept.lock().unwrap().clone(), events.lock().unwrap().clone());
+    Outcome {
+        reply,
+        kept,
+        calls,
+        events,
+    }
+}
+
+#[tokio::test]
+async fn saves_what_the_model_only_said_it_noted() {
+    let out = run("Note que le code est 12.", "C'est noté.", None, false).await;
+    assert_eq!(out.kept, ["le code est 12. (noté le 2026-12-22)"]);
+    assert_eq!(out.reply, "C'est noté.");
+    assert_eq!((out.calls, out.events), (1, vec!["start", "saved"]));
+}
+
+#[tokio::test]
+async fn does_not_save_twice() {
+    let out = run("Note que le code est 12.", "C'est noté.", Some(true), false).await;
+    assert!(out.kept.is_empty() && out.events.is_empty());
+    assert_eq!((out.calls, out.reply.as_str()), (0, "C'est noté."));
+}
+
+#[tokio::test]
+async fn retries_a_save_that_failed_and_says_when_nothing_was_kept() {
+    let out = run(
+        "Note que le code est 12.",
+        "C'est noté.",
+        Some(false),
+        false,
+    )
+    .await;
+    assert_eq!(out.kept.len(), 1);
+    let out = run("Remember that the code is 12.", "Noted.", None, true).await;
+    assert!(out.kept.is_empty());
+    assert_eq!((out.calls, out.events), (1, vec!["start", "failed"]));
+    assert_eq!(out.reply, format!("Noted.\n\n{ENGLISH_NOTICE}"));
+}
+
+#[tokio::test]
+async fn an_empty_claim_gets_the_notice() {
+    for (message, reply, notice) in [
+        ("Retiens ça", "D'accord.", FRENCH_NOTICE),
+        (
+            "Ma sœur est allergique aux noix.",
+            "C’est noté.",
+            FRENCH_NOTICE,
+        ),
+        (
+            "Can you remember that I like tea?",
+            "I'll remember that.",
+            ENGLISH_NOTICE,
+        ),
+    ] {
+        let out = run(message, reply, None, false).await;
+        assert_eq!(out.reply, format!("{reply}\n\n{notice}"), "{message}");
+        assert!(out.kept.is_empty() && out.calls == 0);
+    }
+}
+
+#[tokio::test]
+async fn other_replies_stay_as_they_are() {
+    for (message, reply) in [
+        ("Bonjour !", "Bonjour."),
+        (
+            "Does my sister eat nuts?",
+            "I've noted that she is allergic.",
+        ),
+    ] {
+        assert_eq!(run(message, reply, None, false).await.reply, reply);
+    }
+}

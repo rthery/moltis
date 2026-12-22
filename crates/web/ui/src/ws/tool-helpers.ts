@@ -213,8 +213,10 @@ export function handleToolCallStartDom(p: ChatPayload, eventSession: string): vo
 	const thinkingText = extractThinkingText();
 	removeThinking();
 	// Close the current streaming element so new text deltas after this tool
-	// call will create a fresh element positioned after the tool card
-	if (S.streamEl) {
+	// call will create a fresh element positioned after the tool card.
+	// A call made after the reply leaves it in place and goes above it.
+	const reply = p.afterReply ? S.streamEl : null;
+	if (S.streamEl && !reply) {
 		// Remove the element if it's empty (e.g. only whitespace from a
 		// pre-tool-call delta) to avoid leaving an orphaned empty div.
 		if (!S.streamEl.textContent?.trim()) {
@@ -233,7 +235,7 @@ export function handleToolCallStartDom(p: ChatPayload, eventSession: string): vo
 	// Preserve thinking text as a reasoning disclosure inside the tool card
 	if (thinkingText) appendReasoningDisclosure(card, thinkingText);
 	clearChatEmptyState();
-	S.chatMsgBox?.appendChild(card);
+	S.chatMsgBox?.insertBefore(card, reply);
 	const endKey = toolCallEventKey(eventSession, p);
 	const pendingEnd = pendingToolCallEnds.get(endKey);
 	if (pendingEnd) {
