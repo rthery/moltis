@@ -322,6 +322,31 @@ fn prompt_value(value: &Value) -> String {
     }
 }
 
+/// Fills `{argument}` placeholders in one pass, so a value is never filled in turn.
+fn fill_template(template: &str, arguments: &serde_json::Map<String, Value>) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let found = after
+            .find('}')
+            .and_then(|close| Some((close, arguments.get(&after[..close])?)));
+        match found {
+            Some((close, value)) => {
+                out.push_str(&prompt_value(value));
+                rest = &after[close + 1..];
+            },
+            None => {
+                out.push('{');
+                rest = after;
+            },
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The card the web UI draws for an MCP call: title, filled summary and one row per
 /// argument with its schema title. Every string is escaped.
 fn mcp_prompt_details(call: &moltis_mcp_agent_bridge::McpCall<'_>, timeout_secs: u64) -> Value {
@@ -343,13 +368,9 @@ fn mcp_prompt_details(call: &moltis_mcp_agent_bridge::McpCall<'_>, timeout_secs:
             })
         })
         .collect();
-    let summary = call.confirm.map(|template| {
-        let mut text = template.to_owned();
-        for (key, value) in arguments {
-            text = text.replace(&format!("{{{key}}}"), &prompt_value(value));
-        }
-        escape_for_prompt(&text).into_owned()
-    });
+    let summary = call
+        .confirm
+        .map(|template| escape_for_prompt(&fill_template(template, arguments)).into_owned());
     serde_json::json!({
         "kind": "mcp",
         "server": escape_for_prompt(call.server),
@@ -389,6 +410,18 @@ fn channel_reply_target_for_entry(entry: &SessionEntry) -> Option<ChannelReplyTa
 #[cfg(test)]
 mod tests {
     use {super::*, moltis_mcp::AskRule};
+
+    #[test]
+    fn summary_fill_does_not_expand_argument_values() {
+        let arguments = serde_json::json!({"to": "{subject}", "subject": "{to}", "n": 2});
+        let Some(arguments) = arguments.as_object() else {
+            panic!("object")
+        };
+        assert_eq!(
+            fill_template("Send {subject} to {to} ({n}) {other} {{n} {", arguments),
+            "Send {to} to {subject} (2) {other} {2 {"
+        );
+    }
 
     #[tokio::test]
     async fn test_live_service_resolve() {
