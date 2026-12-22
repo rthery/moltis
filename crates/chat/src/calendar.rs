@@ -49,6 +49,14 @@ pub fn calendar_block(today: NaiveDate) -> String {
             week_start - Duration::days(1)
         ))
     );
+    let _ = write!(
+        out,
+        "\n- this weekend: {}",
+        range((
+            week_start + Duration::days(5),
+            week_start + Duration::days(6)
+        ))
+    );
     let last_saturday = {
         let mut day = today - Duration::days(1);
         while day.weekday() != Weekday::Sat || day + Duration::days(1) >= today {
@@ -184,6 +192,19 @@ mod tests {
             ),
             "{block}"
         );
+    }
+
+    #[test]
+    fn this_weekend_is_the_one_of_the_current_week() {
+        for day in [21, 22, 26, 27] {
+            let block = calendar_block(ymd(2026, 12, day));
+            assert!(
+                block.contains(
+                    "- this weekend: 2026-12-26 to 2026-12-27\n- last weekend: 2026-12-19 "
+                ),
+                "{block}"
+            );
+        }
     }
 
     #[test]
