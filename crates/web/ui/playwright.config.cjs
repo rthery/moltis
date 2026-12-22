@@ -175,7 +175,7 @@ const defaultProjectIgnore = [
 	/openai-live\.spec/,
 	/ollama-qwen-live\.spec/,
 	/oauth\.spec/,
-	/family-(?:mode|voice|photos)\.spec/,
+	/family-(?:mode|voice|photos|session)\.spec/,
 	/remote-sandbox-live\.spec/,
 ];
 const defaultProjects = (() => {
@@ -255,7 +255,7 @@ const projects = defaultProjects.concat(
 		includeProject("family")
 			? {
 					name: "family",
-					testMatch: /family-(mode|photos)\.spec/,
+					testMatch: /family-(mode|photos|session)\.spec/,
 					use: {
 						baseURL: familyBaseURL,
 					},

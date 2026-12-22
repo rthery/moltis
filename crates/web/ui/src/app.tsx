@@ -12,6 +12,7 @@ import { onEvent } from "./events";
 import * as gon from "./gon";
 import "./github-stats";
 import { initFamilySidebar } from "./family-chats";
+import { showSignedOut } from "./family-session";
 import { initFamilyShell } from "./family-shell";
 import * as _helpers from "./helpers";
 import * as _i18n from "./i18n";
@@ -410,6 +411,10 @@ window.addEventListener("moltis:auth-status-changed", () => {
 				return;
 			}
 			if (!auth.authenticated) {
+				if (gon.familyMode()) {
+					showSignedOut();
+					return;
+				}
 				clearSensitiveData();
 				window.location.assign("/login");
 			}

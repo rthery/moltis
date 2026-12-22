@@ -1647,3 +1647,33 @@ html[data-family] .family-reconnect-btn:focus-visible {
 		height: 84px;
 	}
 }
+
+/* Signed out or restarting (PEN-435). */
+.family-session-banner {
+	position: fixed;
+	top: 88px;
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 60;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	max-width: calc(100vw - 32px);
+	width: max-content;
+	padding: 10px 16px;
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	background: var(--surface);
+	color: var(--text);
+	font-size: 14px;
+}
+
+.family-session-signin {
+	flex: none;
+	padding: 6px 14px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--bg);
+	cursor: pointer;
+}

@@ -216,6 +216,11 @@ export default {
 	},
 	// ── Family welcome (Vesta) ───────────────────────────────
 	family: {
+		session: {
+			signedOut: "已登出，請重新登入。你輸入的內容已保留。",
+			signIn: "登入",
+			restarting: "{{name}} 正在重新啟動。正在重新連線…",
+		},
 		greetingMorning: "早安 {{name}}",
 		greetingAfternoon: "午安 {{name}}",
 		greetingEvening: "晚安 {{name}}",

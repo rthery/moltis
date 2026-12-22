@@ -1,5 +1,6 @@
 // PWA utilities - service worker registration and install prompt handling
 
+import { familyMode } from "./gon";
 import { initPresenceReporting } from "./push";
 import { navigate } from "./router";
 
@@ -42,6 +43,9 @@ export function syncStandaloneClass(): void {
 
 // Register service worker
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+	// Behind the Vesta front door a worker would keep serving the page after sign-out.
+	if (familyMode()) return null;
+
 	if (!("serviceWorker" in navigator)) {
 		console.log("Service workers not supported");
 		return null;

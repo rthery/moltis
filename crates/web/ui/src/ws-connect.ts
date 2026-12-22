@@ -1,4 +1,6 @@
 // ── Shared WebSocket connection with JSON-RPC handshake and reconnect ──
+import { showRestarting, showSignedOut } from "./family-session";
+import { familyMode } from "./gon";
 import { localizeRpcError, nextId, sendRpc } from "./helpers";
 import { getPreferredLocale } from "./i18n";
 import * as S from "./state";
@@ -253,12 +255,17 @@ interface AuthStatusResponse {
  */
 function checkAuthOrReconnect(opts: ConnectOptions, backoff: BackoffConfig): void {
 	fetch("/api/auth/status")
-		.then((r) => (r.ok ? (r.json() as Promise<AuthStatusResponse>) : null))
+		.then((r) => {
+			// The front door answers these while the instance starts.
+			if (familyMode() && r.status >= 502) showRestarting();
+			return r.ok ? (r.json() as Promise<AuthStatusResponse>) : null;
+		})
 		.then((auth) => {
 			if (auth?.setup_required) {
 				window.location.assign("/onboarding");
 			} else if (auth && !auth.authenticated) {
-				window.location.assign("/login");
+				if (familyMode()) showSignedOut();
+				else window.location.assign("/login");
 			} else {
 				scheduleReconnect(() => connectWs(opts), backoff);
 			}

@@ -2,6 +2,8 @@
 
 import { chatAddMsg } from "./chat-ui";
 import { eventListeners } from "./events";
+import { sessionResumed } from "./family-session";
+import { familyMode } from "./gon";
 import { sendRpc } from "./helpers";
 import { clearLogsAlert, updateLogsAlert } from "./logs-alert";
 import { fetchModels } from "./models";
@@ -148,6 +150,7 @@ const connectOpts: ConnectOptions = {
 			}
 		});
 		if (currentPage === "/chats" || currentPrefix === "/chats") mount(currentPage || "");
+		if (familyMode()) sessionResumed();
 	},
 	onHandshakeFailed: (frame) => {
 		setStatus("", "handshake failed");

@@ -2,6 +2,7 @@
 
 import { onEvent } from "./events";
 import { familyIconEl } from "./family-chats";
+import { SIGNED_OUT_EVENT, showSignedOut } from "./family-session";
 import { warmPrompt } from "./family-warm";
 import { familyMode, get } from "./gon";
 import { sendRpc } from "./helpers";
@@ -62,6 +63,7 @@ async function transcribe(sessionKey: string, wav: ArrayBuffer): Promise<Transcr
 		body: wav,
 		signal: AbortSignal.timeout(SPEECH_TIMEOUT_MS),
 	});
+	if (res.status === 401 && familyMode()) showSignedOut();
 	const body = (await res.json()) as TranscribeResponse;
 	if (!(res.ok && body.ok && body.transcription)) {
 		throw new Error(body.transcriptionError || body.error || `HTTP ${res.status}`);
@@ -331,6 +333,8 @@ export function mountFamilyVoice(): void {
 	});
 	send.insertAdjacentElement("beforebegin", button);
 }
+
+window.addEventListener(SIGNED_OUT_EVENT, () => session?.end());
 
 export function unmountFamilyVoice(): void {
 	session?.end();

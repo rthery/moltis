@@ -219,6 +219,11 @@ export default {
 	},
 	// ── Family welcome (Vesta) ───────────────────────────────
 	family: {
+		session: {
+			signedOut: "Vous êtes déconnecté, reconnectez-vous. Votre texte est conservé.",
+			signIn: "Se connecter",
+			restarting: "{{name}} redémarre. Reconnexion…",
+		},
 		greetingMorning: "Bonjour {{name}}",
 		greetingAfternoon: "Bonjour {{name}}",
 		greetingEvening: "Bonsoir {{name}}",
