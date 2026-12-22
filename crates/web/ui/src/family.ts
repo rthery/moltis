@@ -76,14 +76,14 @@ function resultCount(result: unknown, depth = 0): number | null {
 	if (Array.isArray(result)) return result.length;
 	if (!(result && typeof result === "object") || depth > 1) return null;
 	const obj = result as Record<string, unknown>;
+	const { total, count } = obj;
+	// A search lists only its first items.
+	if (typeof total === "number" && Number.isFinite(total)) return total;
 	for (const key of ["items", "results"]) {
 		const list = obj[key];
 		if (Array.isArray(list)) return list.length;
 	}
-	for (const key of ["count", "total"]) {
-		const n = obj[key];
-		if (typeof n === "number" && Number.isFinite(n)) return n;
-	}
+	if (typeof count === "number" && Number.isFinite(count)) return count;
 	return "structuredContent" in obj ? resultCount(obj.structuredContent, depth + 1) : null;
 }
 

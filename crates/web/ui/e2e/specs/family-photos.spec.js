@@ -53,6 +53,7 @@ test.describe("Family photo strip", () => {
 		const items = Array.from({ length: 8 }, (_, i) => photo(i + 1));
 		const searchUrl = `${VISUM}/search?q=beach`;
 		await runTool(page, "e2e-strip", { total: 25, items, search_url: searchUrl });
+		await expect(page.locator(".family-tool-label")).toHaveText(/ \u00b7 25 results$/);
 		const msg = await answer(page, "Found your beach photos.");
 
 		const tiles = msg.locator(".family-photo");
@@ -86,6 +87,7 @@ test.describe("Family photo strip", () => {
 			structuredContent: { items, search_url: "https://evil.example.com/search" },
 			content: [{ type: "text", text: "4 photos" }],
 		});
+		await expect(page.locator(".family-tool-label")).toHaveText(/ \u00b7 4 results$/);
 		const msg = await answer(page, "Here is one.");
 
 		await expect(msg.locator(".family-photo")).toHaveCount(1);
