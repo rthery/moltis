@@ -1179,19 +1179,23 @@ pub(crate) async fn render_spa_template(
         },
     };
 
-    let family_images = if family_mode() {
-        family_image_sources(&gateway.config.family.apps)
+    // `connect-src 'self'` covers WebSockets to the page's own host.
+    let (images, sockets) = if family_mode() {
+        (family_image_sources(&gateway.config.family.apps), "")
     } else {
-        String::new()
+        (
+            " https://github.com https://avatars.githubusercontent.com https://clawhub.ai".into(),
+            " ws: wss:",
+        )
     };
     let csp = format!(
         "default-src 'self'; \
          script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'; \
          style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob: https://github.com https://avatars.githubusercontent.com https://clawhub.ai{family_images}; \
+         img-src 'self' data: blob:{images}; \
          media-src 'self' blob:; \
          font-src 'self'; \
-         connect-src 'self' ws: wss:; \
+         connect-src 'self'{sockets}; \
          frame-ancestors 'none'; \
          form-action 'self'; \
          base-uri 'self'; \

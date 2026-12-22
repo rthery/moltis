@@ -117,7 +117,7 @@ mod tests {
     fn refusal(output: Output) -> String {
         assert!(!output.status.success());
         String::from_utf8_lossy(&output.stdout).into_owned()
-            + &String::from_utf8_lossy(&output.stderr)
+            + &*String::from_utf8_lossy(&output.stderr)
     }
 
     #[test]

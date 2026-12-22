@@ -157,6 +157,54 @@ async fn front_door_gates_http_and_websocket() {
     }
     assert_eq!(http_status(addr, "/health", None, None).await, 200);
 
+    // Admin routes are refused to the owner too.
+    for path in [
+        "/api/config",
+        "/api/env",
+        "/api/data/export",
+        "/api/data/import",
+        "/api/ssh",
+        "/api/files/entries",
+        "/api/skills",
+        "/api/hooks",
+        "/api/logs/download",
+        "/api/terminal/windows",
+        "/api/terminal/ws",
+        "/api/restart",
+        "/api/webhooks/ingest/x",
+        "/graphql",
+        "/metrics",
+    ] {
+        assert_eq!(
+            http_status(addr, path, None, Some("romain")).await,
+            401,
+            "{path}"
+        );
+        assert_eq!(
+            http_status(addr, path, Some(SECRET), Some("romain")).await,
+            404,
+            "{path}"
+        );
+    }
+    for path in ["/api/gon", "/api/bootstrap", "/api/mcp", "/api/sessions"] {
+        assert_eq!(
+            http_status(addr, path, Some(SECRET), Some("romain")).await,
+            200,
+            "{path}"
+        );
+    }
+
+    let page = reqwest::Client::new()
+        .get(format!("http://{addr}/chats/main"))
+        .header(SECRET_HEADER, SECRET)
+        .header(USER_HEADER, "romain")
+        .send()
+        .await
+        .unwrap();
+    let csp = page.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("connect-src 'self';"), "{csp}");
+    assert!(csp.contains("img-src 'self' data: blob:;"), "{csp}");
+
     // WebSocket upgrade.
     assert_eq!(ws_status(addr, None, Some("romain")).await, 401);
     assert_eq!(ws_status(addr, Some(SECRET), Some("alice")).await, 403);

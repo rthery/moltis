@@ -15,6 +15,24 @@ pub const SECRET_FILE_ENV: &str = "MOLTIS_FRONT_DOOR_SECRET_FILE";
 pub const USER_HEADER: &str = "x-vesta-user";
 pub const SECRET_HEADER: &str = "x-vesta-secret";
 
+/// What the family UI calls under `/api/`, as in the front door's own list.
+const API_PATHS: &[&str] = &[
+    "/api/auth/status",
+    "/api/bootstrap",
+    "/api/gon",
+    "/api/mcp",
+    "/api/public/identity",
+    "/api/sessions",
+];
+
+/// False for the admin routes a front-door instance refuses even to its owner.
+pub fn serves(path: &str) -> bool {
+    if path == "/graphql" || path == "/metrics" {
+        return false;
+    }
+    !path.starts_with("/api/") || API_PATHS.contains(&path) || path.starts_with("/api/sessions/")
+}
+
 /// The owner and secret of a front-door instance.
 pub struct FrontDoor {
     owner: String,
@@ -134,6 +152,32 @@ mod tests {
             h.insert(USER_HEADER, u.parse().unwrap());
         }
         h
+    }
+
+    #[test]
+    fn only_the_family_ui_routes_are_served() {
+        for path in [
+            "/",
+            "/ws/chat",
+            "/assets/app.js",
+            "/api/gon",
+            "/api/sessions",
+            "/api/sessions/main/upload",
+        ] {
+            assert!(serves(path), "{path}");
+        }
+        for path in [
+            "/api/",
+            "/api/config",
+            "/api/config/validate",
+            "/api/gon/",
+            "/api/mcp/x",
+            "/api/sessionsx",
+            "/graphql",
+            "/metrics",
+        ] {
+            assert!(!serves(path), "{path}");
+        }
     }
 
     #[test]

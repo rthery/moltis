@@ -198,6 +198,9 @@ pub async fn auth_gate(
             None => AuthResult::Unauthorized,
         };
         return match result {
+            AuthResult::Allowed(_) if !moltis_auth::front_door::serves(path) => {
+                StatusCode::NOT_FOUND.into_response()
+            },
             AuthResult::Allowed(identity) => {
                 request.extensions_mut().insert(identity);
                 next.run(request).await
