@@ -6,7 +6,10 @@
 //! - Dynamic client registration (RFC 7591)
 //! - PKCE authorization code flow (web UI callback driven)
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use {
     async_trait::async_trait,
@@ -99,6 +102,8 @@ pub struct McpOAuthProvider {
     cached_token: RwLock<Option<OAuthTokens>>,
     /// Held while refreshing, so a rotating refresh token is spent only once.
     refresh_lock: tokio::sync::Mutex<()>,
+    /// No refresh is sent before this, set when the token endpoint kept refusing.
+    refresh_after: RwLock<Option<Instant>>,
     pending_oauth: RwLock<Option<PendingOAuthFlow>>,
     last_www_authenticate: RwLock<Option<String>>,
     /// Optional manual override (skip discovery).
@@ -113,6 +118,21 @@ struct PendingOAuthFlow {
     auth_url: String,
 }
 
+/// Pauses before a refresh is sent again.
+const REFRESH_PAUSES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
+/// After the last try, callers that waited meanwhile fail at once instead of trying in turn.
+const REFRESH_HOLD: Duration = Duration::from_secs(3);
+
+/// Rate limited, or refused by a server that is full or restarting. Says nothing about the
+/// refresh token.
+fn is_unavailable(refreshed: &moltis_oauth::Result<OAuthTokens>) -> bool {
+    use reqwest::StatusCode;
+    matches!(refreshed, Err(moltis_oauth::Error::Reqwest(e)) if matches!(
+        e.status(),
+        Some(StatusCode::TOO_MANY_REQUESTS | StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE)
+    ))
+}
+
 impl McpOAuthProvider {
     pub fn new(server_name: &str, server_url: &str) -> Self {
         Self {
@@ -125,6 +145,7 @@ impl McpOAuthProvider {
             state: RwLock::new(McpAuthState::NotRequired),
             cached_token: RwLock::new(None),
             refresh_lock: tokio::sync::Mutex::new(()),
+            refresh_after: RwLock::new(None),
             pending_oauth: RwLock::new(None),
             last_www_authenticate: RwLock::new(None),
             oauth_override: None,
@@ -148,6 +169,7 @@ impl McpOAuthProvider {
             state: RwLock::new(McpAuthState::NotRequired),
             cached_token: RwLock::new(None),
             refresh_lock: tokio::sync::Mutex::new(()),
+            refresh_after: RwLock::new(None),
             pending_oauth: RwLock::new(None),
             last_www_authenticate: RwLock::new(None),
             oauth_override: None,
@@ -175,6 +197,13 @@ impl McpOAuthProvider {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         now + 60 >= expires_at
+    }
+
+    fn refresh_unavailable(&self) -> Error {
+        Error::message(format!(
+            "token endpoint of '{}' is busy, try again later",
+            self.server_name
+        ))
     }
 
     /// Try to refresh tokens using the refresh token.
@@ -222,7 +251,25 @@ impl McpOAuthProvider {
         };
 
         let flow = OAuthFlow::new(config);
-        match flow.refresh(refresh_token.expose_secret()).await {
+        let held = *self.refresh_after.read().await;
+        if held.is_some_and(|until| Instant::now() < until) {
+            return Err(self.refresh_unavailable());
+        }
+        let mut refreshed = flow.refresh(refresh_token.expose_secret()).await;
+        for pause in REFRESH_PAUSES {
+            if !is_unavailable(&refreshed) {
+                break;
+            }
+            debug!(server = %self.server_name, "token endpoint is busy, trying again");
+            tokio::time::sleep(pause).await;
+            refreshed = flow.refresh(refresh_token.expose_secret()).await;
+        }
+        if is_unavailable(&refreshed) {
+            // The refresh token is unspent: the next call tries again, no sign-in needed.
+            *self.refresh_after.write().await = Some(Instant::now() + REFRESH_HOLD);
+            return Err(self.refresh_unavailable());
+        }
+        match refreshed {
             Ok(new_tokens) => {
                 // The old refresh token is spent at the server now: keep the new pair
                 // in memory even if the file cannot be written.
@@ -935,6 +982,67 @@ mod tests {
             assert_eq!(token.unwrap().unwrap().expose_secret(), "at-2");
         }
         token_endpoint.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn a_refresh_refused_by_a_busy_server_is_sent_again() {
+        let mut server = mockito::Server::new_async().await;
+        let limited = server
+            .mock("POST", "/token")
+            .with_status(429)
+            .expect(3)
+            .create_async()
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let token_store = TokenStore::with_path(dir.path().join("tokens.json"));
+        token_store
+            .save("mcp:test-server", &OAuthTokens {
+                access_token: Secret::new("at-1".to_string()),
+                refresh_token: Some(Secret::new("rt-1".to_string())),
+                id_token: None,
+                account_id: None,
+                expires_at: Some(0),
+            })
+            .unwrap();
+        let provider = McpOAuthProvider::with_stores(
+            "test-server",
+            "https://mcp.example.com",
+            token_store,
+            RegistrationStore::with_path(dir.path().join("registrations.json")),
+        )
+        .with_oauth_override(McpOAuthOverride {
+            client_id: "client".into(),
+            client_secret: None,
+            auth_url: format!("{}/authorize", server.url()),
+            token_url: format!("{}/token", server.url()),
+            scopes: Vec::new(),
+        });
+
+        // Never `None`, which asks for sign-in. The second caller sends nothing.
+        let (a, b) = tokio::join!(provider.access_token(), provider.access_token());
+        assert!(a.is_err() && b.is_err());
+        limited.assert_async().await;
+        limited.remove_async().await;
+
+        // The refresh token is kept for the next call.
+        tokio::time::sleep(REFRESH_HOLD).await;
+        let _full_once = server
+            .mock("POST", "/token")
+            .with_status(503)
+            .expect(1)
+            .create_async()
+            .await;
+        let answered = server
+            .mock("POST", "/token")
+            .match_body(mockito::Matcher::UrlEncoded("refresh_token".into(), "rt-1".into()))
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"access_token":"at-2","token_type":"Bearer","expires_in":3600,"refresh_token":"rt-2"}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let token = provider.access_token().await.unwrap().unwrap();
+        assert_eq!(token.expose_secret(), "at-2");
+        answered.assert_async().await;
     }
 
     #[tokio::test]
