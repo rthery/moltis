@@ -313,6 +313,7 @@ export default {
 	},
 	// ── Family voice conversation ───────────────────────────
 	familyVoice: {
+		volumeHint: "聲音太小？請在我說話時調高音量。",
 		title: "語音對話",
 		start: "語音對話",
 		starting: "正在開啟麥克風\u2026",

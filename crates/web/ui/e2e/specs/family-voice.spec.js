@@ -175,6 +175,18 @@ test.describe("Family voice conversation", () => {
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
 	});
 
+	test("an Android phone is told once to turn the volume up", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer, clipSeconds: () => 4 });
+		await page.addInitScript(() => {
+			Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (Android 13; Mobile) Firefox/162.0" });
+		});
+		await open(page);
+		await talk(page).click();
+		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
+		await expect(panel(page)).toContainText("Turn the volume up");
+		expect(await page.evaluate(() => localStorage.getItem("vesta_voice_volume_hint"))).toBe("1");
+	});
+
 	test("an approval asks for a tap and ignores the voice", async ({ page }) => {
 		server = await startFakeVoiceServer(PORT, { heard: ["Crée un album"], answer });
 		await open(page);

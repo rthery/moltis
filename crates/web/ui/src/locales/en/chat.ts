@@ -315,6 +315,7 @@ export default {
 	},
 	// ── Family voice conversation ───────────────────────────
 	familyVoice: {
+		volumeHint: "Too quiet? Turn the volume up while I'm speaking.",
 		title: "Voice conversation",
 		start: "Talk",
 		starting: "Opening the microphone\u2026",

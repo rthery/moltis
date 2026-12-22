@@ -8,6 +8,7 @@ import { familyMode, get } from "./gon";
 import { sendRpc } from "./helpers";
 import { locale, t } from "./i18n";
 import { sendSpokenTurn } from "./pages/chat/chat-send";
+import { isAndroid } from "./pwa";
 import * as S from "./state";
 import { sessionStore } from "./stores/session-store";
 import type { ApprovalPayload, ChatPayload } from "./types/ws-events";
@@ -86,6 +87,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): H
 	return node;
 }
 
+/** Android plays at call volume while the microphone is open (PEN-462): said in one conversation only. */
+const VOLUME_HINT_SEEN = "vesta_voice_volume_hint";
+
 /** The panel that takes the composer's place, so the chat and its cards stay in view. */
 class VoicePanel {
 	readonly root = el("section", "family-voice");
@@ -96,6 +100,7 @@ class VoicePanel {
 	private readonly announcer = el("span", "sr-only");
 	private readonly hint = el("span", "family-voice-hint");
 	private readonly end = el("button", "family-voice-end");
+	private readonly volumeHint = isAndroid() && !localStorage.getItem(VOLUME_HINT_SEEN);
 
 	constructor(onTap: () => void, onEnd: () => void) {
 		this.root.id = "familyVoice";
@@ -124,8 +129,13 @@ class VoicePanel {
 			listening: t("chat:familyVoice.listeningHint"),
 			approval: t("chat:familyVoice.approvalHint"),
 		};
+		let hint = hints[state] ?? (canInterrupt ? interrupt : "");
+		if (state === "speaking" && this.volumeHint) {
+			localStorage.setItem(VOLUME_HINT_SEEN, "1");
+			hint = `${t("chat:familyVoice.volumeHint")} ${hint}`;
+		}
 		this.root.toggleAttribute("data-hearing", snapshot.hearing);
-		this.show(state, hints[state] ?? (canInterrupt ? interrupt : ""), canInterrupt);
+		this.show(state, hint, canInterrupt);
 	}
 
 	level(rms: number): void {
