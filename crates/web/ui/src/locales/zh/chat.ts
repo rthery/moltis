@@ -234,6 +234,8 @@ export default {
 		photos: {
 			photo: "照片",
 			seeAll: "在 {{app}} 中查看全部",
+			signedOut: "无法在此显示这些照片。你可能已退出 {{app}}。",
+			open: "打开 {{app}} 查看这些照片",
 		},
 		tool: {
 			running: "{{title}}\u2026",

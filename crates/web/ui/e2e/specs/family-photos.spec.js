@@ -76,6 +76,64 @@ test.describe("Family photo strip", () => {
 		expect(errors).toEqual([]);
 	});
 
+	/** Leaves the tab and comes back to it, without a reload. */
+	const comeBack = (page) =>
+		page.evaluate(() => {
+			for (const state of ["hidden", "visible"]) {
+				Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+				document.dispatchEvent(new Event("visibilitychange"));
+			}
+		});
+
+	test("signed out: a line and a button, then the thumbnails on return", async ({ page }) => {
+		let signedIn = false;
+		let requests = 0;
+		await page.route(`${VISUM}/api/**`, (route) => {
+			requests++;
+			return signedIn ? route.fulfill({ contentType: "image/png", body: PIXEL }) : route.fulfill({ status: 401 });
+		});
+		const searchUrl = `${VISUM}/search?q=beach`;
+		await runTool(page, "e2e-signed-out", { total: 9, items: [photo(1), photo(2)], search_url: searchUrl });
+		const msg = await answer(page, "Found some photos.");
+
+		const open = msg.getByRole("link", { name: "Open Visum to see these photos" });
+		await expect(open).toBeVisible();
+		await expect(open).toHaveAttribute("href", searchUrl);
+		await expect(open).toHaveAttribute("target", "_blank");
+		await expect(msg.getByText("You may be signed out of Visum.")).toBeVisible();
+		await expect(msg.locator(".family-photo-strip")).toBeHidden();
+		await expect(msg.getByRole("link", { name: "See all in Visum" })).toBeHidden();
+
+		// Still signed out: one try per return, and the button stays.
+		expect(requests).toBe(2);
+		await comeBack(page);
+		await expect.poll(() => requests).toBe(4);
+		await expect(open).toBeVisible();
+
+		signedIn = true;
+		await comeBack(page);
+		await expect(msg.locator(".family-photo img")).toHaveCount(2);
+		await expect(msg.locator(".family-photo-strip")).toBeVisible();
+		await expect(msg.getByRole("link", { name: "See all in Visum" })).toBeVisible();
+		await expect(open).toBeHidden();
+		expect(requests).toBe(6);
+
+		await comeBack(page);
+		await expect(msg.locator(".family-photo img")).toHaveCount(2);
+		expect(requests).toBe(6);
+	});
+
+	test("one failed thumbnail keeps its plain tile", async ({ page }) => {
+		await page.route(`${VISUM}/api/assets/1/**`, (route) => route.fulfill({ status: 404 }));
+		await runTool(page, "e2e-one-missing", { total: 2, items: [photo(1), photo(2)] });
+		const msg = await answer(page, "Two photos.");
+
+		await expect(msg.locator(".family-photo img")).toHaveCount(1);
+		await expect(msg.locator(".family-photo")).toHaveCount(2);
+		await expect(msg.locator(".family-photo-strip")).toBeVisible();
+		await expect(msg.locator(".family-photo-signed-out")).toBeHidden();
+	});
+
 	test("wrapped structured content drops unlisted and non-HTTPS items", async ({ page }) => {
 		const items = [
 			photo(1),
@@ -92,7 +150,7 @@ test.describe("Family photo strip", () => {
 
 		await expect(msg.locator(".family-photo")).toHaveCount(1);
 		await expect(msg.locator(".family-photo-more")).toHaveText("+3");
-		await expect(msg.locator(".family-photos a")).toHaveCount(1);
+		await expect(msg.locator(".family-photos a:visible")).toHaveCount(1);
 		expect(errors).toEqual([]);
 	});
 

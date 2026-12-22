@@ -1570,6 +1570,22 @@ html[data-family] .family-reconnect-btn:focus-visible {
 	white-space: normal;
 }
 
+.family-photos > [hidden] {
+	display: none;
+}
+
+.family-photo-signed-out {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.family-photo-signed-out p {
+	margin: 0;
+	color: var(--muted);
+}
+
 .family-photo-strip {
 	display: flex;
 	flex-wrap: wrap;

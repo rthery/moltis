@@ -12,6 +12,7 @@ interface Photo {
 	thumbnail: string;
 	url: string;
 	alt: string;
+	app: string;
 }
 
 interface PhotoSet {
@@ -21,6 +22,8 @@ interface PhotoSet {
 }
 
 const photoSets = new WeakMap<Element, PhotoSet>();
+/** Tiles whose thumbnail failed, and what they show. */
+const missing = new WeakMap<Element, Photo>();
 
 function record(value: unknown): Record<string, unknown> | null {
 	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -50,7 +53,7 @@ function photo(value: unknown): Photo | null {
 	const web = listedApp(item.url);
 	if (!(thumbnail && web)) return null;
 	const alt = typeof item.alt === "string" ? item.alt.slice(0, ALT_MAX) : "";
-	return { thumbnail: thumbnail.url, url: web.url, alt };
+	return { thumbnail: thumbnail.url, url: web.url, alt, app: web.app.name };
 }
 
 function photoSet(result: unknown): PhotoSet | null {
@@ -95,19 +98,67 @@ function link(className: string, url: string): HTMLAnchorElement {
 	return a;
 }
 
+function photoImage(item: Photo): HTMLImageElement {
+	const img = document.createElement("img");
+	img.alt = item.alt || t("chat:family.photos.photo");
+	return img;
+}
+
+/** When every thumbnail failed, a line and a button replace the blank tiles. */
+function showSignedOut(wrap: Element | null): void {
+	const tiles = [...(wrap?.querySelectorAll(".family-photo") || [])];
+	const signedOut = tiles.length > 0 && tiles.every((a) => missing.has(a));
+	for (const part of wrap?.children || []) {
+		(part as HTMLElement).hidden = part.classList.contains("family-photo-signed-out") !== signedOut;
+	}
+}
+
+/** Tries the failed thumbnails again; a blank tile stays until its image has loaded. */
+function retryMissing(): void {
+	if (document.visibilityState !== "visible") return;
+	for (const a of document.querySelectorAll(".family-photo")) {
+		const item = missing.get(a);
+		if (!item) continue;
+		const img = photoImage(item);
+		img.onload = () => {
+			if (!missing.delete(a)) return;
+			a.appendChild(img);
+			showSignedOut(a.closest(".family-photos"));
+		};
+		img.src = item.thumbnail;
+	}
+}
+
+document.addEventListener("visibilitychange", retryMissing);
+
 function tile(item: Photo): HTMLAnchorElement {
 	const a = link("family-photo", item.url);
-	const label = item.alt || t("chat:family.photos.photo");
-	a.setAttribute("aria-label", label);
-	a.title = label;
-	const img = document.createElement("img");
-	img.src = item.thumbnail;
-	img.alt = label;
+	const img = photoImage(item);
+	a.setAttribute("aria-label", img.alt);
+	a.title = img.alt;
 	img.loading = "lazy";
-	// Signed out of the service: keep a plain tile that still opens the photo.
-	img.onerror = () => img.remove();
+	// Often signed out of the service: keep a plain tile that still opens the photo.
+	img.onerror = () => {
+		img.remove();
+		missing.set(a, item);
+		showSignedOut(a.closest(".family-photos"));
+	};
+	img.src = item.thumbnail;
 	a.appendChild(img);
 	return a;
+}
+
+function signedOutNotice(set: PhotoSet): HTMLElement {
+	const target = set.search || set.items[0];
+	const notice = document.createElement("div");
+	notice.className = "family-photo-signed-out";
+	notice.hidden = true;
+	const line = document.createElement("p");
+	line.textContent = t("chat:family.photos.signedOut", { app: target.app });
+	const open = link("family-photo-all", target.url);
+	open.textContent = t("chat:family.photos.open", { app: target.app });
+	notice.append(line, open);
+	return notice;
 }
 
 /** Adds the thumbnail strip under an answer whose tool calls returned media. */
@@ -136,5 +187,6 @@ export function appendFamilyPhotoStrip(answer: HTMLElement): void {
 		seeAll.textContent = t("chat:family.photos.seeAll", { app: set.search.app });
 		wrap.appendChild(seeAll);
 	}
+	wrap.appendChild(signedOutNotice(set));
 	answer.appendChild(wrap);
 }

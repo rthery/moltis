@@ -237,6 +237,8 @@ export default {
 		photos: {
 			photo: "Photo",
 			seeAll: "Tout voir dans {{app}}",
+			signedOut: "Ces photos ne s'affichent pas ici. La session {{app}} est peut-être terminée.",
+			open: "Ouvrir {{app}} pour voir ces photos",
 		},
 		tool: {
 			running: "{{title}}\u2026",
