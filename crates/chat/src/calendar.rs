@@ -138,6 +138,83 @@ pub fn named_seasons(message: &str, today: NaiveDate) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+/// The year `message` names by its distance ("il y a deux ans", "two years ago"), or the
+/// season or Christmas of that year, with its exact range. As for [`named_seasons`], the
+/// model otherwise often takes the latest one.
+#[must_use]
+pub fn named_years(message: &str, today: NaiveDate) -> Option<String> {
+    /// Words, then the first and last day. Winter is left out: it belongs to two years.
+    const TIMES: [(&[&str], &str, (u32, u32), (u32, u32)); 4] = [
+        (
+            &["noël", "noel", "christmas"],
+            "Christmas",
+            (12, 24),
+            (12, 26),
+        ),
+        (
+            &["printemps", "spring"],
+            "spring",
+            SEASONS[0].1,
+            SEASONS[0].2,
+        ),
+        (&["été", "summer"], "summer", SEASONS[1].1, SEASONS[1].2),
+        (&["automne", "autumn"], "autumn", SEASONS[2].1, SEASONS[2].2),
+    ];
+    let message = message.to_lowercase();
+    let words: Vec<&str> = message
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let (count, said) = words
+        .windows(5)
+        .find_map(|w| match w {
+            ["il", "y", "a", n, "an" | "ans"] => Some((small_number(n)?, w.join(" "))),
+            _ => None,
+        })
+        .or_else(|| {
+            words.windows(3).find_map(|w| match w {
+                [n, "year" | "years", "ago"] => Some((small_number(n)?, w.join(" "))),
+                _ => None,
+            })
+        })?;
+    let year = today.year() - count;
+    let time = TIMES
+        .iter()
+        .find(|(names, ..)| names.iter().any(|name| words.contains(name)));
+    let (name, from, to) = match time {
+        Some((_, name, from, to)) => (format!("{name} "), *from, *to),
+        None => (String::new(), (1, 1), (12, 31)),
+    };
+    Some(format!(
+        "[{name}{said}: {} to {}]",
+        ymd(year, from.0, from.1),
+        ymd(year, to.0, to.1)
+    ))
+}
+
+/// One to ten, in digits or in French or English words.
+fn small_number(word: &str) -> Option<i32> {
+    const WORDS: [[&str; 2]; 10] = [
+        ["un", "one"],
+        ["deux", "two"],
+        ["trois", "three"],
+        ["quatre", "four"],
+        ["cinq", "five"],
+        ["six", "six"],
+        ["sept", "seven"],
+        ["huit", "eight"],
+        ["neuf", "nine"],
+        ["dix", "ten"],
+    ];
+    if word == "a" {
+        return Some(1);
+    }
+    (1..)
+        .zip(WORDS)
+        .find_map(|(n, words)| words.contains(&word).then_some(n))
+        .or_else(|| word.parse().ok().filter(|n| (1..=99).contains(n)))
+}
+
 /// The most recent occurrence of a season that has ended before `today`. A
 /// season that is under way is "this" one, not the last.
 fn last_season(today: NaiveDate, start: (u32, u32), end: (u32, u32)) -> (NaiveDate, NaiveDate) {
@@ -233,6 +310,37 @@ mod tests {
             )
         );
         assert_eq!(named("Les photos de l'été 2024"), None);
+    }
+
+    #[test]
+    fn a_year_named_by_its_distance_comes_with_its_range() {
+        let named = |message| named_years(message, ymd(2026, 12, 22));
+        for (message, range) in [
+            (
+                "Photos de Noël d'il y a deux ans",
+                "[Christmas il y a deux ans: 2024-12-24 to 2024-12-26]",
+            ),
+            (
+                "L'été d'il y a 3 ans",
+                "[summer il y a 3 ans: 2023-06-21 to 2023-09-22]",
+            ),
+            (
+                "Beach photos from two years ago?",
+                "[two years ago: 2024-01-01 to 2024-12-31]",
+            ),
+            ("Rome a year ago", "[a year ago: 2025-01-01 to 2025-12-31]"),
+        ] {
+            assert_eq!(named(message).as_deref(), Some(range), "{message}");
+        }
+        for message in [
+            "Il y a des ans",
+            "Léa a deux ans",
+            "Il y a 2000000000 ans",
+            "Noël 2024",
+            "",
+        ] {
+            assert_eq!(named(message), None, "{message}");
+        }
     }
 
     #[test]

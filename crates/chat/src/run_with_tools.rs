@@ -48,6 +48,7 @@ use crate::{
         send_tool_result_to_channels, send_tool_status_to_channels,
     },
     chat_error::parse_chat_error,
+    dates::{date_history, date_message},
     memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools},
     message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
@@ -986,8 +987,9 @@ pub(crate) async fn run_with_tools(
         .insert(run_id.to_string(), event_forwarder);
 
     // Convert persisted JSON history to typed ChatMessages for the LLM provider.
+    let dated_history = date_history(history_raw, prompt_runtime_context);
     let chat_history = values_to_chat_messages_with_tool_result_limit(
-        history_raw,
+        dated_history.as_deref().unwrap_or(history_raw),
         persona.config.tools.max_tool_result_bytes,
     );
 
@@ -997,13 +999,18 @@ pub(crate) async fn run_with_tools(
         Some(chat_history)
     };
 
-    let seasons = prompt_runtime_context
+    let named_ranges = prompt_runtime_context
         .map(|context| &context.host)
         .filter(|host| host.calendar.is_some())
         .and_then(|host| {
             let today = today_in(chrono::Utc::now(), host.timezone.as_deref());
-            crate::calendar::named_seasons(remember::user_text(user_content)?, today)
-        });
+            let text = remember::user_text(user_content)?;
+            Some([
+                crate::calendar::named_seasons(text, today),
+                crate::calendar::named_years(text, today),
+            ])
+        })
+        .unwrap_or_default();
 
     // Fold datetime into the user message content so the message array before
     // it stays positionally stable, preserving KV cache prefix matching for
@@ -1012,13 +1019,16 @@ pub(crate) async fn run_with_tools(
     let noted_user_content = prepend_turn_notes(user_content.clone(), &[
         recalled_context.as_deref(),
         conversation_note(desired_reply_medium),
-        seasons.as_deref(),
+        named_ranges[0].as_deref(),
+        named_ranges[1].as_deref(),
     ]);
-    let effective_user_content = moltis_agents::prompt::prepend_datetime_to_user_content(
-        &noted_user_content,
+    let sent_at = chrono::Utc::now();
+    let effective_user_content = date_message(
+        noted_user_content.clone(),
+        history_raw,
         prompt_runtime_context,
-    )
-    .unwrap_or(noted_user_content);
+        sent_at,
+    );
 
     // Inject session key and accept-language into tool call params so tools can
     // resolve per-session state and forward the user's locale to web requests.
@@ -1158,8 +1168,16 @@ pub(crate) async fn run_with_tools(
 
                     // Reload compacted history and retry.
                     let compacted_history_raw = store.read(session_key).await.unwrap_or_default();
-                    let compacted_chat = values_to_chat_messages_with_tool_result_limit(
+                    let dated_history =
+                        date_history(&compacted_history_raw, prompt_runtime_context);
+                    let retry_user_content = date_message(
+                        noted_user_content,
                         &compacted_history_raw,
+                        prompt_runtime_context,
+                        sent_at,
+                    );
+                    let compacted_chat = values_to_chat_messages_with_tool_result_limit(
+                        dated_history.as_deref().unwrap_or(&compacted_history_raw),
                         persona.config.tools.max_tool_result_bytes,
                     );
                     let retry_hist = if compacted_chat.is_empty() {
@@ -1168,12 +1186,11 @@ pub(crate) async fn run_with_tools(
                         Some(compacted_chat)
                     };
 
-                    // effective_user_content already carries datetime context.
                     let retry_agent_future = run_agent_loop_streaming_with_limits(
                         provider_ref.clone(),
                         &filtered_registry,
                         &system_prompt,
-                        &effective_user_content,
+                        &retry_user_content,
                         Some(&on_event),
                         retry_hist,
                         Some(tool_context.clone()),
