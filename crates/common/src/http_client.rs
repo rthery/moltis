@@ -58,6 +58,27 @@ pub fn upstream_proxy_url() -> Option<&'static str> {
     UPSTREAM_PROXY.get().map(String::as_str)
 }
 
+/// Set by Vesta's front door, which counts connections and not the requests inside.
+/// It looks for this name in the binary to tell an older build.
+pub const HTTP1_ONLY_ENV: &str = "MOLTIS_HTTP1_ONLY";
+
+fn http1_only() -> bool {
+    std::env::var_os(HTTP1_ONLY_ENV).is_some_and(|v| v == "1")
+}
+
+fn limit_version(builder: reqwest::ClientBuilder, http1_only: bool) -> reqwest::ClientBuilder {
+    if http1_only {
+        builder.http1_only()
+    } else {
+        builder
+    }
+}
+
+/// A plain builder that follows [`HTTP1_ONLY_ENV`].
+pub fn client_builder() -> reqwest::ClientBuilder {
+    limit_version(reqwest::Client::builder(), http1_only())
+}
+
 /// Build a [`reqwest::Client`] with optional upstream proxy.
 ///
 /// When `proxy_url` is `Some`, all requests are routed through that proxy
@@ -66,7 +87,7 @@ pub fn upstream_proxy_url() -> Option<&'static str> {
 ///
 /// Supports `http://`, `https://`, `socks5://`, and `socks5h://` schemes.
 pub fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder();
+    let mut builder = client_builder();
     // Set default User-Agent header. Per-request overrides (e.g., GitHub
     // Copilot's spoofed VS Code UA) will take precedence because
     // `default_headers` has lower priority than headers set on individual requests.
@@ -91,7 +112,7 @@ pub fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
             error = %e,
             "reqwest ClientBuilder::build() failed; retrying with default headers only"
         );
-        reqwest::Client::builder()
+        client_builder()
             .default_headers(build_default_headers())
             .build()
             .unwrap_or_else(|e2| {
@@ -117,7 +138,7 @@ pub fn build_default_http_client() -> reqwest::Client {
 /// policy, etc.) but still want the global proxy applied.
 pub fn apply_proxy(mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     // Keep header behavior consistent with `build_http_client`.
-    builder = builder.default_headers(build_default_headers());
+    builder = limit_version(builder, http1_only()).default_headers(build_default_headers());
 
     if let Some(url) = upstream_proxy_url()
         && let Ok(proxy) = reqwest::Proxy::all(url)
@@ -149,6 +170,7 @@ pub fn redact_proxy_url(url: &str) -> String {
     url.to_string()
 }
 
+#[allow(clippy::unwrap_used)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +208,28 @@ mod tests {
         let builder = apply_proxy(builder);
         let client = builder.build().unwrap_or_else(|_| reqwest::Client::new());
         drop(client);
+    }
+
+    #[tokio::test]
+    async fn clients_offer_http2_unless_told_not_to() {
+        use tokio::io::AsyncReadExt;
+        for only in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("https://{}/", listener.local_addr().unwrap());
+            let client = limit_version(reqwest::Client::builder(), only)
+                .build()
+                .unwrap();
+            let ask = tokio::spawn(client.get(url).send());
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = [0; 5];
+            stream.read_exact(&mut head).await.unwrap();
+            let mut hello = vec![0; usize::from(u16::from_be_bytes([head[3], head[4]]))];
+            stream.read_exact(&mut hello).await.unwrap();
+            ask.abort();
+            let offers = |alpn: &[u8]| hello.windows(alpn.len()).any(|w| w == alpn);
+            assert!(offers(b"\x08http/1.1"));
+            assert_eq!(offers(b"\x02h2"), !only);
+        }
     }
 
     #[test]

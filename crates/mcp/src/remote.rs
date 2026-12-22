@@ -177,6 +177,12 @@ fn is_reserved_header(name: &str) -> bool {
     )
 }
 
+pub(crate) fn http_client(timeout: std::time::Duration) -> reqwest::Result<reqwest::Client> {
+    moltis_common::http_client::client_builder()
+        .timeout(timeout)
+        .build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
