@@ -247,6 +247,8 @@ export default {
 			results: "{{title}} \u00b7 {{count}} résultats",
 			failed: "{{service}} n'a pas répondu",
 			retry: "Réessayer",
+			denied: "{{title}} \u00b7 refusé",
+			expired: "{{title}} \u00b7 sans réponse de votre part",
 			result: "Résultat",
 			error: "Erreur",
 		},

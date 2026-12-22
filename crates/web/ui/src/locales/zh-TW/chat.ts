@@ -244,6 +244,8 @@ export default {
 			results: "{{title}} \u00b7 {{count}} 個結果",
 			failed: "{{service}} 沒有回應",
 			retry: "重試",
+			denied: "{{title}} \u00b7 未允許",
+			expired: "{{title}} \u00b7 您未回應",
 			result: "結果",
 			error: "錯誤",
 		},

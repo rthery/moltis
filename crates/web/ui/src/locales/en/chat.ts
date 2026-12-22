@@ -246,6 +246,8 @@ export default {
 			results: "{{title}} \u00b7 {{count}} results",
 			failed: "{{service}} didn't answer",
 			retry: "Try again",
+			denied: "{{title}} \u00b7 not allowed",
+			expired: "{{title}} \u00b7 no answer from you",
 			result: "Result",
 			error: "Error",
 		},

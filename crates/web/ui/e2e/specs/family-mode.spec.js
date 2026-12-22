@@ -422,6 +422,43 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(page.locator("#chatInput")).toBeFocused();
 		await expect(page.locator("#messages .exec-card")).toHaveCount(0);
 	});
+
+	for (const [state, message, en, fr] of [
+		["denied", "the user refused this call to", "Photos search \u00b7 not allowed", "Photos search \u00b7 refus\u00e9"],
+		[
+			"expired",
+			"nobody answered the approval request for",
+			"Photos search \u00b7 no answer from you",
+			"Photos search \u00b7 sans r\u00e9ponse de votre part",
+		],
+	]) {
+		for (const [lang, text] of [
+			["en", en],
+			["fr", fr],
+		]) {
+			test(`a ${state} approval is not shown as a service failure (${lang})`, async ({ page }) => {
+				await page.addInitScript((value) => localStorage.setItem("moltis-locale", value), lang);
+				await page.goto("/chats/main");
+				await waitForWsConnected(page);
+				await expectRpcOk(page, "chat.clear", {});
+				const id = `e2e-${state}-${lang}`;
+				await expectRpcOk(page, "system-event", toolEvent("tool_call_start", id, { arguments: toolArgs }));
+				await expectRpcOk(
+					page,
+					"system-event",
+					toolEvent("tool_call_end", id, {
+						success: false,
+						error: { detail: `${message} mcp__visum__photos_search; it did not run` },
+					}),
+				);
+				const line = page.locator(`#tool-e2e-run-${id}`);
+				await expect(line.locator(".family-tool-label")).toHaveText(text);
+				await expect(line.locator(`svg.family-tool-icon-${state}`)).toBeVisible();
+				await expect(line.locator(".family-tool-retry")).toHaveCount(0);
+				await expect(line.locator(".family-tool-icon-err")).toHaveCount(0);
+			});
+		}
+	}
 });
 
 test.describe("Family chat list and phone layout", () => {

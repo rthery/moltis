@@ -94,13 +94,26 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 	return node;
 }
 
-function setIcon(line: HTMLElement, state: "running" | "ok" | "err"): void {
+/** How the approval ended when the call did not run. */
+type Unapproved = "denied" | "expired";
+
+/** Matches the whole error of `McpApprovalGate`, so a server's own error text cannot pass for it. */
+function unapproved(toolName: string, error: string | null | undefined): Unapproved | null {
+	if (error === `the user refused this call to ${toolName}; it did not run`) return "denied";
+	if (error === `nobody answered the approval request for ${toolName}; it did not run`) return "expired";
+	return null;
+}
+
+const ICON_USE = { ok: "fg-check", denied: "fg-ban", expired: "fg-clock" } as const;
+
+function setIcon(line: HTMLElement, state: "running" | "ok" | "err" | Unapproved): void {
 	line.querySelector(".family-tool-icon")?.remove();
 	let icon: Element;
-	if (state === "ok" && document.getElementById("fg-check")) {
+	const symbol = state === "running" || state === "err" ? null : ICON_USE[state];
+	if (symbol && document.getElementById(symbol)) {
 		const svg = document.createElementNS(SVG_NS, "svg");
 		const use = document.createElementNS(SVG_NS, "use");
-		use.setAttribute("href", "#fg-check");
+		use.setAttribute("href", `#${symbol}`);
 		svg.appendChild(use);
 		icon = svg;
 	} else {
@@ -169,6 +182,16 @@ function refillComposer(from: HTMLElement): void {
 	input.focus();
 }
 
+function showResult(wrap: HTMLElement, label: HTMLElement, details: HTMLElement, title: string, result: unknown): void {
+	rememberFamilyPhotos(wrap, result);
+	const count = resultCount(result);
+	if (count === null) label.textContent = t("chat:family.tool.done", { title });
+	else if (count === 1) label.textContent = t("chat:family.tool.resultsOne", { title });
+	else label.textContent = t("chat:family.tool.results", { title, count });
+	const summary = truncate(asText(result), RESULT_MAX);
+	if (summary) detailRow(details, t("chat:family.tool.result"), summary);
+}
+
 /** Turns a running line into its done or failed state. */
 export function completeFamilyToolLine(
 	wrap: HTMLElement,
@@ -182,17 +205,18 @@ export function completeFamilyToolLine(
 	const label = wrap.querySelector<HTMLElement>(".family-tool-label");
 	const details = wrap.querySelector<HTMLElement>(".family-tool-details");
 	if (!(line && label && details)) return;
+	const title = wrap.dataset.title || toolTitle(call);
+	const refusal = success ? null : unapproved(`mcp__${call.server}__${call.tool}`, error);
+	if (refusal) {
+		wrap.dataset.state = refusal;
+		setIcon(line, refusal);
+		label.textContent = t(`chat:family.tool.${refusal}`, { title });
+		return;
+	}
 	wrap.dataset.state = success ? "ok" : "err";
 	setIcon(line, success ? "ok" : "err");
-	const title = wrap.dataset.title || toolTitle(call);
 	if (success) {
-		rememberFamilyPhotos(wrap, result);
-		const count = resultCount(result);
-		if (count === null) label.textContent = t("chat:family.tool.done", { title });
-		else if (count === 1) label.textContent = t("chat:family.tool.resultsOne", { title });
-		else label.textContent = t("chat:family.tool.results", { title, count });
-		const summary = truncate(asText(result), RESULT_MAX);
-		if (summary) detailRow(details, t("chat:family.tool.result"), summary);
+		showResult(wrap, label, details, title, result);
 		return;
 	}
 	label.textContent = t("chat:family.tool.failed", { service: serviceLabel(call.server) });
