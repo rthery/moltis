@@ -188,17 +188,12 @@ Write for speech, not for reading:\n\
 - Keep responses concise — two to three short paragraphs at most.\n\
 - Use complete sentences and natural transitions between ideas.\n";
 
-/// Suffix appended to the system prompt for a turn of a live voice conversation.
-pub const CONVERSATION_REPLY_SUFFIX: &str = "\n\n\
-## Voice Conversation Mode\n\n\
-The user is talking with you out loud. Their words come from speech recognition and may \
-contain small mistakes. Your answer is read aloud while you write it.\n\n\
-- Answer in the language the user just spoke.\n\
-- Keep it short: one to three spoken sentences. Give more only when asked for it.\n\
-- Start with the answer itself, in a short first sentence.\n\
-- Plain sentences only: no Markdown, lists, headings, code, links, emojis or symbols.\n\
-- Write numbers, dates and units the way they are said.\n\
-- If you did not understand, ask one short question.\n";
+/// Goes next to a message spoken in a live voice conversation.
+pub const CONVERSATION_NOTE: &str = "\
+[The user is talking with you out loud, through speech recognition that can mishear. \
+Your answer is read aloud: start with the answer itself, in one to three spoken sentences. \
+Plain sentences only, without Markdown, lists, links or emojis, and numbers the way they are said. \
+If you did not understand, ask one short question.]";
 
 /// Maximum number of characters from each workspace file (`AGENTS.md`, `TOOLS.md`) injected into the prompt.
 pub const DEFAULT_WORKSPACE_FILE_MAX_CHARS: usize = 32_000;

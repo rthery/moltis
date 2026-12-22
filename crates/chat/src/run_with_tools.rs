@@ -49,7 +49,7 @@ use crate::{
     },
     chat_error::parse_chat_error,
     memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools},
-    message::apply_voice_reply_suffix,
+    message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
     prompt::{
         apply_runtime_tool_filters, build_policy_context, build_tool_context,
@@ -178,12 +178,11 @@ pub(crate) async fn run_with_tools(
     }
 
     // ── Memory prefetch ────────────────────────────────────────────────
-    // Before building the system prompt, query long-term memory with the
-    // user's message and inject relevant results as `<recalled_context>`.
-    let mut memory_text_with_prefetch: Option<String> = None;
-    // A spoken turn keeps the prompt stable: a local model answers from its cache.
-    let prefetch = desired_reply_medium != ReplyMedium::Conversation;
-    if private_context && prefetch && persona.config.memory.enable_prefetch {
+    // Query long-term memory with the user's message and put relevant results
+    // next to that message as `<recalled_context>`: in the system prompt they
+    // would change it every turn and lose a local model's cache.
+    let mut recalled_context: Option<String> = None;
+    if private_context && persona.config.memory.enable_prefetch {
         let query_text = match user_content {
             UserContent::Text(t) => Some(t.as_str()),
             UserContent::Multimodal(parts) => parts.iter().find_map(|p| match p {
@@ -202,17 +201,7 @@ pub(crate) async fn run_with_tools(
             let limit = persona.config.memory.prefetch_limit.clamp(1, 10);
             match manager.search(query, limit).await {
                 Ok(results) if !results.is_empty() => {
-                    let recalled = format_recalled_context(&results);
-                    let mut combined = persona
-                        .memory_text
-                        .as_deref()
-                        .unwrap_or_default()
-                        .to_string();
-                    if !combined.is_empty() {
-                        combined.push_str("\n\n");
-                    }
-                    combined.push_str(&recalled);
-                    memory_text_with_prefetch = Some(combined);
+                    recalled_context = Some(format_recalled_context(&results));
                     #[cfg(feature = "metrics")]
                     record_prefetch_metric("hit", prefetch_start);
                     info!(
@@ -234,11 +223,7 @@ pub(crate) async fn run_with_tools(
         }
     }
     let effective_memory_text = private_context
-        .then(|| {
-            memory_text_with_prefetch
-                .as_deref()
-                .or(persona.memory_text.as_deref())
-        })
+        .then_some(persona.memory_text.as_deref())
         .flatten();
 
     let project_context = private_context.then_some(project_context).flatten();
@@ -1008,6 +993,10 @@ pub(crate) async fn run_with_tools(
         prompt_runtime_context,
     )
     .unwrap_or_else(|| user_content.clone());
+    let effective_user_content = prepend_turn_notes(effective_user_content, &[
+        recalled_context.as_deref(),
+        conversation_note(desired_reply_medium),
+    ]);
 
     // Inject session key and accept-language into tool call params so tools can
     // resolve per-session state and forward the user's locale to web requests.

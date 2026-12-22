@@ -35,7 +35,7 @@ use crate::{
         send_retry_status_to_channels,
     },
     chat_error::parse_chat_error,
-    message::apply_voice_reply_suffix,
+    message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
     prompt::prompt_build_limits_from_config,
     runtime::ChatRuntime,
@@ -231,6 +231,9 @@ pub(crate) async fn run_streaming(
         prompt_runtime_context,
     )
     .unwrap_or_else(|| user_content.clone());
+    let effective_user_content = prepend_turn_notes(effective_user_content, &[conversation_note(
+        desired_reply_medium,
+    )]);
 
     let mut messages: Vec<ChatMessage> = Vec::new();
     messages.push(ChatMessage::system(system_prompt));

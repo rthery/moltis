@@ -21,6 +21,7 @@ import { SessionHeader } from "../components/SessionHeader";
 import { mountFamilyChatHeader } from "../family-chats";
 import { mountFamilyComposerHint } from "../family-shell";
 import { mountFamilyVoice, unmountFamilyVoice } from "../family-voice";
+import { warmOnOpen } from "../family-warm";
 import * as gon from "../gon";
 import { formatTokens, sendRpc } from "../helpers";
 import { initMediaDrop, teardownMediaDrop } from "../media-drop";
@@ -886,6 +887,7 @@ const chatPageHTML =
 import { updateCommandInputUI } from "../chat-ui";
 
 let chatScrollHandler: (() => void) | null = null;
+let stopWarming: (() => void) | null = null;
 
 registerPrefix(
 	routes.chats!,
@@ -934,6 +936,7 @@ registerPrefix(
 
 		if (gon.familyMode()) {
 			mountFamilyVoice();
+			stopWarming = warmOnOpen();
 		} else {
 			initVoiceInput(S.$("micBtn") as HTMLButtonElement | null);
 			initVadButton(S.$("vadBtn") as HTMLButtonElement | null);
@@ -948,6 +951,8 @@ registerPrefix(
 		}
 		S.chatMsgBox?.removeEventListener("copy", handleChatCopy);
 		unmountFamilyVoice();
+		stopWarming?.();
+		stopWarming = null;
 		teardownVoiceInput();
 		teardownMediaDrop();
 		unbindReasoningToggle();

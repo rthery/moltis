@@ -559,8 +559,12 @@ pub(crate) async fn build_prompt_runtime_context(
 
 /// Family mode: the browser locale pulls small models to French, so it stays out of
 /// the prompt, and without a chosen language the message's language leads.
-fn apply_family_language(host: &mut PromptHostRuntimeContext, language_chosen: bool) {
+/// The chat and the address go too: every chat then shares one system prompt, which
+/// a local model reads once (PEN-290).
+fn apply_family_context(host: &mut PromptHostRuntimeContext, language_chosen: bool) {
     host.accept_language = None;
+    host.session_key = None;
+    host.remote_ip = None;
     host.follow_message_language = !language_chosen;
 }
 
@@ -572,13 +576,13 @@ pub(crate) fn apply_request_runtime_context(host: &mut PromptHostRuntimeContext,
     host.spoken_language = params
         .get("_spoken_language")
         .and_then(|v| moltis_config::AnswerLanguage::deserialize(v).ok());
-    if moltis_auth::front_door::enabled() {
-        apply_family_language(host, moltis_config::load_answer_language().is_some());
-    }
     host.remote_ip = params
         .get("_remote_ip")
         .and_then(|v| v.as_str())
         .map(String::from);
+    if moltis_auth::front_door::enabled() {
+        apply_family_context(host, moltis_config::load_answer_language().is_some());
+    }
 
     // Extract sender_id from channel metadata (set by channel handlers).
     if host.channel_sender_id.is_none() {
@@ -920,9 +924,11 @@ mod tests {
             let mut host = PromptHostRuntimeContext {
                 time: Some("2026-12-21 22:30:00 CET".into()),
                 accept_language: Some("fr-FR,fr;q=0.9".into()),
+                session_key: Some("session:one-chat".into()),
+                remote_ip: Some("203.0.113.10".into()),
                 ..Default::default()
             };
-            apply_family_language(&mut host, chosen.is_some());
+            apply_family_context(&mut host, chosen.is_some());
             let runtime = PromptRuntimeContext {
                 host,
                 sandbox: None,
@@ -949,7 +955,9 @@ mod tests {
             .prompt;
             let preamble =
                 moltis_agents::prompt::runtime_datetime_message(Some(&runtime)).unwrap_or_default();
-            assert!(!system.contains("accept_language"));
+            for varying in ["accept_language", "one-chat", "203.0.113.10"] {
+                assert!(!system.contains(varying), "{varying} should stay out");
+            }
             assert_eq!(system.contains("Always reply in French"), fixed);
             assert_eq!(
                 preamble.contains("same language as the user's latest message"),
@@ -961,7 +969,7 @@ mod tests {
                 &mut spoken.host,
                 &serde_json::json!({ "_spoken_language": "fr" }),
             );
-            apply_family_language(&mut spoken.host, chosen.is_some());
+            apply_family_context(&mut spoken.host, chosen.is_some());
             let preamble =
                 moltis_agents::prompt::runtime_datetime_message(Some(&spoken)).unwrap_or_default();
             assert_eq!(

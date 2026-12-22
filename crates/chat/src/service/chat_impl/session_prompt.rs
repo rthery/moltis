@@ -4,17 +4,14 @@ use {
     futures::StreamExt,
     moltis_agents::{
         ChatMessage,
-        model::{LlmProvider, StreamEvent, values_to_chat_messages_with_tool_result_limit},
+        model::{LlmProvider, StreamEvent},
         prompt::PromptBuildOutput,
         tool_registry::ToolRegistry,
     },
     moltis_config::ToolRegistryMode,
 };
 
-use {
-    super::*,
-    crate::{memory_tools::install_agent_scoped_memory_tools, message::apply_voice_reply_suffix},
-};
+use {super::*, crate::memory_tools::install_agent_scoped_memory_tools};
 
 /// Past this, the user has long asked their question.
 const WARM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -180,30 +177,24 @@ impl LiveChatService {
         })
     }
 
-    /// Has the model read the prompt of the next spoken turn, so a local server answers it from its cache.
+    /// Has the model read the system prompt and tools, so a local server answers the next turn from its cache.
     pub(super) async fn warm_impl(&self, params: Value) -> ServiceResult {
         let session_key = self.resolve_session_key_from_params(&params).await;
         let SessionPrompt {
             provider,
-            history,
-            persona,
             registry,
             prompt_build,
+            ..
         } = self.session_prompt(&session_key, &params).await?;
         let schemas = match effective_tool_mode(&*provider) {
             ToolMode::Native => registry.list_schemas(),
             _ => Vec::new(),
         };
-        let mut messages = Vec::with_capacity(2 + history.len());
-        messages.push(ChatMessage::system(apply_voice_reply_suffix(
-            prompt_build.prompt,
-            ReplyMedium::Conversation,
-        )));
-        messages.extend(values_to_chat_messages_with_tool_result_limit(
-            &history,
-            persona.config.tools.max_tool_result_bytes,
-        ));
-        messages.push(ChatMessage::user("."));
+        // No history: this prefix is the one every chat shares.
+        let messages = vec![
+            ChatMessage::system(prompt_build.prompt),
+            ChatMessage::user("."),
+        ];
 
         let mut stream = provider.stream_with_tools(messages, schemas);
         let read = tokio::time::timeout(WARM_TIMEOUT, async {

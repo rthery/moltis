@@ -9,7 +9,7 @@ use {
     moltis_agents::{
         ContentPart, UserContent,
         multimodal::parse_data_uri,
-        prompt::{CONVERSATION_REPLY_SUFFIX, VOICE_REPLY_SUFFIX},
+        prompt::{CONVERSATION_NOTE, VOICE_REPLY_SUFFIX},
     },
     moltis_sessions::{ContentBlock, MessageContent, UserDocument, store::SessionStore},
 };
@@ -264,9 +264,29 @@ pub(crate) fn apply_voice_reply_suffix(
     desired_reply_medium: ReplyMedium,
 ) -> String {
     match desired_reply_medium {
-        ReplyMedium::Text => system_prompt,
+        ReplyMedium::Text | ReplyMedium::Conversation => system_prompt,
         ReplyMedium::Voice => format!("{system_prompt}{VOICE_REPLY_SUFFIX}"),
-        ReplyMedium::Conversation => format!("{system_prompt}{CONVERSATION_REPLY_SUFFIX}"),
+    }
+}
+
+/// How to answer a spoken turn. It goes next to the message, so that text and
+/// spoken turns share one system prompt, and a local model's cache of it.
+pub(crate) fn conversation_note(desired_reply_medium: ReplyMedium) -> Option<&'static str> {
+    (desired_reply_medium == ReplyMedium::Conversation).then_some(CONVERSATION_NOTE)
+}
+
+pub(crate) fn prepend_turn_notes(content: UserContent, notes: &[Option<&str>]) -> UserContent {
+    let notes: Vec<&str> = notes.iter().flatten().copied().collect();
+    if notes.is_empty() {
+        return content;
+    }
+    let notes = notes.join("\n\n");
+    match content {
+        UserContent::Text(text) => UserContent::Text(format!("{notes}\n\n{text}")),
+        UserContent::Multimodal(mut parts) => {
+            parts.insert(0, ContentPart::Text(notes));
+            UserContent::Multimodal(parts)
+        },
     }
 }
 
@@ -376,14 +396,31 @@ mod tests {
 
     #[test]
     fn conversation_turn_asks_for_a_short_spoken_answer() {
-        let prompt = apply_voice_reply_suffix("base".into(), ReplyMedium::Conversation);
-        assert!(prompt.starts_with("base"));
-        assert!(prompt.contains("one to three spoken sentences"));
-        assert!(prompt.contains("language the user just spoke"));
-        assert_eq!(
-            apply_voice_reply_suffix("base".into(), ReplyMedium::Text),
-            "base"
-        );
+        let note = conversation_note(ReplyMedium::Conversation);
+        assert!(note.is_some_and(|n| n.contains("one to three spoken sentences")));
+        assert!(conversation_note(ReplyMedium::Text).is_none());
+        for medium in [ReplyMedium::Text, ReplyMedium::Conversation] {
+            assert_eq!(apply_voice_reply_suffix("base".into(), medium), "base");
+        }
+    }
+
+    #[test]
+    fn turn_notes_go_before_the_message() {
+        let text = || UserContent::Text("hello".into());
+        assert!(matches!(
+            prepend_turn_notes(text(), &[None, Some("a"), Some("b")]),
+            UserContent::Text(t) if t == "a\n\nb\n\nhello"
+        ));
+        assert!(matches!(
+            prepend_turn_notes(text(), &[None]),
+            UserContent::Text(t) if t == "hello"
+        ));
+        let parts = UserContent::Multimodal(vec![ContentPart::Text("hello".into())]);
+        assert!(matches!(
+            prepend_turn_notes(parts, &[Some("a")]),
+            UserContent::Multimodal(p)
+                if matches!(p.as_slice(), [ContentPart::Text(a), ContentPart::Text(b)] if a == "a" && b == "hello")
+        ));
     }
 
     #[tokio::test]

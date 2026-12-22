@@ -117,9 +117,9 @@ test.describe("Family voice conversation", () => {
 		expect(said.at(-1)).toBe("À Lyon, il pleuvra.");
 		expect(said.join(" ")).not.toMatch(/https?:|\*|`|rm -rf/);
 		const turn = server.log.chats.find((chat) => chat.user.includes(FIRST));
-		expect(turn.system).toContain("Voice Conversation Mode");
+		expect(turn.user).toContain("talking with you out loud");
 		expect(turn.user).toContain("The user just spoke French. Reply in French.");
-		// Opening the conversation had the model read this same prompt already.
+		// Opening the page had the model read this same prompt already.
 		expect(server.log.chats[0].user).toBe(".");
 		expect(server.log.chats[0].prompt).toBe(turn.prompt);
 		expect(await page.evaluate(() => window.voiceConstraints.audio.echoCancellation)).toBe(true);
@@ -131,6 +131,27 @@ test.describe("Family voice conversation", () => {
 		await expect(page.locator("#chatInput")).toBeVisible();
 		await expect(talk(page)).toBeFocused();
 		expect(await trackStates(page)).toEqual(["ended"]);
+		expect(errors).toEqual([]);
+	});
+
+	test("opening a chat warms the prompt every chat shares, once", async ({ page }) => {
+		const errors = watchPageErrors(page);
+		server = await startFakeVoiceServer(PORT, { heard: [], answer });
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expect.poll(() => server.log.chats.map((chat) => chat.user)).toEqual(["."]);
+
+		for (const text of ["Bonjour Lyon", "Encore Lyon"]) {
+			await createSession(page);
+			await page.locator("#chatInput").fill(text);
+			await page.locator("#chatInput").press("Enter");
+			await expect(page.locator("#messages .msg.assistant").last()).toContainText("À Lyon, il pleuvra.");
+		}
+		const [warm, ...later] = server.log.chats;
+		const turns = later.filter((chat) => chat.user.includes("The current user datetime"));
+		expect(turns).toHaveLength(2);
+		for (const turn of turns) expect(turn.prompt).toBe(warm.prompt);
+		expect(later.filter((chat) => chat.user === ".")).toHaveLength(0);
 		expect(errors).toEqual([]);
 	});
 

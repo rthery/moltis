@@ -2,12 +2,12 @@
 
 import { onEvent } from "./events";
 import { familyIconEl } from "./family-chats";
+import { warmPrompt } from "./family-warm";
 import { familyMode, get } from "./gon";
 import { sendRpc } from "./helpers";
 import { locale, t } from "./i18n";
 import { sendSpokenTurn } from "./pages/chat/chat-send";
 import * as S from "./state";
-import { modelStore } from "./stores/model-store";
 import { sessionStore } from "./stores/session-store";
 import type { ApprovalPayload, ChatPayload } from "./types/ws-events";
 import { Capture } from "./voice/capture";
@@ -266,8 +266,7 @@ class VoiceSession {
 		const silence = encodeWav(new Float32Array(SPEECH_RATE / 2), SPEECH_RATE);
 		const load = () =>
 			Promise.all([transcribe(this.sessionKey, silence), synthesize("OK.", "fr"), synthesize("OK.", "en")]);
-		const model = modelStore.effectiveModelId.value;
-		if (model) sendRpc("chat.warm", { sessionKey: this.sessionKey, model }, SPEECH_TIMEOUT_MS);
+		warmPrompt(this.sessionKey);
 		load()
 			.catch(load)
 			.catch((error) => this.fail("speech", error));
