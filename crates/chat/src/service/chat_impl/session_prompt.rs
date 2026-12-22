@@ -5,7 +5,7 @@ use {
     moltis_agents::{
         ChatMessage,
         model::{LlmProvider, StreamEvent},
-        prompt::PromptBuildOutput,
+        prompt::{PromptBuildOutput, calendar_opening},
         tool_registry::ToolRegistry,
     },
     moltis_config::ToolRegistryMode,
@@ -22,6 +22,8 @@ pub(super) struct SessionPrompt {
     pub persona: PromptPersona,
     pub registry: ToolRegistry,
     pub prompt_build: PromptBuildOutput,
+    /// How the next user message starts, when it carries the calendar.
+    pub opening: Option<String>,
 }
 
 impl LiveChatService {
@@ -174,16 +176,18 @@ impl LiveChatService {
             persona,
             registry,
             prompt_build,
+            opening: calendar_opening(Some(&runtime_context)),
         })
     }
 
-    /// Has the model read the system prompt and tools, so a local server answers the next turn from its cache.
+    /// Has the model read the system prompt, tools and calendar, so a local server answers the next turn from its cache.
     pub(super) async fn warm_impl(&self, params: Value) -> ServiceResult {
         let session_key = self.resolve_session_key_from_params(&params).await;
         let SessionPrompt {
             provider,
             registry,
             prompt_build,
+            opening,
             ..
         } = self.session_prompt(&session_key, &params).await?;
         let schemas = match effective_tool_mode(&*provider) {
@@ -193,7 +197,7 @@ impl LiveChatService {
         // No history: this prefix is the one every chat shares.
         let messages = vec![
             ChatMessage::system(prompt_build.prompt),
-            ChatMessage::user("."),
+            ChatMessage::user(format!("{}.", opening.unwrap_or_default())),
         ];
 
         let mut stream = provider.stream_with_tools(messages, schemas);

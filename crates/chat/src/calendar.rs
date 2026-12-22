@@ -12,6 +12,9 @@ const SEASONS: [(&str, (u32, u32), (u32, u32)); 4] = [
     ("winter", (12, 21), (3, 19)),
 ];
 
+/// Reaches the same weekday next week.
+const COMING_DAYS: usize = 7;
+
 /// The calendar block for `today`, in English (the model answers in the user's
 /// language either way).
 #[must_use]
@@ -28,6 +31,14 @@ pub fn calendar_block(today: NaiveDate) -> String {
         d(today)
     );
     let _ = write!(out, "\n- yesterday: {}", d(today - Duration::days(1)));
+    out.push_str("\n- coming days:");
+    for (i, day) in today.iter_days().skip(1).take(COMING_DAYS).enumerate() {
+        let sep = match i {
+            0 => " tomorrow",
+            _ => ",",
+        };
+        let _ = write!(out, "{sep} {} {}", day.format("%A"), d(day));
+    }
     let week_start = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
     let _ = write!(
         out,
@@ -158,6 +169,19 @@ mod tests {
         );
         assert!(
             block.contains("last year: 2025-01-01 to 2025-12-31"),
+            "{block}"
+        );
+    }
+
+    #[test]
+    fn coming_days_carry_their_weekday() {
+        let block = calendar_block(ymd(2026, 12, 28));
+        assert!(
+            block.contains(
+                "- coming days: tomorrow Tuesday 2026-12-29, Wednesday 2026-12-30, \
+                 Thursday 2026-12-31, Friday 2027-01-01, Saturday 2027-01-02, \
+                 Sunday 2027-01-03, Monday 2027-01-04\n"
+            ),
             "{block}"
         );
     }

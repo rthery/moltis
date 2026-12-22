@@ -60,6 +60,9 @@ base_url = "http://127.0.0.1:${MOLTIS_E2E_SPEECH_PORT}/v1"
 api_key = "e2e"
 models = ["e2e-voice"]
 
+[chat]
+date_calendar = true
+
 [voice.stt]
 provider = "whisper-local"
 

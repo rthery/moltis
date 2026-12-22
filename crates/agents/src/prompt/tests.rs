@@ -7,7 +7,7 @@ use {
             ModelFamily, PromptBuildLimits, PromptHostRuntimeContext, PromptRuntimeContext,
             PromptSandboxRuntimeContext, build_system_prompt, build_system_prompt_minimal_runtime,
             build_system_prompt_with_session_runtime,
-            build_system_prompt_with_session_runtime_details,
+            build_system_prompt_with_session_runtime_details, calendar_opening,
             formatting::{
                 format_compact_tool_schema, format_moltis_runtime_line, tool_call_guidance,
             },
@@ -1091,7 +1091,7 @@ fn test_runtime_datetime_message_returns_time_when_present() {
 }
 
 #[test]
-fn test_runtime_datetime_message_appends_the_calendar() {
+fn test_runtime_datetime_message_starts_with_the_calendar() {
     let runtime = PromptRuntimeContext {
         host: PromptHostRuntimeContext {
             today: Some("2026-12-21".into()),
@@ -1107,9 +1107,17 @@ fn test_runtime_datetime_message_appends_the_calendar() {
     assert_eq!(
         msg.as_deref(),
         Some(
-            "The current user date is 2026-12-21.\nCalendar: last summer 2026-06-21 to 2026-09-22"
+            "Calendar: last summer 2026-06-21 to 2026-09-22\nThe current user date is 2026-12-21."
         )
     );
+
+    let opening = calendar_opening(Some(&runtime)).unwrap();
+    let content = UserContent::Text("hello".into());
+    assert!(matches!(
+        prepend_datetime_to_user_content(&content, Some(&runtime)),
+        Some(UserContent::Text(t)) if t.starts_with(&opening) && t.ends_with("hello")
+    ));
+    assert!(calendar_opening(None).is_none());
 }
 
 #[test]

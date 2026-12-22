@@ -226,14 +226,14 @@ pub(crate) async fn run_streaming(
     // it stays positionally stable, preserving KV cache prefix matching for
     // local LLMs (llama.cpp, Ollama, LM Studio) and prompt-cache hits for
     // cloud providers.
-    let effective_user_content = moltis_agents::prompt::prepend_datetime_to_user_content(
-        user_content,
-        prompt_runtime_context,
-    )
-    .unwrap_or_else(|| user_content.clone());
-    let effective_user_content = prepend_turn_notes(effective_user_content, &[conversation_note(
+    let noted_user_content = prepend_turn_notes(user_content.clone(), &[conversation_note(
         desired_reply_medium,
     )]);
+    let effective_user_content = moltis_agents::prompt::prepend_datetime_to_user_content(
+        &noted_user_content,
+        prompt_runtime_context,
+    )
+    .unwrap_or(noted_user_content);
 
     let mut messages: Vec<ChatMessage> = Vec::new();
     messages.push(ChatMessage::system(system_prompt));

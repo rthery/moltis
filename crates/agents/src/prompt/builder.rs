@@ -244,6 +244,14 @@ pub fn prepend_datetime_to_user_content(
     })
 }
 
+/// What [`prepend_datetime_to_user_content`] starts every message of a day with: the
+/// calendar, before the time that changes. A warm-up can have a local model read it.
+#[must_use]
+pub fn calendar_opening(runtime_context: Option<&PromptRuntimeContext>) -> Option<String> {
+    let calendar = runtime_context?.host.calendar.as_deref()?;
+    (!calendar.is_empty()).then(|| format!("[{calendar}\n"))
+}
+
 /// Build a short datetime string suitable for injection as a trailing system message.
 #[must_use]
 pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) -> Option<String> {
@@ -265,7 +273,7 @@ pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) 
             .map(|today| format!("The current user date is {today}."))?
     };
     let mut message = match runtime.host.calendar.as_deref() {
-        Some(calendar) if !calendar.is_empty() => format!("{message}\n{calendar}"),
+        Some(calendar) if !calendar.is_empty() => format!("{calendar}\n{message}"),
         _ => message,
     };
     if runtime.host.follow_message_language {

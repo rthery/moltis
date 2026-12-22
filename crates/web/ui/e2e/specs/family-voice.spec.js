@@ -42,6 +42,12 @@ function answer(user) {
 	return { deltas: [LONG, LONG.repeat(3), "```sh\nrm -rf\n```"] };
 }
 
+/** The part of the next message that the warm-up reads: the calendar. */
+function warmed(chat) {
+	expect(chat.user).toMatch(/^\[Calendar .* coming days: tomorrow [\s\S]*\n\.$/s);
+	return chat.user.slice(0, -1);
+}
+
 const panel = (page) => page.getByRole("region", { name: "Voice conversation" });
 const talk = (page) => page.getByRole("button", { name: "Talk", exact: true });
 
@@ -120,7 +126,7 @@ test.describe("Family voice conversation", () => {
 		expect(turn.user).toContain("talking with you out loud");
 		expect(turn.user).toContain("The user just spoke French. Reply in French.");
 		// Opening the page had the model read this same prompt already.
-		expect(server.log.chats[0].user).toBe(".");
+		expect(turn.user.startsWith(warmed(server.log.chats[0]))).toBe(true);
 		expect(server.log.chats[0].prompt).toBe(turn.prompt);
 		expect(await page.evaluate(() => window.voiceConstraints.audio.echoCancellation)).toBe(true);
 		await expect(page.locator("#messages audio")).toHaveCount(0);
@@ -139,7 +145,7 @@ test.describe("Family voice conversation", () => {
 		server = await startFakeVoiceServer(PORT, { heard: [], answer });
 		await page.goto("/chats/main");
 		await waitForWsConnected(page);
-		await expect.poll(() => server.log.chats.map((chat) => chat.user)).toEqual(["."]);
+		await expect.poll(() => server.log.chats.map((chat) => chat.user)).toHaveLength(1);
 
 		for (const text of ["Bonjour Lyon", "Encore Lyon"]) {
 			await createSession(page);
@@ -150,8 +156,11 @@ test.describe("Family voice conversation", () => {
 		const [warm, ...later] = server.log.chats;
 		const turns = later.filter((chat) => chat.user.includes("The current user datetime"));
 		expect(turns).toHaveLength(2);
-		for (const turn of turns) expect(turn.prompt).toBe(warm.prompt);
-		expect(later.filter((chat) => chat.user === ".")).toHaveLength(0);
+		for (const turn of turns) {
+			expect(turn.prompt).toBe(warm.prompt);
+			expect(turn.user.startsWith(warmed(warm))).toBe(true);
+		}
+		expect(later.filter((chat) => chat.user === warm.user)).toHaveLength(0);
 		expect(errors).toEqual([]);
 	});
 
