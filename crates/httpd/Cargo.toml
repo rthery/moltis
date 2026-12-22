@@ -66,6 +66,9 @@ uuid                  = { workspace = true }
 webauthn-rs           = { features = ["danger-allow-state-serialisation"], workspace = true }
 webbrowser            = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { features = ["stdio"], workspace = true }
+
 [features]
 cloudflare-tunnel = []
 connectors = ["moltis-gateway/connectors"]

@@ -56,6 +56,7 @@ mod gateway;
 mod handlers;
 mod heartbeat_sync;
 mod launch;
+mod listener;
 mod middleware;
 #[cfg(feature = "netbird")]
 mod netbird;

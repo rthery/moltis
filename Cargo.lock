@@ -8148,6 +8148,7 @@ dependencies = [
  "ngrok",
  "rand 0.10.4",
  "reqwest 0.13.2",
+ "rustix 1.1.6",
  "rustls",
  "secrecy 0.8.0",
  "serde",

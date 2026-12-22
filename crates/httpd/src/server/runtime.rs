@@ -1288,7 +1288,7 @@ pub async fn start_gateway(
         // Run HTTPS server with automatic HTTP-to-HTTPS redirect on the same port.
         // Plain HTTP requests to this port get a 301 redirect instead of a TLS error.
         let tls_cfg = rustls_config.expect("rustls config must be set when TLS is active");
-        let tcp_listener = tokio::net::TcpListener::bind(addr).await?;
+        let tcp_listener = listener::listener(addr).await?;
         launch::spawn_after_listen(after_listen);
         moltis_gateway::server::start_openclaw_background_tasks(banner.data_dir.clone());
         moltis_gateway::server::start_browser_warmup_after_listener(
@@ -1302,7 +1302,7 @@ pub async fn start_gateway(
     }
 
     // Plain HTTP server (existing behavior, or TLS feature disabled).
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let listener = listener::listener(addr).await?;
     launch::spawn_after_listen(after_listen);
     moltis_gateway::server::start_openclaw_background_tasks(banner.data_dir.clone());
     moltis_gateway::server::start_browser_warmup_after_listener(
