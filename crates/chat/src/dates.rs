@@ -83,6 +83,7 @@ fn at_minute(
     context
 }
 
+#[allow(clippy::unwrap_used)]
 #[cfg(test)]
 mod tests {
     use {super::*, moltis_agents::prompt::PromptHostRuntimeContext};

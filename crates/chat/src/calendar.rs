@@ -110,6 +110,7 @@ pub fn calendar_block(today: NaiveDate) -> String {
 pub fn named_dates(message: &str, today: NaiveDate) -> Option<String> {
     let named = [
         named_days(message, today),
+        named_month_day(message, today),
         named_seasons(message, today),
         named_years(message, today),
     ];
@@ -148,6 +149,92 @@ fn named_days(message: &str, today: NaiveDate) -> Option<String> {
         }
     }
     (!out.is_empty()).then(|| out.join("\n"))
+}
+
+/// A day and month without its year ("6 janvier", "January 6"). The weekday settles the year;
+/// otherwise the last and the next one are given, for a photo or for an event.
+fn named_month_day(message: &str, today: NaiveDate) -> Option<String> {
+    /// French, French without accents, English.
+    const MONTHS: [[&str; 3]; 12] = [
+        ["janvier", "janvier", "january"],
+        ["février", "fevrier", "february"],
+        ["mars", "mars", "march"],
+        ["avril", "avril", "april"],
+        ["mai", "mai", "may"],
+        ["juin", "juin", "june"],
+        ["juillet", "juillet", "july"],
+        ["août", "aout", "august"],
+        ["septembre", "septembre", "september"],
+        ["octobre", "octobre", "october"],
+        ["novembre", "novembre", "november"],
+        ["décembre", "decembre", "december"],
+    ];
+    const WEEKDAYS: [[&str; 2]; 7] = [
+        ["lundi", "monday"],
+        ["mardi", "tuesday"],
+        ["mercredi", "wednesday"],
+        ["jeudi", "thursday"],
+        ["vendredi", "friday"],
+        ["samedi", "saturday"],
+        ["dimanche", "sunday"],
+    ];
+    let month = |word: &str| -> Option<u32> {
+        (1..)
+            .zip(MONTHS)
+            .find_map(|(n, names)| names.contains(&word).then_some(n))
+    };
+    // Only English puts the month first: "en janvier 5 photos" names no day.
+    let english = |word: &str| MONTHS.iter().any(|names| names[2] == word);
+    let day = |word: &str| -> Option<u32> {
+        let digits = word.trim_end_matches(|c: char| c.is_alphabetic());
+        let suffix = &word[digits.len()..];
+        ["", "er", "st", "nd", "rd", "th"]
+            .contains(&suffix)
+            .then(|| digits.parse().ok())
+            .flatten()
+            .filter(|day| (1..=31).contains(day))
+    };
+    let message = message.to_lowercase();
+    let words: Vec<&str> = message
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let (at, day, month) = words.windows(2).enumerate().find_map(|(at, w)| {
+        let (day, month) = day(w[0]).zip(month(w[1])).or_else(|| {
+            let month = month(w[0]).filter(|_| english(w[0]))?;
+            Some((day(w[1])?, month))
+        })?;
+        Some((at, day, month))
+    })?;
+    if words
+        .get(at + 2)
+        .is_some_and(|word| word.len() == 4 && word.parse::<u16>().is_ok())
+    {
+        return None;
+    }
+    let said = words[at..at + 2].join(" ");
+    let on = |year| NaiveDate::from_ymd_opt(year, month, day);
+    let weekday = at.checked_sub(1).and_then(|before| {
+        WEEKDAYS
+            .iter()
+            .position(|names| names.contains(&words[before]))
+    });
+    if let Some(weekday) = weekday {
+        let date = [0, 1, -1]
+            .iter()
+            .filter_map(|years| on(today.year() + years))
+            .find(|date| date.weekday().num_days_from_monday() as usize == weekday)?;
+        return Some(format!("[{said}: {} {date}]", date.format("%A")));
+    }
+    let (last, next) = match on(today.year())? {
+        date if date == today => return Some(format!("[{said}: today]")),
+        date if date < today => (date, on(today.year() + 1)?),
+        date => (on(today.year() - 1)?, date),
+    };
+    Some(format!(
+        "[{said}: past {last}, coming {} {next}]",
+        next.format("%A")
+    ))
 }
 
 fn next_week(today: NaiveDate) -> (NaiveDate, NaiveDate) {
@@ -385,6 +472,43 @@ mod tests {
         }
         assert_eq!(named("Bonjour"), None);
         assert_eq!(next_week(ymd(2026, 12, 27)).0, ymd(2026, 12, 28));
+    }
+
+    #[test]
+    fn a_day_without_its_year_comes_with_it() {
+        let named = |message| named_dates(message, ymd(2026, 12, 21));
+        for (message, dates) in [
+            (
+                "Un déjeuner le mercredi 6 janvier à 12 h 30",
+                "[6 janvier: Wednesday 2027-01-06]",
+            ),
+            (
+                "Lunch on Tuesday, January 6th",
+                "[january 6th: Tuesday 2026-01-06]",
+            ),
+            (
+                "Les photos du 14 juillet",
+                "[14 juillet: past 2026-07-14, coming Wednesday 2027-07-14]",
+            ),
+            (
+                "Le 1er janvier",
+                "[1er janvier: past 2026-01-01, coming Friday 2027-01-01]",
+            ),
+            ("Le 21 décembre", "[21 décembre: today]"),
+        ] {
+            assert_eq!(named(message).as_deref(), Some(dates), "{message}");
+        }
+        for message in [
+            "Le 6 janvier 2025",
+            "Le 31 février",
+            "Le 29 février",
+            "En janvier 5 photos",
+            "Lundi 6 mars 2023",
+            "99999999999999999999 mai",
+            "é 6é janvier",
+        ] {
+            assert_eq!(named(message), None, "{message}");
+        }
     }
 
     #[test]
