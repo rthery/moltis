@@ -999,18 +999,13 @@ pub(crate) async fn run_with_tools(
         Some(chat_history)
     };
 
-    let named_ranges = prompt_runtime_context
+    let named_dates = prompt_runtime_context
         .map(|context| &context.host)
         .filter(|host| host.calendar.is_some())
         .and_then(|host| {
             let today = today_in(chrono::Utc::now(), host.timezone.as_deref());
-            let text = remember::user_text(user_content)?;
-            Some([
-                crate::calendar::named_seasons(text, today),
-                crate::calendar::named_years(text, today),
-            ])
-        })
-        .unwrap_or_default();
+            crate::calendar::named_dates(remember::user_text(user_content)?, today)
+        });
 
     // Fold datetime into the user message content so the message array before
     // it stays positionally stable, preserving KV cache prefix matching for
@@ -1019,8 +1014,7 @@ pub(crate) async fn run_with_tools(
     let noted_user_content = prepend_turn_notes(user_content.clone(), &[
         recalled_context.as_deref(),
         conversation_note(desired_reply_medium),
-        named_ranges[0].as_deref(),
-        named_ranges[1].as_deref(),
+        named_dates.as_deref(),
     ]);
     let sent_at = chrono::Utc::now();
     let effective_user_content = date_message(

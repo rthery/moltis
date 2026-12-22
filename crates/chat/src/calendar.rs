@@ -42,8 +42,9 @@ pub fn calendar_block(today: NaiveDate) -> String {
     let week_start = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
     let _ = write!(
         out,
-        "\n- this week: {}; last week: {}",
+        "\n- this week: {}; next week: {}; last week: {}",
         range((week_start, week_start + Duration::days(6))),
+        range(next_week(today)),
         range((
             week_start - Duration::days(7),
             week_start - Duration::days(1)
@@ -73,8 +74,9 @@ pub fn calendar_block(today: NaiveDate) -> String {
     let prev_month_end = month_start - Duration::days(1);
     let _ = write!(
         out,
-        "\n- this month: {}; last month: {}",
+        "\n- this month: {}; next month: {}; last month: {}",
         range((month_start, last_of_month(today.year(), today.month()))),
+        range(next_month(today)),
         range((
             first_of_month(prev_month_end.year(), prev_month_end.month()),
             prev_month_end
@@ -102,11 +104,64 @@ pub fn calendar_block(today: NaiveDate) -> String {
     out
 }
 
-/// The seasons `message` names as past, in the user's words, each with its exact range.
-/// Next to the question, the model takes the right one; from the block alone it often
-/// takes the latest season instead.
+/// The dates `message` names, in the user's words, each with its exact range. Next to the
+/// question, the model takes the right one; from the block alone it often takes another.
 #[must_use]
-pub fn named_seasons(message: &str, today: NaiveDate) -> Option<String> {
+pub fn named_dates(message: &str, today: NaiveDate) -> Option<String> {
+    let named = [
+        named_days(message, today),
+        named_seasons(message, today),
+        named_years(message, today),
+    ];
+    let named: Vec<String> = named.into_iter().flatten().collect();
+    (!named.is_empty()).then(|| named.join("\n"))
+}
+
+/// Tomorrow, the day after, next week and next month.
+fn named_days(message: &str, today: NaiveDate) -> Option<String> {
+    let mut message = message.to_lowercase().replace('’', "'");
+    let day = |days| {
+        let date = today + Duration::days(days);
+        (date, date)
+    };
+    // Longer words first: "après-demain" holds "demain".
+    let names = [
+        ("après-demain", day(2)),
+        ("apres-demain", day(2)),
+        ("day after tomorrow", day(2)),
+        ("demain", day(1)),
+        ("tomorrow", day(1)),
+        ("semaine prochaine", next_week(today)),
+        ("next week", next_week(today)),
+        ("mois prochain", next_month(today)),
+        ("next month", next_month(today)),
+    ];
+    let mut out = Vec::new();
+    for (words, (from, to)) in names {
+        if message.contains(words) {
+            message = message.replace(words, "");
+            out.push(if from == to {
+                format!("[{words}: {} {from}]", from.format("%A"))
+            } else {
+                format!("[{words}: {from} to {to}]")
+            });
+        }
+    }
+    (!out.is_empty()).then(|| out.join("\n"))
+}
+
+fn next_week(today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let monday = today + Duration::days(7 - i64::from(today.weekday().num_days_from_monday()));
+    (monday, monday + Duration::days(6))
+}
+
+fn next_month(today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let first = last_of_month(today.year(), today.month()) + Duration::days(1);
+    (first, last_of_month(first.year(), first.month()))
+}
+
+/// The seasons `message` names as past.
+fn named_seasons(message: &str, today: NaiveDate) -> Option<String> {
     use std::fmt::Write as _;
     /// Words, then the season's place in [`SEASONS`].
     const NAMES: [(&str, usize); 10] = [
@@ -139,10 +194,8 @@ pub fn named_seasons(message: &str, today: NaiveDate) -> Option<String> {
 }
 
 /// The year `message` names by its distance ("il y a deux ans", "two years ago"), or the
-/// season or Christmas of that year, with its exact range. As for [`named_seasons`], the
-/// model otherwise often takes the latest one.
-#[must_use]
-pub fn named_years(message: &str, today: NaiveDate) -> Option<String> {
+/// season or Christmas of that year.
+fn named_years(message: &str, today: NaiveDate) -> Option<String> {
     /// Words, then the first and last day. Winter is left out: it belongs to two years.
     const TIMES: [(&[&str], &str, (u32, u32), (u32, u32)); 4] = [
         (
@@ -310,6 +363,28 @@ mod tests {
             )
         );
         assert_eq!(named("Les photos de l'été 2024"), None);
+    }
+
+    #[test]
+    fn coming_days_named_come_with_their_date() {
+        let named = |message| named_dates(message, ymd(2026, 12, 21));
+        for (message, dates) in [
+            ("J'ai quoi demain ?", "[demain: Tuesday 2026-12-22]"),
+            ("Et après-demain ?", "[après-demain: Wednesday 2026-12-23]"),
+            (
+                "What's on next week?",
+                "[next week: 2026-12-28 to 2027-01-03]",
+            ),
+            (
+                "Le mois prochain, comme l'été dernier",
+                "[mois prochain: 2027-01-01 to 2027-01-31]\n\
+                 [été dernier: 2026-06-21 to 2026-09-22]",
+            ),
+        ] {
+            assert_eq!(named(message).as_deref(), Some(dates), "{message}");
+        }
+        assert_eq!(named("Bonjour"), None);
+        assert_eq!(next_week(ymd(2026, 12, 27)).0, ymd(2026, 12, 28));
     }
 
     #[test]
