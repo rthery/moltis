@@ -20,6 +20,8 @@ pub struct PrivateChatGate {
     store: Arc<SessionStore>,
     metadata: Arc<SqliteSessionMetadata>,
     sessions: Arc<dyn SessionService>,
+    idle: Duration,
+    min_wait: Duration,
 }
 
 impl PrivateChatGate {
@@ -32,6 +34,8 @@ impl PrivateChatGate {
             store,
             metadata,
             sessions,
+            idle: IDLE,
+            min_wait: MIN_WAIT,
         }
     }
 }
@@ -49,22 +53,22 @@ impl McpPrivateGate for PrivateChatGate {
             bound.is_none_or(|entry| entry.channel_binding.is_none()),
             "private data cannot be read in a chat linked to a channel"
         );
-        let known = self.store.private_last_write(session_key).await.is_some();
-        // The row first: a crash in between then drops the chat at the next start.
-        self.metadata.make_private(session_key).await?;
-        self.store.make_private(session_key).await?;
-        if known {
-            return Ok(());
+        let mark = self.metadata.make_private(session_key);
+        let moved = self.store.make_private(session_key, mark).await;
+        // The chat may be private even when its files could not be deleted.
+        if self.store.claim_idle_watch(session_key).await {
+            self.metadata.announce(session_key);
+            info!(session = %session_key, "chat is now private");
+            tokio::spawn(end_when_idle(
+                Arc::clone(&self.store),
+                Arc::clone(&self.sessions),
+                session_key.to_owned(),
+                self.idle,
+                self.min_wait,
+            ));
         }
-        self.metadata.announce(session_key);
-        info!(session = %session_key, "chat is now private");
-        tokio::spawn(end_when_idle(
-            Arc::clone(&self.store),
-            Arc::clone(&self.sessions),
-            session_key.to_owned(),
-            IDLE,
-            MIN_WAIT,
-        ));
+        moved?;
+        self.metadata.flush_log().await?;
         Ok(())
     }
 }
@@ -258,6 +262,83 @@ mod tests {
         .await;
         assert!(private_chat::is_closed(key));
         assert!(s.metadata.get(key).await.is_none());
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &std::path::Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_chat_whose_files_stay_still_ends_when_idle() {
+        let mut s = setup().await;
+        s.gate.idle = Duration::from_millis(300);
+        s.gate.min_wait = Duration::from_millis(10);
+        let key = "session:gate-undeleted";
+        s.chat(key).await;
+        let file = s.store.history_path_for(key);
+        let dir = file.parent().unwrap();
+        set_mode(dir, 0o500);
+        assert!(s.gate.make_private(key).await.is_err());
+        set_mode(dir, 0o700);
+        assert!(private_chat::is_private(key));
+        assert_eq!(s.metadata.private_keys().await.unwrap(), [key]);
+
+        s.gate.make_private(key).await.unwrap();
+        assert!(!file.exists());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while s.metadata.get(key).await.is_some() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(private_chat::is_closed(key));
+        assert_eq!(s.leaks(), Vec::<std::path::PathBuf>::new());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_chat_that_cannot_be_read_stays_ordinary() {
+        let s = setup().await;
+        let state = SessionStateStore::new(s.pool.clone());
+        for (key, media) in [
+            ("session:gate-history", false),
+            ("session:gate-media", true),
+        ] {
+            s.chat(key).await;
+            s.store.save_media(key, "a.txt", b"marker").await.unwrap();
+            let file = if media {
+                s.store.media_path_for(key, "a.txt").unwrap()
+            } else {
+                s.store.history_path_for(key)
+            };
+            set_mode(&file, 0o000);
+            assert!(s.gate.make_private(key).await.is_err());
+            set_mode(&file, 0o600);
+
+            assert!(!private_chat::is_private(key));
+            let row = s.metadata.get(key).await.unwrap();
+            assert!(s.metadata.private_keys().await.unwrap().is_empty());
+            assert_eq!(row.label.as_deref(), Some("marker title"));
+            let message = json!({"role": "user", "content": "next"});
+            s.store.append(key, &message).await.unwrap();
+            forget_previous(&s.store, &s.metadata, &state).await;
+            assert_eq!(s.store.read(key).await.unwrap().len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chat_whose_row_cannot_be_marked_stays_ordinary() {
+        let s = setup().await;
+        let key = "session:gate-row";
+        s.chat(key).await;
+        s.pool.close().await;
+        assert!(s.gate.make_private(key).await.is_err());
+        assert!(!private_chat::is_private(key));
+        assert!(s.store.history_path_for(key).exists());
     }
 
     #[tokio::test]

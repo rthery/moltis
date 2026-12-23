@@ -27,6 +27,7 @@ struct PrivateChat {
     messages: Vec<serde_json::Value>,
     media: HashMap<String, Vec<u8>>,
     last_write: Instant,
+    idle_watch: bool,
 }
 
 /// Append-only JSONL session storage with file locking.
@@ -57,8 +58,17 @@ impl SessionStore {
         }
     }
 
-    /// Moves a chat's messages and media to memory and deletes its files.
-    pub async fn make_private(&self, key: &str) -> Result<()> {
+    /// Moves a chat's messages and media to memory and deletes its files. `mark` flags its
+    /// row, once the files are read and before anything else changes: when either fails,
+    /// the chat stays an ordinary one.
+    pub async fn make_private<E>(
+        &self,
+        key: &str,
+        mark: impl Future<Output = std::result::Result<(), E>>,
+    ) -> Result<()>
+    where
+        Error: From<E>,
+    {
         let mut private = self.private.write().await;
         if private_chat::is_closed(key) {
             return Err(Error::message("this private chat is closed"));
@@ -69,7 +79,9 @@ impl SessionStore {
                 messages: self.read_file(key).await?,
                 media: self.read_all_media(key).await?,
                 last_write: Instant::now(),
+                idle_watch: false,
             };
+            mark.await?;
             private.insert(key.to_owned(), chat);
         }
         private_chat::open(key);
@@ -81,6 +93,14 @@ impl SessionStore {
         let mut private = self.private.write().await;
         private_chat::close(key);
         private.remove(key);
+    }
+
+    /// True once per private chat, for the caller to start its idle timer.
+    pub async fn claim_idle_watch(&self, key: &str) -> bool {
+        let mut private = self.private.write().await;
+        private
+            .get_mut(key)
+            .is_some_and(|chat| !std::mem::replace(&mut chat.idle_watch, true))
     }
 
     /// When an open private chat last changed.
@@ -798,6 +818,10 @@ mod tests {
         found
     }
 
+    async fn marked() -> Result<()> {
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_private_chat_leaves_the_disk_and_ends_when_closed() {
         let (store, dir) = temp_store();
@@ -813,7 +837,7 @@ mod tests {
         store.save_media(key, "a.txt", b"marker-m").await.unwrap();
         assert!(!files_with(dir.path(), "marker").is_empty());
 
-        store.make_private(key).await.unwrap();
+        store.make_private(key, marked()).await.unwrap();
         store.append(key, &msg(2)).await.unwrap();
         store.save_media(key, "b.txt", b"marker-b").await.unwrap();
         assert_eq!(store.read(key).await.unwrap(), [msg(0), msg(1), msg(2)]);
@@ -831,7 +855,7 @@ mod tests {
         // A turn still running after the chat is gone.
         store.append(key, &msg(4)).await.unwrap();
         store.save_media(key, "c.txt", b"marker-c").await.unwrap();
-        assert!(store.make_private(key).await.is_err());
+        assert!(store.make_private(key, marked()).await.is_err());
         assert!(store.read(key).await.unwrap().is_empty());
         assert!(store.read_media(key, "a.txt").await.is_err());
         assert!(files_with(dir.path(), "marker").is_empty());

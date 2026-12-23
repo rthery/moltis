@@ -26,6 +26,8 @@ struct TtsConvertRequest<'a> {
     voice_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
+    #[serde(rename = "_session_key")]
+    session_key: &'a str,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,6 +76,7 @@ pub(crate) async fn generate_tts_audio(
         provider: session_override.as_ref().and_then(|o| o.provider.clone()),
         voice_id: session_override.as_ref().and_then(|o| o.voice_id.clone()),
         model: session_override.as_ref().and_then(|o| o.model.clone()),
+        session_key,
     };
 
     let request_value = serde_json::to_value(request)
@@ -126,6 +129,7 @@ pub(crate) async fn build_tts_payload(
         provider: resolved.as_ref().and_then(|o| o.provider.clone()),
         voice_id: resolved.as_ref().and_then(|o| o.voice_id.clone()),
         model: resolved.as_ref().and_then(|o| o.model.clone()),
+        session_key,
     };
 
     let tts_result = state

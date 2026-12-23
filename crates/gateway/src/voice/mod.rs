@@ -261,10 +261,54 @@ pub(crate) fn resolve_openai_whisper_base_url(cfg: &moltis_config::MoltisConfig)
         .or_else(|| resolve_openai_provider_base_url(cfg))
 }
 
+/// A speech server on this machine, the only kind a private chat may use.
+#[cfg(feature = "voice")]
+pub(crate) fn is_local_endpoint(endpoint: &str) -> bool {
+    match url::Url::parse(endpoint)
+        .ok()
+        .as_ref()
+        .and_then(url::Url::host)
+    {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+#[cfg(feature = "voice")]
+pub(crate) fn private_speech_refusal(
+    provider: impl std::fmt::Display,
+) -> crate::services::ServiceError {
+    crate::services::ServiceError::forbidden(format!(
+        "this chat holds private data, which the voice provider '{provider}' may not receive"
+    ))
+}
+
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[cfg(all(test, feature = "voice"))]
 mod tests {
     use {super::*, secrecy::ExposeSecret, tempfile::TempDir};
+
+    #[test]
+    fn only_loopback_is_a_local_endpoint() {
+        for url in [
+            "http://127.0.0.1:8770/v1",
+            "http://localhost:5002",
+            "http://[::1]:1",
+        ] {
+            assert!(is_local_endpoint(url), "{url}");
+        }
+        for url in [
+            "https://api.openai.com/v1",
+            "http://127.0.0.1@evil.example/",
+            "http://localhost.evil.example",
+            "http://192.168.1.4:8770",
+            "",
+        ] {
+            assert!(!is_local_endpoint(url), "{url}");
+        }
+    }
 
     struct VoiceConfigTestGuard {
         _lock: std::sync::MutexGuard<'static, ()>,

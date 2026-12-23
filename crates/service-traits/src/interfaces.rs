@@ -487,6 +487,7 @@ pub trait SttService: Send + Sync {
         provider: Option<&str>,
         language: Option<&str>,
         prompt: Option<&str>,
+        session_key: Option<&str>,
     ) -> ServiceResult;
 
     async fn set_provider(&self, params: Value) -> ServiceResult;
@@ -515,6 +516,7 @@ impl SttService for NoopSttService {
         _provider: Option<&str>,
         _language: Option<&str>,
         _prompt: Option<&str>,
+        _session_key: Option<&str>,
     ) -> ServiceResult {
         Err("STT not available".into())
     }

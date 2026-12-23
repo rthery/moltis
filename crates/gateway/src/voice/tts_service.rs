@@ -3,6 +3,7 @@
 use {
     async_trait::async_trait,
     base64::Engine,
+    moltis_common::private_chat,
     serde_json::{Value, json},
     tracing::{debug, info, warn},
 };
@@ -14,7 +15,10 @@ use moltis_voice::{
 
 use crate::services::{ServiceError, ServiceResult, TtsService};
 
-use super::{load_voice_config, resolve_openai_key, resolve_openai_tts_base_url};
+use super::{
+    is_local_endpoint, load_voice_config, private_speech_refusal, resolve_openai_key,
+    resolve_openai_tts_base_url,
+};
 
 /// Live TTS service that delegates to voice providers.
 /// Reads fresh config on each operation to pick up changes.
@@ -136,6 +140,21 @@ impl LiveTtsService {
         }
     }
 
+    /// Whether the text stays on this machine: a program run here, or a server on loopback.
+    fn is_local(provider_id: TtsProviderId) -> bool {
+        let config = Self::load_config();
+        match provider_id {
+            TtsProviderId::Piper => true,
+            TtsProviderId::Coqui => is_local_endpoint(&config.coqui.endpoint),
+            TtsProviderId::OpenAi => config
+                .openai
+                .base_url
+                .as_deref()
+                .is_some_and(is_local_endpoint),
+            TtsProviderId::ElevenLabs | TtsProviderId::Google => false,
+        }
+    }
+
     /// List all providers with their configuration status.
     fn list_providers() -> Vec<(TtsProviderId, bool)> {
         let config = Self::load_config();
@@ -152,6 +171,13 @@ impl LiveTtsService {
             (TtsProviderId::Piper, config.piper.model_path.is_some()),
             (TtsProviderId::Coqui, true), // Always available if server running
         ]
+    }
+
+    fn fallbacks(private: bool) -> impl Iterator<Item = TtsProviderId> {
+        Self::list_providers()
+            .into_iter()
+            .filter(move |(id, configured)| *configured && (!private || Self::is_local(*id)))
+            .map(|(id, _)| id)
     }
 
     /// Resolve the active provider: explicit config value, or first configured.
@@ -311,6 +337,20 @@ impl TtsService for LiveTtsService {
                 .ok_or_else(|| ServiceError::message("no TTS provider configured"))?
         };
 
+        let private =
+            private_chat::may_be_private(params.get("_session_key").and_then(Value::as_str));
+        if private && !Self::is_local(provider_id) {
+            return Err(private_speech_refusal(provider_id));
+        }
+        // A provider's error may quote the text.
+        let loggable = |error: &dyn std::fmt::Display| {
+            if private {
+                "(private chat)".to_owned()
+            } else {
+                error.to_string()
+            }
+        };
+
         let text = text_after_directives.as_ref();
 
         info!(
@@ -405,16 +445,16 @@ impl TtsService for LiveTtsService {
         let (actual_provider_id, output) = match provider.synthesize(request.clone()).await {
             Ok(output) => (provider_id, output),
             Err(e) if explicit_provider => {
-                warn!(provider = %provider_id, error = %e, "TTS synthesis failed (explicit provider, no fallback)");
+                warn!(provider = %provider_id, error = %loggable(&e), "TTS synthesis failed (explicit provider, no fallback)");
                 return Err(format!("TTS synthesis failed: {e}").into());
             },
             Err(e) => {
-                warn!(provider = %provider_id, error = %e, "TTS synthesis failed, trying fallback providers");
+                warn!(provider = %provider_id, error = %loggable(&e), "TTS synthesis failed, trying fallback providers");
                 let mut last_error = e.to_string();
 
                 let mut fallback_output = None;
-                for (fallback_id, configured) in Self::list_providers() {
-                    if !configured || attempted_providers.contains(&fallback_id) {
+                for fallback_id in Self::fallbacks(private) {
+                    if attempted_providers.contains(&fallback_id) {
                         continue;
                     }
                     attempted_providers.push(fallback_id);
@@ -435,7 +475,7 @@ impl TtsService for LiveTtsService {
                                 break;
                             },
                             Err(fb_err) => {
-                                warn!(provider = %fallback_id, error = %fb_err, "TTS fallback failed");
+                                warn!(provider = %fallback_id, error = %loggable(&fb_err), "TTS fallback failed");
                                 last_error = fb_err.to_string();
                             },
                         }
@@ -542,6 +582,52 @@ mod tests {
         );
         // None means auto-select — returns first configured.
         assert!(LiveTtsService::resolve_provider(None).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_private_chat_is_read_by_a_local_voice_only() {
+        const CLOUD: &str = r#"
+[voice.tts]
+enabled = true
+provider = "openai"
+[voice.tts.openai]
+api_key = "k"
+[voice.tts.google]
+api_key = "k"
+[voice.tts.elevenlabs]
+api_key = "k"
+"#;
+        let key = "session:tts-private";
+        private_chat::open(key);
+        let service = LiveTtsService::new(TtsConfig::default());
+        let refused = async |params: Value| {
+            matches!(
+                service.convert(params).await,
+                Err(ServiceError::Forbidden { .. })
+            )
+        };
+
+        let guard = VoiceConfigTestGuard::with_config(CLOUD);
+        assert!(refused(json!({"text": "hi", "_session_key": key})).await);
+        assert!(refused(json!({"text": "hi"})).await);
+        let explicit = json!({"text": "hi", "_session_key": key, "provider": "google"});
+        assert!(refused(explicit).await);
+        let directive = json!({"text": "[[tts:provider=elevenlabs]] hi", "_session_key": key});
+        assert!(refused(directive).await);
+        assert_eq!(LiveTtsService::fallbacks(true).collect::<Vec<_>>(), [
+            TtsProviderId::Coqui
+        ]);
+        assert_eq!(LiveTtsService::fallbacks(false).count(), 4);
+        drop(guard);
+
+        // As Vesta sets it: the OpenAI protocol, spoken by a server on this machine.
+        let local = CLOUD.replace(
+            "[voice.tts.openai]",
+            "[voice.tts.openai]\nbase_url = \"http://127.0.0.1:9/v1\"",
+        );
+        let _guard = VoiceConfigTestGuard::with_config(&local);
+        assert!(LiveTtsService::is_local(TtsProviderId::OpenAi));
+        assert!(!refused(json!({"text": "hi", "_session_key": key, "provider": "openai"})).await);
     }
 
     #[tokio::test]

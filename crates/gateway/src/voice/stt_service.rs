@@ -3,6 +3,7 @@
 use {
     async_trait::async_trait,
     base64::Engine,
+    moltis_common::private_chat,
     secrecy::Secret,
     serde_json::{Value, json},
     tracing::{debug, warn},
@@ -16,7 +17,10 @@ use moltis_voice::{
 
 use crate::services::{ServiceResult, SttService};
 
-use super::{load_voice_config, resolve_openai_key, resolve_openai_whisper_base_url};
+use super::{
+    is_local_endpoint, load_voice_config, private_speech_refusal, resolve_openai_key,
+    resolve_openai_whisper_base_url,
+};
 
 /// Live STT service that delegates to voice providers.
 /// Reads fresh config on each operation to pick up changes.
@@ -255,6 +259,24 @@ impl LiveSttService {
         }
     }
 
+    /// Whether the audio stays on this machine: a program run here, or a server on loopback.
+    fn is_local(provider_id: SttProviderId) -> bool {
+        let cfg = load_voice_config();
+        match provider_id {
+            SttProviderId::WhisperCli | SttProviderId::SherpaOnnx => true,
+            SttProviderId::WhisperLocal => is_local_endpoint(&cfg.voice.stt.whisper_local.endpoint),
+            SttProviderId::VoxtralLocal => is_local_endpoint(&cfg.voice.stt.voxtral_local.endpoint),
+            SttProviderId::Whisper => {
+                resolve_openai_whisper_base_url(&cfg).is_some_and(|url| is_local_endpoint(&url))
+            },
+            SttProviderId::Groq
+            | SttProviderId::Deepgram
+            | SttProviderId::Google
+            | SttProviderId::Mistral
+            | SttProviderId::ElevenLabs => false,
+        }
+    }
+
     fn env_secret(name: &str) -> Option<Secret<String>> {
         std::env::var(name)
             .ok()
@@ -399,6 +421,7 @@ impl SttService for LiveSttService {
             params.get("provider").and_then(|v| v.as_str()),
             params.get("language").and_then(|v| v.as_str()),
             params.get("prompt").and_then(|v| v.as_str()),
+            params.get("_session_key").and_then(|v| v.as_str()),
         )
         .await
     }
@@ -410,6 +433,7 @@ impl SttService for LiveSttService {
         provider: Option<&str>,
         language: Option<&str>,
         prompt: Option<&str>,
+        session_key: Option<&str>,
     ) -> ServiceResult {
         let cfg = load_voice_config();
         let audio_len = audio.len();
@@ -421,6 +445,11 @@ impl SttService for LiveSttService {
             None => Self::resolve_provider(cfg.voice.stt.provider)
                 .ok_or_else(|| "no STT provider configured".to_string())?,
         };
+
+        let private = private_chat::may_be_private(session_key);
+        if private && !Self::is_local(provider_id) {
+            return Err(private_speech_refusal(provider_id));
+        }
 
         let stt_provider: Box<dyn SttProvider + Send + Sync> =
             Self::create_provider(provider_id)
@@ -447,7 +476,7 @@ impl SttService for LiveSttService {
                 provider = %provider_id,
                 format,
                 audio_bytes = audio_len,
-                error = %e,
+                error = %if private { "(private chat)".to_owned() } else { e.to_string() },
                 "STT transcription failed"
             );
             format!("transcription failed: {}", e)
@@ -655,9 +684,50 @@ endpoint = "http://127.0.0.1:9001/"
         assert!(result.is_err());
 
         let result = service
-            .transcribe_bytes(bytes::Bytes::from_static(b"fake"), "mp3", None, None, None)
+            .transcribe_bytes(
+                bytes::Bytes::from_static(b"fake"),
+                "mp3",
+                None,
+                None,
+                None,
+                None,
+            )
             .await;
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "STT not available");
+    }
+
+    #[test]
+    fn a_private_chat_is_heard_by_a_local_server_only() {
+        let _lock = crate::config_override_test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        moltis_config::set_config_dir(dir.path().to_path_buf());
+        moltis_config::set_data_dir(dir.path().to_path_buf());
+        let service = LiveSttService::from_env();
+        let key = "session:stt-private";
+        private_chat::open(key);
+        let refused = async |endpoint: &str, provider: Option<&str>, key: Option<&str>| {
+            let config = format!(
+                "[voice.stt]\nprovider = \"whisper-local\"\n[voice.stt.whisper_local]\n\
+                 endpoint = \"{endpoint}\"\n[voice.stt.groq]\napi_key = \"k\"\n"
+            );
+            std::fs::write(dir.path().join("moltis.toml"), config).unwrap();
+            let audio = bytes::Bytes::from_static(b"fake");
+            let result = service
+                .transcribe_bytes(audio, "wav", provider, None, None, key)
+                .await;
+            matches!(result, Err(crate::services::ServiceError::Forbidden { .. }))
+        };
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let local = "http://127.0.0.1:9";
+            assert!(!refused(local, None, Some(key)).await);
+            assert!(refused(local, Some("groq"), Some(key)).await);
+            assert!(refused(local, Some("groq"), None).await);
+            // The id says local, the address does not.
+            assert!(refused("http://speech.invalid", None, Some(key)).await);
+            assert!(!refused("http://speech.invalid", None, Some("session:stt-other")).await);
+        });
+        moltis_config::clear_config_dir();
+        moltis_config::clear_data_dir();
     }
 }

@@ -73,9 +73,9 @@ async function transcribe(sessionKey: string, wav: ArrayBuffer): Promise<Transcr
 }
 
 /** The speech server hears the language in the words; a short answer such as "366." needs to be told. */
-async function synthesize(text: string, language: string | null): Promise<ArrayBuffer> {
+async function synthesize(sessionKey: string, text: string, language: string | null): Promise<ArrayBuffer> {
 	const short = text.split(/\s+/).length <= SHORT_ANSWER_WORDS;
-	const params = { text, format: "wav", ...(short && { voiceId: spokenLanguage(language) }) };
+	const params = { _session_key: sessionKey, text, format: "wav", ...(short && { voiceId: spokenLanguage(language) }) };
 	const res = await sendRpc<{ audio?: string }>("tts.convert", params, SPEECH_TIMEOUT_MS);
 	if (!(res.ok && res.payload?.audio)) throw new Error(res.error?.message || "tts.convert failed");
 	return base64ToArrayBuffer(res.payload.audio);
@@ -182,7 +182,7 @@ class VoiceSession {
 			transcribe: (wav) => transcribe(this.sessionKey, wav),
 			send: (text, language) => sendSpokenTurn(text, language, this.sessionKey),
 			abort: (runId) => sendRpc("chat.abort", { runId, sessionKey: this.sessionKey }),
-			synthesize,
+			synthesize: (text, language) => synthesize(this.sessionKey, text, language),
 			approvalNotice: (language) => APPROVAL_NOTICE[spokenLanguage(language)],
 			speaker: this.player,
 			setDeaf: (deaf) => this.capture.setDeaf(deaf),
@@ -277,7 +277,11 @@ class VoiceSession {
 	private warm(): void {
 		const silence = encodeWav(new Float32Array(SPEECH_RATE / 2), SPEECH_RATE);
 		const load = () =>
-			Promise.all([transcribe(this.sessionKey, silence), synthesize("OK.", "fr"), synthesize("OK.", "en")]);
+			Promise.all([
+				transcribe(this.sessionKey, silence),
+				synthesize(this.sessionKey, "OK.", "fr"),
+				synthesize(this.sessionKey, "OK.", "en"),
+			]);
 		warmPrompt(this.sessionKey);
 		load()
 			.catch(load)

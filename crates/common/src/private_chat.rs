@@ -50,6 +50,12 @@ pub fn is_closed(session_key: &str) -> bool {
     read(|s| s.chats.get(session_key) == Some(&false))
 }
 
+/// Whether content of this chat may be private. Without a key, any open private chat counts.
+#[must_use]
+pub fn may_be_private(session_key: Option<&str>) -> bool {
+    session_key.map_or_else(|| read(|s| s.chats.values().any(|open| *open)), is_private)
+}
+
 pub fn open(session_key: &str) {
     write(|s| s.chats.insert(session_key.to_owned(), true));
 }
@@ -131,9 +137,10 @@ mod tests {
         assert!(!is_private(key));
         open(key);
         reuse_closed(key);
-        assert!(is_open(key));
+        assert!(is_open(key) && may_be_private(None));
         assert_eq!(loggable(key, "x"), HIDDEN);
         close(key);
+        assert!(may_be_private(Some(key)) && !may_be_private(Some("other")));
         assert!(is_private(key) && is_closed(key) && !is_open(key));
         reuse_closed(key);
         assert!(!is_private(key));

@@ -14,6 +14,7 @@ use {
         http::{HeaderMap, StatusCode},
         response::IntoResponse,
     },
+    moltis_common::private_chat,
     moltis_gateway::auth::AuthIdentity,
     serde::Deserialize,
     tracing::warn,
@@ -101,7 +102,7 @@ pub async fn session_upload(
         .unwrap_or("application/octet-stream");
 
     if query.discard {
-        return transcribe_and_discard(&state, &query, content_type, body).await;
+        return transcribe_and_discard(&state, &session_key, &query, content_type, body).await;
     }
 
     // Determine file extension from content-type.
@@ -173,6 +174,7 @@ pub async fn session_upload(
                 query.provider.as_deref(),
                 query.language.as_deref(),
                 query.prompt.as_deref(),
+                Some(&session_key),
             )
             .await
         {
@@ -182,7 +184,7 @@ pub async fn session_upload(
                     session_key,
                     provider = query.provider.as_deref().unwrap_or("auto"),
                     format,
-                    error = %e,
+                    error = %private_chat::loggable(&session_key, &e.to_string()),
                     "transcription failed for uploaded audio"
                 );
                 return (
@@ -221,6 +223,7 @@ pub async fn session_upload(
 /// Transcribes a voice conversation turn; the recording never reaches the disk.
 async fn transcribe_and_discard(
     state: &crate::server::AppState,
+    session_key: &str,
     query: &UploadQuery,
     content_type: &str,
     body: Bytes,
@@ -246,6 +249,7 @@ async fn transcribe_and_discard(
             query.provider.as_deref(),
             query.language.as_deref(),
             query.prompt.as_deref(),
+            Some(session_key),
         )
         .await;
     match result {
@@ -253,7 +257,7 @@ async fn transcribe_and_discard(
             Json(serde_json::json!({ "ok": true, "transcription": transcription })).into_response()
         },
         Err(e) => {
-            warn!(format, error = %e, "voice turn transcription failed");
+            warn!(format, error = %private_chat::loggable(session_key, &e.to_string()), "voice turn transcription failed");
             Json(serde_json::json!({ "ok": true, "transcriptionError": e.to_string() }))
                 .into_response()
         },

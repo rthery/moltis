@@ -81,6 +81,7 @@ impl LiveSessionService {
         let mut convert_params = serde_json::json!({
             "text": sanitized,
             "format": format,
+            "_session_key": key,
         });
         if let Some(ref vp_store) = self.voice_persona_store {
             let persona = crate::voice_persona::resolve_persona(

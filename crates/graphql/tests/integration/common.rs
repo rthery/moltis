@@ -362,6 +362,7 @@ impl moltis_service_traits::SttService for MockStt {
         _provider: Option<&str>,
         _language: Option<&str>,
         _prompt: Option<&str>,
+        _session_key: Option<&str>,
     ) -> ServiceResult {
         self.0.call("stt.transcribe_bytes", json!({}))
     }

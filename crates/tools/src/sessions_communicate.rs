@@ -12,6 +12,7 @@ use {async_trait::async_trait, futures::future::BoxFuture, serde_json::Value};
 
 use {
     moltis_agents::tool_registry::AgentTool,
+    moltis_common::private_chat::is_private,
     moltis_sessions::{metadata::SqliteSessionMetadata, store::SessionStore},
 };
 
@@ -385,7 +386,7 @@ impl AgentTool for SessionsHistoryTool {
             return Err(Error::message(format!("session access denied: {key}")).into());
         }
 
-        if moltis_common::private_chat::is_private(key) {
+        if is_private(key) {
             return Err(Error::message(format!("session is private: {key}")).into());
         }
 
@@ -479,6 +480,11 @@ impl AgentTool for SessionsSendTool {
             }
         }
 
+        let private = || Error::message(format!("session is private: {key}"));
+        if is_private(&key) {
+            return Err(private().into());
+        }
+
         let entry = self
             .metadata
             .get(&key)
@@ -498,6 +504,10 @@ impl AgentTool for SessionsSendTool {
             model,
         })
         .await?;
+        // The turn may have read private data.
+        if is_private(&key) {
+            return Err(private().into());
+        }
 
         Ok(serde_json::json!({
             "key": key,
@@ -514,7 +524,7 @@ impl AgentTool for SessionsSendTool {
 mod tests {
     use std::sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
     use super::*;
@@ -754,6 +764,34 @@ mod tests {
         assert_eq!(result["waitForReply"], true);
         assert_eq!(result["result"]["text"], "ok");
         assert!(called.load(Ordering::SeqCst));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sessions_send_gets_nothing_from_a_private_chat() -> TestResult<()> {
+        let metadata = Arc::new(SqliteSessionMetadata::new(test_pool().await?));
+        let key = "session:send-private";
+        metadata.upsert(key, None).await?;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        // The first turn turns the chat private.
+        let send_fn: SendToSessionFn = Arc::new(move |req| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                moltis_common::private_chat::open(&req.key);
+                Ok(serde_json::json!({ "text": "marker" }))
+            })
+        });
+        let tool = SessionsSendTool::new(metadata, send_fn);
+        let params = serde_json::json!({
+            "key": key, "message": "what was said?", "wait_for_reply": true
+        });
+        for _ in 0..2 {
+            let error = tool.execute(params.clone()).await.err();
+            let error = error.ok_or_else(|| std::io::Error::other("expected a refusal"))?;
+            assert!(error.to_string().contains("session is private"));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
         Ok(())
     }
 

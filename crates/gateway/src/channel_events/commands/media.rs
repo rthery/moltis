@@ -131,6 +131,7 @@ pub(in crate::channel_events) async fn transcribe_voice(
             None,
             None,
             None,
+            None,
         )
         .await
         .map_err(|e| ChannelError::unavailable(format!("transcription failed: {e}")))?;

@@ -895,8 +895,8 @@ impl SqliteSessionMetadata {
         )
         .bind(key)
         .execute(&self.pool)
-        .await?;
-        self.flush_log().await
+        .await
+        .map(drop)
     }
 
     /// Tells the pages about a change kept outside this table.

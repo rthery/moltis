@@ -338,6 +338,7 @@ mod tests {
             _provider: Option<&str>,
             _language: Option<&str>,
             _prompt: Option<&str>,
+            _session_key: Option<&str>,
         ) -> ServiceResult {
             Err("STT not available in agent mode".into())
         }
