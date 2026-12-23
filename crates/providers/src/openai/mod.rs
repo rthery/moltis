@@ -124,6 +124,8 @@ pub struct OpenAiProvider {
     cache_retention: moltis_config::CacheRetention,
     /// Explicit override for strict tool schema mode. `None` = auto-detect.
     strict_tools_override: Option<bool>,
+    /// Send `none` when no reasoning effort is set.
+    reasoning_switch: bool,
     /// Explicit override for reasoning_content requirement. `None` = auto-detect.
     reasoning_content_override: Option<bool>,
     /// Explicit provider behavior policies. Never inferred from provider name or URL.

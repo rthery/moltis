@@ -327,6 +327,8 @@ export default {
 		unreachable: "{{name}} ne répond pas",
 		unreachableHint:
 			"Il est peut-être en veille, ou Splash y est fermé. Réveillez-le et réessayez, ou choisissez {{name}} à côté du message.",
+		think: "Réfléchir avant",
+		thinkHint: "Meilleures réponses, plus lent",
 		asleep: "En veille",
 	},
 	familyVoice: {

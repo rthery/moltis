@@ -102,6 +102,7 @@ base_url = "http://127.0.0.1:${MOLTIS_E2E_FAMILY_HELPER_PORT}/v1"
 api_key = "e2e"
 models = ["big"]
 fetch_models = false
+reasoning_switch = true
 
 [chat]
 priority_models = ["small"]

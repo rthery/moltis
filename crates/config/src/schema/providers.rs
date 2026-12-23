@@ -261,6 +261,12 @@ pub struct ProviderEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strict_tools: Option<bool>,
 
+    /// The server thinks unless told not to, and takes `reasoning_effort` on each
+    /// request (Splash). Its models then offer reasoning levels, and a request
+    /// without one sends `none`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reasoning_switch: bool,
+
     /// Tool policy override for this provider. When set, these allow/deny
     /// rules are merged on top of the global `[tools.policy]` for requests
     /// routed through this provider.
@@ -315,6 +321,7 @@ impl std::fmt::Debug for ProviderEntry {
             .field("tool_mode", &self.tool_mode)
             .field("cache_retention", &self.cache_retention)
             .field("strict_tools", &self.strict_tools)
+            .field("reasoning_switch", &self.reasoning_switch)
             .field("policy", &self.policy)
             .field("model_overrides", &self.model_overrides)
             .field("probe_timeout_secs", &self.probe_timeout_secs)
@@ -336,6 +343,7 @@ impl Default for ProviderEntry {
             tool_mode: ToolMode::Auto,
             cache_retention: CacheRetention::Short,
             strict_tools: None,
+            reasoning_switch: false,
             policy: None,
             model_overrides: HashMap::new(),
             idle_timeout_secs: None,

@@ -25,7 +25,8 @@ function startHelper() {
 			body += part;
 		});
 		req.on("end", () => {
-			asked.push(JSON.parse(body).model);
+			const { model, reasoning_effort } = JSON.parse(body);
+			asked.push(`${model} ${reasoning_effort}`);
 			res.setHeader("content-type", "text/event-stream");
 			res.end(ANSWER);
 		});
@@ -74,11 +75,29 @@ test.describe("Family mode machine picker", () => {
 		const reply = page.locator("#messages .msg.assistant").last();
 		await expect(reply).toContainText("from the big one", { timeout: 20_000 });
 		await expect(reply.locator(".msg-provider-note")).toHaveText("Using the MacBook for this one");
-		expect(new Set(helper.asked)).toEqual(new Set(["big"]));
+		// The chat's title is asked for without thinking.
+		expect(helper.asked).toContain("big high");
+
+		helper.asked.length = 0;
+		await button.click();
+		const think = menu.getByRole("menuitemcheckbox", { name: /Think first/ });
+		await expect(think).toHaveAttribute("aria-checked", "true");
+		await think.click();
+		await expect(think).toHaveAttribute("aria-checked", "false");
+		await page.keyboard.press("Escape");
+		await page.locator("#chatInput").fill("again");
+		await page.locator("#sendBtn").click();
+		await expect(page.locator("#messages .msg-provider-note")).toHaveCount(2, { timeout: 20_000 });
+		expect(new Set(helper.asked)).toEqual(new Set(["big none"]));
 
 		await page.reload();
 		await waitForWsConnected(page);
 		await expect(button).toHaveAccessibleName("Answers here: The MacBook");
+
+		await button.click();
+		await expect(think).toHaveAttribute("aria-checked", "false");
+		if (process.env.THINK_SHOT) await page.screenshot({ path: process.env.THINK_SHOT });
+		await page.keyboard.press("Escape");
 
 		await page.locator("#familyTopbarActions").getByRole("button", { name: "New chat" }).click();
 		await expect(page).not.toHaveURL(/\/chats\/main$/);

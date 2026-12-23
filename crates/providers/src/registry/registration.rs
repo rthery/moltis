@@ -1158,9 +1158,10 @@ impl ProviderRegistry {
 
             let custom_tool_mode = entry.tool_mode;
             for model in models {
-                let caps = model
+                let mut caps = model
                     .capabilities
                     .unwrap_or_else(|| ModelCapabilities::infer(&model.id));
+                caps.reasoning |= entry.reasoning_switch;
                 let (model_id, display_name, created_at, recommended) = (
                     model.id,
                     model.display_name,
@@ -1197,6 +1198,7 @@ impl ProviderRegistry {
                 if let Some(strict) = entry.strict_tools {
                     oai = oai.with_strict_tools(strict);
                 }
+                oai = oai.with_reasoning_switch(entry.reasoning_switch);
                 oai = oai.with_probe_timeout_secs(entry.probe_timeout_secs);
                 let provider = Arc::new(oai);
                 self.register(

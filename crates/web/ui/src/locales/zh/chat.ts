@@ -323,6 +323,8 @@ export default {
 		helper: "更大的模型，启动较慢",
 		unreachable: "{{name}} 没有响应",
 		unreachableHint: "它可能在休眠，或 Splash 已关闭。请唤醒后重试，或在消息旁选择 {{name}}。",
+		think: "先思考",
+		thinkHint: "难题回答更好，但更慢",
 		asleep: "休眠中",
 	},
 	familyVoice: {

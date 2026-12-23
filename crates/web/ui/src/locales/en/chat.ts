@@ -326,6 +326,8 @@ export default {
 		unreachable: "{{name}} isn't answering",
 		unreachableHint:
 			"It may be asleep, or Splash is closed on it. Wake it up and try again, or choose {{name}} next to the message.",
+		think: "Think first",
+		thinkHint: "Better answers, slower",
 		asleep: "Asleep",
 	},
 	familyVoice: {

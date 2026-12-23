@@ -52,6 +52,7 @@ impl OpenAiProvider {
             reasoning_effort: None,
             cache_retention: moltis_config::CacheRetention::Short,
             strict_tools_override: None,
+            reasoning_switch: false,
             reasoning_content_override: None,
             capabilities,
             model_capabilities,
@@ -104,6 +105,12 @@ impl OpenAiProvider {
     }
 
     #[must_use]
+    pub fn with_reasoning_switch(mut self, on: bool) -> Self {
+        self.reasoning_switch = on;
+        self
+    }
+
+    #[must_use]
     pub fn with_reasoning_content(mut self, required: bool) -> Self {
         self.reasoning_content_override = Some(required);
         self
@@ -134,6 +141,7 @@ impl OpenAiProvider {
             reasoning_effort: self.reasoning_effort,
             cache_retention: self.cache_retention,
             strict_tools_override: self.strict_tools_override,
+            reasoning_switch: self.reasoning_switch,
             reasoning_content_override: self.reasoning_content_override,
             capabilities: self.capabilities,
             model_capabilities: self.model_capabilities,
@@ -253,6 +261,9 @@ impl OpenAiProvider {
     /// are clamped to the nearest supported value.
     pub(crate) fn reasoning_effort_str(&self) -> Option<&'static str> {
         use moltis_agents::model::ReasoningEffort;
+        if self.reasoning_switch && self.reasoning_effort.is_none() {
+            return Some("none");
+        }
         match self.capabilities.reasoning_effort_policy {
             ReasoningEffortPolicy::Unsupported => None,
             ReasoningEffortPolicy::DeepSeek | ReasoningEffortPolicy::Zai => {
@@ -637,6 +648,30 @@ pub(crate) fn apply_openai_chat_tool_choice(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use {super::*, moltis_agents::model::ReasoningEffort, std::sync::Arc};
+
+    #[test]
+    fn a_reasoning_switch_says_none_when_off() {
+        let provider = || {
+            OpenAiProvider::new_with_name(
+                secrecy::Secret::new("k".to_string()),
+                "big".to_string(),
+                "http://127.0.0.1:1/v1".to_string(),
+                "custom-macbook".to_string(),
+            )
+        };
+        let mut switch = provider().with_reasoning_switch(true);
+        let mut body = serde_json::json!({});
+        switch.apply_reasoning_effort_chat(&mut body);
+        assert_eq!(body["reasoning_effort"], "none");
+        switch.reasoning_effort = Some(ReasoningEffort::High);
+        let on = switch.fork();
+        on.apply_reasoning_effort_chat(&mut body);
+        assert_eq!(body["reasoning_effort"], "high");
+
+        let mut body = serde_json::json!({});
+        provider().apply_reasoning_effort_chat(&mut body);
+        assert!(body.get("reasoning_effort").is_none());
+    }
 
     #[test]
     fn nearai_does_not_accept_reasoning_effort_suffixes() {

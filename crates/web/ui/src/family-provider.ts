@@ -29,12 +29,18 @@ function iconOf(index: number): FamilyIconName {
 	return index === 0 ? "house" : "laptop";
 }
 
+/** A model that can think does so until told not to. */
 function choose(model: ModelInfo): void {
 	const sessionKey = sessionStore.activeSessionKey.value;
 	if (!sessionKey || modelStore.selectedModelId.value === model.id) return;
 	modelStore.select(model.id);
 	S.setSelectedModelId(model.id);
-	setSessionModel(sessionKey, model.id);
+	setThinking(model.supportsReasoning);
+}
+
+function setThinking(on: boolean): void {
+	modelStore.setReasoningEffort(on ? "high" : "");
+	setSessionModel(sessionStore.activeSessionKey.value, modelStore.effectiveModelId.value);
 }
 
 /** Adds the picker to the composer when a second machine is configured. No-op outside family mode. */
@@ -86,6 +92,24 @@ export function mountFamilyProvider(): void {
 		return { provider, item, detail };
 	});
 
+	const think = document.createElement("button");
+	think.type = "button";
+	think.setAttribute("role", "menuitemcheckbox");
+	think.className = "family-provider-think";
+	const thinkText = document.createElement("span");
+	thinkText.className = "family-provider-text";
+	const thinkName = document.createElement("span");
+	thinkName.textContent = t("chat:familyProvider.think");
+	const thinkDetail = document.createElement("span");
+	thinkDetail.className = "family-menu-detail";
+	thinkDetail.textContent = t("chat:familyProvider.thinkHint");
+	thinkText.append(thinkName, thinkDetail);
+	const knob = document.createElement("span");
+	knob.className = "family-provider-switch";
+	think.append(thinkText, knob);
+	think.addEventListener("click", () => setThinking(!modelStore.reasoningEffort.value));
+	menu.appendChild(think);
+
 	function current(): number {
 		const name = modelStore.selectedModel.value?.provider;
 		return Math.max(
@@ -117,6 +141,8 @@ export function mountFamilyProvider(): void {
 		const spoken = t(asleep ? "chat:familyProvider.currentAsleep" : "chat:familyProvider.current", { name });
 		button.title = spoken;
 		button.setAttribute("aria-label", spoken);
+		think.hidden = !modelStore.supportsReasoning.value;
+		think.setAttribute("aria-checked", String(Boolean(modelStore.reasoningEffort.value)));
 		items.forEach(({ provider, item, detail }, i) => {
 			const off = !modelOf(provider) || (i === 1 && helper === "asleep");
 			item.setAttribute("aria-checked", String(i === index));
@@ -159,8 +185,9 @@ export function mountFamilyProvider(): void {
 			close(true);
 		} else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault();
-			const other = items.find(({ item }) => item !== document.activeElement);
-			other?.item.focus();
+			const all = [...items.map(({ item }) => item), ...(think.hidden ? [] : [think])];
+			const step = e.key === "ArrowDown" ? 1 : all.length - 1;
+			all[(all.indexOf(document.activeElement as HTMLButtonElement) + step) % all.length].focus();
 		}
 	});
 	document.addEventListener("click", onDocumentClick);
