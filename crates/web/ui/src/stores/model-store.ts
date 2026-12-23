@@ -10,9 +10,20 @@ import type { ModelInfo, ReasoningSuffix, RpcResponse } from "../types";
 
 export const REASONING_SEP = "@reasoning-";
 
+// ── Saved choice ─────────────────────────────────────────────
+
+/** The model new chats start with. Family mode keeps the choice per chat, so none is saved. */
+export function savedModelId(): string {
+	return gon.familyMode() ? "" : localStorage.getItem("moltis-model") || "";
+}
+
+export function saveModelId(id: string): void {
+	if (!gon.familyMode()) localStorage.setItem("moltis-model", id);
+}
+
 // ── Signals ──────────────────────────────────────────────────
 export const models = signal<ModelInfo[]>([]);
-export const selectedModelId = signal<string>(localStorage.getItem("moltis-model") || "");
+export const selectedModelId = signal<string>(savedModelId());
 export const reasoningEffort = signal<string>(
 	gon.get("reasoning_default") ?? (localStorage.getItem("moltis-reasoning-effort") || ""),
 );
@@ -71,18 +82,18 @@ export function fetch(): Promise<boolean> {
 		if (generation !== modelListGeneration) return true;
 		models.value = res.payload || [];
 		if (models.value.length === 0) return true;
-		let saved = localStorage.getItem("moltis-model") || "";
+		let saved = gon.familyMode() ? selectedModelId.value : savedModelId();
 		// If the saved model has a reasoning suffix, strip it and restore the effort
 		const parsed = parseReasoningSuffix(saved);
 		if (parsed.effort) {
 			saved = parsed.baseId;
 			if (!gon.get("reasoning_default")) setReasoningEffort(parsed.effort);
-			localStorage.setItem("moltis-model", saved);
+			saveModelId(saved);
 		}
 		const found = models.value.find((m) => m.id === saved);
 		const model = found || models.value[0];
 		select(model.id);
-		if (!found) localStorage.setItem("moltis-model", model.id);
+		if (!found) saveModelId(model.id);
 		return true;
 	});
 }
@@ -114,6 +125,8 @@ export const modelStore = {
 	isReasoningVariant,
 	setAll,
 	fetch,
+	savedModelId,
+	saveModelId,
 	select,
 	setReasoningEffort,
 	getById,

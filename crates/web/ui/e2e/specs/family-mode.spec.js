@@ -911,7 +911,7 @@ test.describe("Family mode profile and about", () => {
 		await expect(page.locator('[data-about="model"] .family-settings-value')).toHaveText(/Flamma$/);
 		const helper = page.locator('[data-about="helper"]');
 		await expect(helper.locator(".family-settings-label")).toHaveText("The MacBook");
-		await expect(helper.locator(".family-settings-value")).toHaveText("Configured");
+		await expect(helper.locator(".family-settings-value")).toHaveText("Asleep");
 		await expect(page.locator('[data-about="version"] .family-settings-value')).toHaveText(
 			/^Vesta 0\.1\.0 \u00b7 Moltis \S+$/,
 		);

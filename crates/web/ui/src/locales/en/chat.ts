@@ -317,6 +317,17 @@ export default {
 		hint: "{{name}} can make mistakes, and asks before changing anything.",
 	},
 	// ── Family voice conversation ───────────────────────────
+	familyProvider: {
+		menu: "Who answers in this chat",
+		current: "Answers here: {{name}}",
+		currentAsleep: "Answers here: {{name}}, asleep",
+		home: "Always on",
+		helper: "Bigger model, slower to start",
+		unreachable: "{{name}} isn't answering",
+		unreachableHint:
+			"It may be asleep, or Splash is closed on it. Wake it up and try again, or choose {{name}} next to the message.",
+		asleep: "Asleep",
+	},
 	familyVoice: {
 		volumeHint: "Too quiet? Turn the volume up while I'm speaking.",
 		title: "Voice conversation",

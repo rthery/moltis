@@ -315,6 +315,16 @@ export default {
 		hint: "{{name}} 可能會出錯，變更任何內容前都會先詢問。",
 	},
 	// ── Family voice conversation ───────────────────────────
+	familyProvider: {
+		menu: "此對話由誰回答",
+		current: "由 {{name}} 回答",
+		currentAsleep: "由 {{name}} 回答（休眠中）",
+		home: "始終可用",
+		helper: "較大的模型，啟動較慢",
+		unreachable: "{{name}} 沒有回應",
+		unreachableHint: "它可能在休眠，或 Splash 已關閉。請喚醒後重試，或在訊息旁選擇 {{name}}。",
+		asleep: "休眠中",
+	},
 	familyVoice: {
 		volumeHint: "聲音太小？請在我說話時調高音量。",
 		title: "語音對話",

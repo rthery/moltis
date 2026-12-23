@@ -246,7 +246,7 @@ function commitModelSelection(m: ModelInfo, sessionKey = S.activeSessionKey): vo
 	// Dual-write to state.js for backward compat
 	S.setSelectedModelId(m.id);
 	updateModelComboLabel(m);
-	localStorage.setItem("moltis-model", m.id);
+	modelStore.saveModelId(m.id);
 	setSessionModel(sessionKey, modelStore.effectiveModelId.value);
 	closeModelDropdown();
 	// Show notice if model doesn't support tools

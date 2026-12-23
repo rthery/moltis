@@ -478,6 +478,80 @@ html[data-family] .family-voice-btn:focus-visible {
 	font: 400 14px/20px var(--font-body);
 }
 
+html[data-family] .family-provider {
+	position: relative;
+	flex: none;
+}
+
+html[data-family] .family-provider-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 44px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--muted);
+	font: 500 14px/20px var(--font-body);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+html[data-family] .family-provider-btn:hover {
+	color: var(--text);
+}
+
+html[data-family] .family-provider-btn.is-asleep .family-icon {
+	opacity: 0.5;
+}
+
+html[data-family] .family-provider :is(.family-provider-btn, [role="menuitemradio"]):focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+
+html[data-family] .family-provider-menu {
+	top: auto;
+	bottom: calc(100% + 10px);
+}
+
+html[data-family] .family-provider-menu [role="menuitemradio"] {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	padding: 8px 12px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--text);
+	font: 500 14px/20px var(--font-body);
+	text-align: left;
+	cursor: pointer;
+}
+
+html[data-family] .family-provider-menu [role="menuitemradio"]:is(:hover, [aria-checked="true"]) {
+	background: var(--surface2);
+}
+
+html[data-family] .family-provider-menu [aria-disabled="true"] {
+	color: var(--muted);
+	cursor: default;
+}
+
+html[data-family] .family-provider-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+@media (max-width: 849.98px) {
+	html[data-family] :is(.family-provider-label, .family-provider-chevron) {
+		display: none;
+	}
+}
+
 .family-composer-hint {
 	margin: 0;
 	padding: 8px 0 0;

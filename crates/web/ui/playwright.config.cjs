@@ -145,6 +145,7 @@ const familyBaseURL = `http://127.0.0.1:${familyPort}`;
 const familyVoicePort = resolvePort("MOLTIS_E2E_FAMILY_VOICE_PORT", usedPorts);
 const familyVoiceBaseURL = `http://127.0.0.1:${familyVoicePort}`;
 const speechPort = resolvePort("MOLTIS_E2E_SPEECH_PORT", usedPorts);
+const familyHelperPort = resolvePort("MOLTIS_E2E_FAMILY_HELPER_PORT", usedPorts);
 const familyOwner = "e2e-family";
 const familySecret = "e2e-family-secret-0123456789abcdef";
 
@@ -175,7 +176,7 @@ const defaultProjectIgnore = [
 	/openai-live\.spec/,
 	/ollama-qwen-live\.spec/,
 	/oauth\.spec/,
-	/family-(?:mode|voice|photos|session)\.spec/,
+	/family-(?:mode|voice|photos|session|provider)\.spec/,
 	/remote-sandbox-live\.spec/,
 ];
 const defaultProjects = (() => {
@@ -255,7 +256,7 @@ const projects = defaultProjects.concat(
 		includeProject("family")
 			? {
 					name: "family",
-					testMatch: /family-(mode|photos|session)\.spec/,
+					testMatch: /family-(mode|photos|session|provider)\.spec/,
 					use: {
 						baseURL: familyBaseURL,
 					},
@@ -394,6 +395,7 @@ const webServer = defaultWebServers.concat(
 						MOLTIS_E2E_FAMILY_OWNER: familyOwner,
 						MOLTIS_E2E_FAMILY_SECRET: familySecret,
 						MOLTIS_E2E_SPEECH_PORT: "",
+						MOLTIS_E2E_FAMILY_HELPER_PORT: familyHelperPort,
 					},
 				}
 			: null,
@@ -410,6 +412,7 @@ const webServer = defaultWebServers.concat(
 						MOLTIS_E2E_FAMILY_OWNER: familyOwner,
 						MOLTIS_E2E_FAMILY_SECRET: familySecret,
 						MOLTIS_E2E_SPEECH_PORT: speechPort,
+						MOLTIS_E2E_FAMILY_HELPER_PORT: "",
 					},
 				}
 			: null,

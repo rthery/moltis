@@ -11,6 +11,7 @@ import {
 	updateTokenBar,
 } from "../chat-ui";
 import { highlightCodeBlocks } from "../code-highlight";
+import { familyAsleepError } from "../family";
 import { localizeStructuredError, renderAudioPlayer, renderMarkdown } from "../helpers";
 import { t } from "../i18n";
 import { maybeRefreshFullContext, renderCompactCard } from "../pages/ChatPage";
@@ -554,7 +555,10 @@ function handleChatError(p: ChatPayload, isActive: boolean, isChatPage: boolean,
 	setComposerStopButton(false);
 	removeThinking();
 	clearStaleRunningToolCards();
-	if (p.error?.title) {
+	const asleep = familyAsleepError(p.error);
+	if (asleep) {
+		chatAddErrorCard(asleep);
+	} else if (p.error?.title) {
 		chatAddErrorCard(localizeStructuredError(p.error) as Parameters<typeof chatAddErrorCard>[0]);
 	} else {
 		chatAddErrorMsg(p.message || "unknown");

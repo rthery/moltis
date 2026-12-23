@@ -318,6 +318,17 @@ export default {
 		hint: "{{name}} peut se tromper, et demande avant de modifier quoi que ce soit.",
 	},
 	// ── Family voice conversation ───────────────────────────
+	familyProvider: {
+		menu: "Qui répond dans cette discussion",
+		current: "Répond ici : {{name}}",
+		currentAsleep: "Répond ici : {{name}}, en veille",
+		home: "Toujours disponible",
+		helper: "Modèle plus gros, démarrage plus lent",
+		unreachable: "{{name}} ne répond pas",
+		unreachableHint:
+			"Il est peut-être en veille, ou Splash y est fermé. Réveillez-le et réessayez, ou choisissez {{name}} à côté du message.",
+		asleep: "En veille",
+	},
 	familyVoice: {
 		volumeHint: "Le son est faible ? Montez le volume pendant que je parle.",
 		title: "Conversation vocale",

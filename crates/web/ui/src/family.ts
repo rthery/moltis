@@ -28,6 +28,20 @@ export function prependFamilyProviderNote(msgEl: HTMLElement, provider: string |
 	if (note) msgEl.insertBefore(note, msgEl.firstChild);
 }
 
+/** Plain words when the second machine could not be reached, null for any other error. */
+export function familyAsleepError(
+	error: { provider?: string | null; detail?: string | null } | null | undefined,
+): { title: string; detail: string } | null {
+	const [first, helper] = get("family")?.providers || [];
+	if (!(familyMode() && helper && error?.provider === helper.name)) return null;
+	if (!error.detail?.startsWith("provider transport error")) return null;
+	const name = helper.label.charAt(0).toUpperCase() + helper.label.slice(1);
+	return {
+		title: t("chat:familyProvider.unreachable", { name }),
+		detail: t("chat:familyProvider.unreachableHint", { name: first.label }),
+	};
+}
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ARG_MAX = 200;
 const RESULT_MAX = 400;

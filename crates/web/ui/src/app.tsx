@@ -621,7 +621,7 @@ function applyModels(models: ModelEntry[]): void {
 	// Dual-write to state.js for backward compat
 	S.setModels(arr);
 	if (arr.length === 0) return;
-	const saved = localStorage.getItem("moltis-model") || "";
+	const saved = gon.familyMode() ? modelStore.selectedModelId.value : modelStore.savedModelId();
 	const found = arr.find((m) => m.id === saved);
 	if (found) {
 		modelStore.select(found.id);
@@ -629,7 +629,7 @@ function applyModels(models: ModelEntry[]): void {
 	} else {
 		modelStore.select(arr[0].id);
 		S.setSelectedModelId(arr[0].id);
-		localStorage.setItem("moltis-model", modelStore.selectedModelId.value);
+		modelStore.saveModelId(modelStore.selectedModelId.value);
 	}
 }
 

@@ -84,6 +84,32 @@ provider = "openai"
 base_url = "http://127.0.0.1:${MOLTIS_E2E_SPEECH_PORT}/v1"
 EOF
 fi
+# family-provider.spec.js answers as the second machine on this port.
+if [ -n "${MOLTIS_E2E_FAMILY_HELPER_PORT:-}" ]; then
+	cat >> "${CONFIG_TOML}" <<EOF
+
+[providers]
+offered = ["custom-splash", "custom-macbook"]
+
+[providers.custom-splash]
+base_url = "http://127.0.0.1:9/v1"
+api_key = "e2e"
+models = ["small"]
+fetch_models = false
+
+[providers.custom-macbook]
+base_url = "http://127.0.0.1:${MOLTIS_E2E_FAMILY_HELPER_PORT}/v1"
+api_key = "e2e"
+models = ["big"]
+fetch_models = false
+
+[chat]
+priority_models = ["small"]
+
+[failover]
+exact_model = true
+EOF
+fi
 export MOLTIS_E2E_CONFIG_TOML="${CONFIG_TOML}"
 export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-family${MOLTIS_E2E_SPEECH_PORT:+-voice}"
 export MOLTIS_FRONT_DOOR_OWNER="${MOLTIS_E2E_FAMILY_OWNER}"

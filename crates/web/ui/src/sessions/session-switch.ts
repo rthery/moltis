@@ -1,6 +1,7 @@
 // ── Session switching: switch, restore, refresh ─────────────────
 
 import { chatAddMsg, removeThinking, setComposerStopButton, updateCommandInputUI, updateTokenBar } from "../chat-ui";
+import * as gon from "../gon";
 import { sendRpc } from "../helpers";
 import { modelDisplayLabel, modelTitle, updateModelComboAvailability } from "../models";
 import { restoreNodeSelection } from "../nodes-selector";
@@ -109,13 +110,17 @@ export function restoreSessionState(entry: SessionMeta, projectId?: string): voi
 	if (entry.model) {
 		modelStore.select(baseModelId);
 		S.setSelectedModelId(baseModelId);
-		localStorage.setItem("moltis-model", baseModelId);
+		modelStore.saveModelId(baseModelId);
 		const found = modelStore.getById(baseModelId);
 		if (S.modelComboLabel) {
 			const label = found ? modelDisplayLabel(found) : baseModelId;
 			S.modelComboLabel.textContent = label;
 			S.modelComboLabel.title = found ? modelTitle(found) : label;
 		}
+	} else if (gon.familyMode()) {
+		const first = modelStore.models.value[0]?.id || "";
+		modelStore.select(first);
+		S.setSelectedModelId(first);
 	}
 	updateSandboxUI(entry.sandbox_enabled !== false);
 	updateSandboxImageUI(entry.sandbox_image || null);
