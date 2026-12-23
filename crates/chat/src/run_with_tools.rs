@@ -54,7 +54,7 @@ use crate::{
     models::DisabledModelsStore,
     prompt::{
         apply_runtime_tool_filters, build_policy_context, build_tool_context,
-        prompt_build_limits_from_config,
+        move_user_to_first_message, prompt_build_limits_from_config,
     },
     runtime::ChatRuntime,
     service::{
@@ -253,7 +253,19 @@ pub(crate) async fn run_with_tools(
     let guidelines_text = private_context
         .then_some(persona.guidelines_text.as_deref())
         .flatten();
-    let prompt_runtime_context = private_context.then_some(runtime_context).flatten();
+    let mut prompt_runtime_context = private_context
+        .then_some(runtime_context)
+        .flatten()
+        .cloned();
+    if let Some(context) = &mut prompt_runtime_context {
+        move_user_to_first_message(
+            context,
+            &persona.config,
+            &persona.user,
+            effective_memory_text,
+        );
+    }
+    let prompt_runtime_context = prompt_runtime_context.as_ref();
 
     // Build system prompt:
     // - Native tools: full prompt with tool schemas sent via API

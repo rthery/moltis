@@ -46,6 +46,12 @@ pub struct PromptHostRuntimeContext {
     pub today: Option<String>,
     /// Explicit ranges for relative dates, given with today's date when enabled.
     pub calendar: Option<String>,
+    /// What only this user's chats hold ([`about_user`](super::about_user)), given before
+    /// the calendar. The system prompt then leaves it out, so that a local server reads that
+    /// prompt once for everyone with the same tools.
+    pub about_user: Option<String>,
+    /// Asked for next to each message when `about_user` is set.
+    pub answer_language: Option<moltis_config::AnswerLanguage>,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub session_key: Option<String>,

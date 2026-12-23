@@ -6,7 +6,7 @@ pub(crate) mod types;
 
 pub use {
     builder::{
-        build_system_prompt, build_system_prompt_minimal_runtime,
+        about_user, build_system_prompt, build_system_prompt_minimal_runtime,
         build_system_prompt_minimal_runtime_details, build_system_prompt_with_session_runtime,
         build_system_prompt_with_session_runtime_details, calendar_opening,
         prepend_datetime_to_user_content, runtime_datetime_message,

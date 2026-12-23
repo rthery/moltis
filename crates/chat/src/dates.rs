@@ -1,6 +1,7 @@
-//! Where the calendar and the time go in a chat. A local server only reuses what it read
-//! word for word, so an earlier message is sent again exactly as it was the first time: the
-//! calendar once, on the chat's first message, and each message with its own time.
+//! Where the user, the calendar and the time go in a chat. A local server only reuses what
+//! it read word for word, so an earlier message is sent again exactly as it was the first
+//! time: the user and the calendar once, on the chat's first message, and each message with
+//! its own time.
 
 use {
     chrono::{DateTime, Timelike, Utc},
@@ -69,7 +70,7 @@ fn is_user(message: &Value) -> bool {
 fn at_minute(
     context: &PromptRuntimeContext,
     at: DateTime<Utc>,
-    calendar: bool,
+    opening: bool,
 ) -> PromptRuntimeContext {
     let mut context = context.clone();
     let at = at.with_second(0).unwrap_or(at);
@@ -77,8 +78,9 @@ fn at_minute(
         at,
         context.host.timezone.as_deref(),
     ));
-    if !calendar {
+    if !opening {
         context.host.calendar = None;
+        context.host.about_user = None;
     }
     context
 }
@@ -147,6 +149,21 @@ mod tests {
         assert_eq!(sent[0]["content"], first);
         assert_eq!(sent[1]["content"], "Bonjour !");
         assert_eq!(sent[2]["content"], second);
+    }
+
+    #[test]
+    fn the_user_stands_once_before_the_calendar() {
+        let mut context = context(Some("Calendar."));
+        context.host.about_user = Some("The user's name is Ann.".into());
+        let ctx = Some(&context);
+        let now = at("2026-12-23T08:00:31Z");
+        let first = text(date_message(UserContent::text("Bonjour"), &[], ctx, now));
+        assert!(first.starts_with("[The user's name is Ann.\nCalendar.\nThe current user"));
+
+        let history = [stored("Bonjour", "2026-12-23T08:00:30Z")];
+        assert_eq!(date_history(&history, ctx).unwrap()[0]["content"], first);
+        let second = text(date_message(UserContent::text("Oui"), &history, ctx, now));
+        assert!(!second.contains("Ann"));
     }
 
     #[test]

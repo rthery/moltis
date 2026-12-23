@@ -5,8 +5,8 @@ use {
         model::{ContentPart, UserContent},
         prompt::{
             ModelFamily, PromptBuildLimits, PromptHostRuntimeContext, PromptRuntimeContext,
-            PromptSandboxRuntimeContext, build_system_prompt, build_system_prompt_minimal_runtime,
-            build_system_prompt_with_session_runtime,
+            PromptSandboxRuntimeContext, about_user, build_system_prompt,
+            build_system_prompt_minimal_runtime, build_system_prompt_with_session_runtime,
             build_system_prompt_with_session_runtime_details, calendar_opening,
             formatting::{
                 format_compact_tool_schema, format_moltis_runtime_line, tool_call_guidance,
@@ -385,6 +385,8 @@ fn test_runtime_context_injected_when_provided() {
             time: Some("2026-02-17 16:18:00 CET".into()),
             today: Some("2026-02-17".into()),
             calendar: None,
+            about_user: None,
+            answer_language: None,
             provider: Some("openai".into()),
             model: Some("gpt-5".into()),
             session_key: Some("main".into()),
@@ -1591,4 +1593,60 @@ fn compact_prompt_keeps_memory_and_shortens_the_tool_list() {
     ] {
         assert!(full.contains(gone) && !short.contains(gone), "{gone}");
     }
+}
+
+#[test]
+fn two_users_with_the_same_tools_share_the_system_prompt() {
+    let sent = |name: &str, language, memory: &str, shared: bool| {
+        let user = UserProfile {
+            name: Some(name.into()),
+            answer_language: language,
+            ..Default::default()
+        };
+        let runtime = PromptRuntimeContext {
+            host: PromptHostRuntimeContext {
+                time: Some("2026-12-23 09:00:00 CET".into()),
+                calendar: Some("Calendar.".into()),
+                about_user: shared.then(|| about_user(Some(name), Some(memory))),
+                answer_language: language.filter(|_| shared),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let system = build_system_prompt_with_session_runtime_details(
+            &ToolRegistry::new(),
+            true,
+            None,
+            &[],
+            None,
+            Some(&user),
+            None,
+            None,
+            None,
+            None,
+            Some(&runtime),
+            Some(memory),
+            PromptBuildLimits {
+                compact: true,
+                ..Default::default()
+            },
+            None,
+        )
+        .prompt;
+        let message = runtime_datetime_message(Some(&runtime)).unwrap();
+        assert!(
+            calendar_opening(Some(&runtime)).is_some_and(|o| format!("[{message}").starts_with(&o))
+        );
+        (system, message)
+    };
+    let french = Some(AnswerLanguage::Fr);
+    let (ann, to_ann) = sent("Ann", french, "Ann likes tea.", true);
+    let (paul, to_paul) = sent("Paul", None, "", true);
+    assert_eq!(ann, paul);
+    assert!(!ann.contains("Ann") && !ann.contains("tea") && !ann.contains("French"));
+    assert!(to_ann.contains("The user's name is Ann.") && to_ann.contains("Ann likes tea."));
+    assert!(to_ann.contains("Always reply in French"));
+    assert!(!to_paul.contains("Ann") && !to_paul.contains("Always reply"));
+    let (alone, _) = sent("Ann", french, "Ann likes tea.", false);
+    assert!(alone.contains("name is Ann.") && alone.contains("tea") && alone.contains("French"));
 }

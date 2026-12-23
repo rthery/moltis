@@ -10,7 +10,7 @@ use {
             },
             types::{
                 DEFAULT_WORKSPACE_FILE_MAX_CHARS, PromptBuildLimits, PromptBuildMetadata,
-                PromptBuildOutput, PromptRuntimeContext,
+                PromptBuildOutput, PromptHostRuntimeContext, PromptRuntimeContext,
             },
         },
         tool_registry::ToolRegistry,
@@ -251,12 +251,48 @@ pub fn prepend_datetime_to_user_content(
     })
 }
 
-/// What [`prepend_datetime_to_user_content`] starts every message of a day with: the
+/// What [`prepend_datetime_to_user_content`] starts a chat with: the user and the
 /// calendar, before the time that changes. A warm-up can have a local model read it.
 #[must_use]
 pub fn calendar_opening(runtime_context: Option<&PromptRuntimeContext>) -> Option<String> {
-    let calendar = runtime_context?.host.calendar.as_deref()?;
-    (!calendar.is_empty()).then(|| format!("[{calendar}\n"))
+    let opening = opening_text(&runtime_context?.host);
+    (!opening.is_empty()).then(|| format!("[{opening}"))
+}
+
+fn opening_text(host: &PromptHostRuntimeContext) -> String {
+    let mut text = String::new();
+    for part in [&host.about_user, &host.calendar].into_iter().flatten() {
+        if !part.is_empty() {
+            text.push_str(part);
+            text.push('\n');
+        }
+    }
+    text
+}
+
+/// The user's name and `MEMORY.md`, for [`PromptHostRuntimeContext::about_user`].
+#[must_use]
+pub fn about_user(name: Option<&str>, memory_text: Option<&str>) -> String {
+    let mut text = String::new();
+    if let Some(name) = name {
+        text.push_str(&format!("The user's name is {name}.\n"));
+    }
+    if let Some(memory) = memory_text.filter(|memory| !memory.is_empty()) {
+        text.push_str("What you already know about the user:\n\n");
+        append_memory_text(&mut text, memory);
+        text.push('\n');
+    }
+    text
+}
+
+fn append_memory_text(prompt: &mut String, text: &str) {
+    let _ = append_truncated_text_block(
+        prompt,
+        "MEMORY.md",
+        text,
+        MEMORY_BOOTSTRAP_MAX_CHARS,
+        "\n\n*(MEMORY.md truncated: use `memory_search` for the rest)*\n",
+    );
 }
 
 /// Build a short datetime string suitable for injection as a trailing system message.
@@ -279,10 +315,7 @@ pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) 
             .filter(|value| !value.is_empty())
             .map(|today| format!("The current user date is {today}."))?
     };
-    let mut message = match runtime.host.calendar.as_deref() {
-        Some(calendar) if !calendar.is_empty() => format!("{calendar}\n{message}"),
-        _ => message,
-    };
+    let mut message = format!("{}{message}", opening_text(&runtime.host));
     if runtime.host.follow_message_language {
         message.push('\n');
         match runtime.host.spoken_language.map(|l| l.english_name()) {
@@ -292,10 +325,21 @@ pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) 
             None => message.push_str(FOLLOW_MESSAGE_LANGUAGE),
         }
     }
+    if let Some(language) = runtime.host.answer_language {
+        message.push('\n');
+        message.push_str(&always_reply_in(language));
+    }
     Some(message)
 }
 
 const FOLLOW_MESSAGE_LANGUAGE: &str = "Always reply in the same language as the user's latest message: an English message gets an English answer, a French message gets a French answer.";
+
+fn always_reply_in(language: moltis_config::AnswerLanguage) -> String {
+    format!(
+        "Always reply in {}, whatever language the user writes in.",
+        language.english_name()
+    )
+}
 
 fn build_system_prompt_full(
     tools: &ToolRegistry,
@@ -319,6 +363,9 @@ fn build_system_prompt_full(
     } else {
         Vec::new()
     };
+    let shared = runtime_context.is_some_and(|context| context.host.about_user.is_some());
+    let user = user.filter(|_| !shared);
+    let memory_text = memory_text.filter(|_| !shared);
     let mut prompt = String::from(if include_tools {
         "You are a helpful assistant. You can use tools when needed.\n\n"
     } else {
@@ -421,10 +468,8 @@ fn append_identity_and_user_sections(
         prompt.push_str(&format!("The user's name is {name}.\n"));
     }
     if let Some(language) = user.and_then(|profile| profile.answer_language) {
-        prompt.push_str(&format!(
-            "Always reply in {}, whatever language the user writes in.\n",
-            language.english_name()
-        ));
+        prompt.push_str(&always_reply_in(language));
+        prompt.push('\n');
     }
     if identity.is_some() || user.is_some() {
         prompt.push('\n');
@@ -708,13 +753,7 @@ fn append_compact_memory_section(
 
     prompt.push_str("## Long-Term Memory\n\n");
     if let Some(text) = memory_content {
-        let _ = append_truncated_text_block(
-            prompt,
-            "MEMORY.md",
-            text,
-            MEMORY_BOOTSTRAP_MAX_CHARS,
-            "\n\n*(MEMORY.md truncated: use `memory_search` for the rest)*\n",
-        );
+        append_memory_text(prompt, text);
         prompt.push_str("\n\n");
         prompt.push_str("This is what you already know about the user.\n\n");
     }

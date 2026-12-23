@@ -9,6 +9,7 @@ use {
         prompt::{
             PromptBuildLimits, PromptHostRuntimeContext, PromptModeRuntimeContext, PromptNodeInfo,
             PromptNodesRuntimeContext, PromptRuntimeContext, PromptSandboxRuntimeContext,
+            about_user,
         },
         tool_registry::ToolSource,
     },
@@ -567,6 +568,20 @@ fn apply_family_context(host: &mut PromptHostRuntimeContext, language_chosen: bo
     host.session_key = None;
     host.remote_ip = None;
     host.follow_message_language = !language_chosen;
+}
+
+/// With the short prompt, what is about one person goes in the chat's first message, before
+/// the calendar: the system prompt is then the same for everyone with the same tools.
+pub(crate) fn move_user_to_first_message(
+    context: &mut PromptRuntimeContext,
+    config: &moltis_config::MoltisConfig,
+    user: &moltis_config::UserProfile,
+    memory_text: Option<&str>,
+) {
+    if config.chat.compact_prompt && context.host.calendar.is_some() {
+        context.host.about_user = Some(about_user(user.name.as_deref(), memory_text));
+        context.host.answer_language = user.answer_language;
+    }
 }
 
 pub(crate) fn apply_request_runtime_context(host: &mut PromptHostRuntimeContext, params: &Value) {

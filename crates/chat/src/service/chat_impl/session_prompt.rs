@@ -11,7 +11,10 @@ use {
     moltis_config::ToolRegistryMode,
 };
 
-use {super::*, crate::memory_tools::install_agent_scoped_memory_tools};
+use {
+    super::*,
+    crate::{memory_tools::install_agent_scoped_memory_tools, prompt::move_user_to_first_message},
+};
 
 /// Past this, the user has long asked their question.
 const WARM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -134,6 +137,13 @@ impl LiveChatService {
         if tools_enabled && matches!(persona.config.tools.registry_mode, ToolRegistryMode::Lazy) {
             registry = moltis_agents::lazy_tools::wrap_registry_lazy(registry);
         }
+
+        move_user_to_first_message(
+            &mut runtime_context,
+            &persona.config,
+            &persona.user,
+            persona.memory_text.as_deref(),
+        );
 
         // Build the system prompt.
         let prompt_limits = prompt_build_limits_from_config(&persona.config);
