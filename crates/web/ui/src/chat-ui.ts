@@ -1,6 +1,7 @@
 // ── Chat UI ─────────────────────────────────────────────────
 
 import { decodeHTML, decodeHTMLAttribute } from "entities/lib/decode.js";
+import { serviceGlyph } from "./family";
 import { familyMode, get as gonGet } from "./gon";
 import { formatTokens, parseErrorMessage, renderDocument, sendRpc, updateCountdown } from "./helpers";
 import { locale, t } from "./i18n";
@@ -764,7 +765,7 @@ function mkEl<K extends keyof HTMLElementTagNameMap>(
 }
 
 function mcpApprovalGlyph(server: string): SVGSVGElement | null {
-	const safe = /^[a-z0-9-]+$/.test(server) && document.getElementById(`fg-${server}`) ? server : "plug";
+	const safe = serviceGlyph(server) ?? "plug";
 	if (!document.getElementById(`fg-${safe}`)) return null;
 	const svg = document.createElementNS(SVG_NS, "svg");
 	svg.setAttribute("class", "mcp-approval-glyph");

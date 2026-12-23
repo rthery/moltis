@@ -30,12 +30,14 @@ export function saveMode(mode: string): void {
 		localStorage.setItem("moltis-theme", mode);
 		return;
 	}
-	const lang = readPrefs().lang || document.documentElement.lang || "en";
+	const prefs = readPrefs();
+	const lang = prefs.lang || document.documentElement.lang || "en";
+	const icons = prefs.icons ? `&icons=${prefs.icons}` : "";
 	const host = location.hostname;
 	const labels = host.split(".");
 	const domain = labels.length > 2 && !/^[\d.]+$/.test(host) ? `; Domain=${labels.slice(1).join(".")}` : "";
 	const secure = location.protocol === "https:" ? "; Secure" : "";
-	document.cookie = `penates_prefs=theme=${mode}&lang=${lang}; Path=/; Max-Age=31536000; SameSite=Lax${domain}${secure}`;
+	document.cookie = `penates_prefs=theme=${mode}&lang=${lang}${icons}; Path=/; Max-Age=31536000; SameSite=Lax${domain}${secure}`;
 }
 
 function getSystemTheme(): "dark" | "light" {

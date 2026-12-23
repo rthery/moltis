@@ -1,5 +1,6 @@
 // ── Vesta top bar: New chat, launcher and account menu, like the Penates shell ──
 
+import { serviceGlyph } from "./family";
 import { closeFamilyDrawer, type FamilyIconName, familyIconEl, familyInitials, familyUserName } from "./family-chats";
 import { familyMode, get } from "./gon";
 import { t } from "./i18n";
@@ -9,7 +10,6 @@ import { startNewSession } from "./sessions";
 import type { FamilyApp } from "./types/gon";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const GLYPH_ID = /^[a-z0-9-]+$/;
 
 interface Popover {
 	button: HTMLButtonElement;
@@ -90,10 +90,11 @@ function appGlyph(app: FamilyApp): Element {
 	const box = document.createElement("span");
 	box.className = "family-launcher-glyph";
 	box.setAttribute("aria-hidden", "true");
-	if (GLYPH_ID.test(app.id) && document.getElementById(`fg-${app.id}`)) {
+	const glyph = serviceGlyph(app.id);
+	if (glyph) {
 		const svg = document.createElementNS(SVG_NS, "svg");
 		const use = document.createElementNS(SVG_NS, "use");
-		use.setAttribute("href", `#fg-${app.id}`);
+		use.setAttribute("href", `#fg-${glyph}`);
 		svg.appendChild(use);
 		box.appendChild(svg);
 	} else {
@@ -165,9 +166,15 @@ function buildLauncher(apps: FamilyApp[]): HTMLElement[] {
 		const link = document.createElement("a");
 		link.href = app.url;
 		link.appendChild(appGlyph(app));
-		const name = document.createElement("span");
-		name.textContent = app.name;
-		link.appendChild(name);
+		const names = document.createElement("span");
+		names.className = "family-launcher-names";
+		names.append(app.name);
+		if (app.also) {
+			const also = document.createElement("small");
+			also.textContent = app.also;
+			names.append(also);
+		}
+		link.appendChild(names);
 		if (isCurrent(app.url)) link.setAttribute("aria-current", "page");
 		else link.addEventListener("click", () => openAsApp(link));
 		item.appendChild(link);
@@ -259,6 +266,12 @@ export function initFamilyShell(): void {
 	actions.appendChild(add);
 	const apps = get("family")?.apps || [];
 	if (apps.length > 0) actions.append(...buildLauncher(apps));
+	const also = apps.find((app) => isCurrent(app.url))?.also;
+	if (also) {
+		const small = document.createElement("small");
+		small.textContent = also;
+		document.getElementById("titleName")?.after(small);
+	}
 	actions.append(...buildAccount());
 	document.addEventListener("click", onDocumentClick);
 	document.addEventListener("keydown", onKeydown);

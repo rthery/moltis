@@ -729,6 +729,8 @@ pub(super) fn build_schema_map() -> KnownKeys {
                         ("id", Leaf),
                         ("name", Leaf),
                         ("url", Leaf),
+                        ("also", Leaf),
+                        ("icon", Leaf),
                     ])))),
                 ),
                 (

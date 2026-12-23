@@ -24,7 +24,7 @@ test.describe("Family mode (Vesta front door)", () => {
 	test("top bar is the Penates shell: brand, new chat, launcher, account", async ({ page }) => {
 		await page.goto("/chats/main");
 		await expect(page.locator("html")).toHaveAttribute("data-family", "");
-		await expect(page.locator(".family-brand")).toHaveText("e2e-bot");
+		await expect(page.locator(".family-brand")).toHaveText("e2e-botAssistant");
 		await expect(page.locator("#settingsBtn")).toHaveCount(0);
 		await expect(page.locator(".theme-btn")).toHaveCount(0);
 		await expect(page.locator("#memoryInfo")).toHaveCount(0);
@@ -36,7 +36,10 @@ test.describe("Family mode (Vesta front door)", () => {
 		await launcherBtn.click();
 		const launcher = page.locator("#familyLauncher");
 		await expect(launcher).toBeVisible();
-		await expect(launcher.getByRole("link")).toHaveText(["Visum", "Vesta"]);
+		await expect(launcher.getByRole("link")).toHaveText(["Visum", "RecipesGarum", "VestaAssistant"]);
+		const glyph = (name) => launcher.getByRole("link", { name }).locator("use");
+		await expect(glyph("Visum")).toHaveAttribute("href", "#fg-visum");
+		await expect(glyph("Recipes")).toHaveAttribute("href", "#fg-soup");
 		await expect(launcher.getByRole("link", { name: "Vesta" })).toHaveAttribute("aria-current", "page");
 		await expect(launcher.getByRole("link", { name: "Visum" })).not.toHaveAttribute("aria-current");
 		await expect(launcher.getByRole("link", { name: "Visum" })).toHaveAttribute("href", "https://visum.example.org");
@@ -847,13 +850,15 @@ test.describe("Family mode profile and about", () => {
 	});
 
 	test("Profile theme buttons write penates_prefs and data-theme", async ({ page, context }) => {
+		const saved = { name: "penates_prefs", value: "lang=en&icons=latin", domain: "127.0.0.1", path: "/" };
+		await context.addCookies([saved]);
 		await openProfile(page);
 		const theme = page.getByRole("group", { name: "Theme" });
 		await theme.getByRole("button", { name: "Dark" }).click();
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 		await expect(theme.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
 		let cookie = (await context.cookies()).find((c) => c.name === "penates_prefs");
-		expect(cookie?.value).toMatch(/^theme=dark&lang=/);
+		expect(cookie?.value).toMatch(/^theme=dark&lang=en&icons=latin$/);
 
 		await theme.getByRole("button", { name: "Light" }).click();
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "light");

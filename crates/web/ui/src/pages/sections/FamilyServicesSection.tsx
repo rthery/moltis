@@ -2,6 +2,7 @@
 
 import type { VNode } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { serviceGlyph } from "../../family";
 import * as gon from "../../gon";
 import { t } from "../../i18n";
 import { showToast } from "../../ui";
@@ -10,10 +11,6 @@ import { listServices, runServiceAction, type ServiceAction, type VestaService }
 interface Busy {
 	name: string;
 	action: ServiceAction;
-}
-
-function glyphName(glyph: string | null): string {
-	return glyph && /^[a-z0-9-]+$/.test(glyph) && document.getElementById(`fg-${glyph}`) ? glyph : "plug";
 }
 
 function caption(svc: VestaService, botName: string): string {
@@ -106,7 +103,7 @@ export function FamilyServicesSection(): VNode {
 						return (
 							<div key={svc.name} className="family-settings-row" data-service={svc.name} data-state={svc.state}>
 								<svg className="family-service-glyph" aria-hidden="true">
-									<use href={`#fg-${glyphName(svc.glyph)}`} />
+									<use href={`#fg-${serviceGlyph(svc.glyph) ?? "plug"}`} />
 								</svg>
 								<div className="family-settings-text">
 									<div className="family-settings-label">{svc.label}</div>

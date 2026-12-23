@@ -304,5 +304,9 @@ export interface FamilyApp {
 	/** Glyph id. */
 	id: string;
 	name: string;
+	/** Smaller name below. */
+	also?: string | null;
 	url: string;
+	/** Glyph id shown instead of the one of `id`. */
+	icon?: string | null;
 }

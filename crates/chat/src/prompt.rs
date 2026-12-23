@@ -579,7 +579,13 @@ pub(crate) fn move_user_to_first_message(
     memory_text: Option<&str>,
 ) {
     if config.chat.compact_prompt && context.host.calendar.is_some() {
-        context.host.about_user = Some(about_user(user.name.as_deref(), memory_text));
+        let apps: Vec<(&str, &str)> = config
+            .family
+            .apps
+            .iter()
+            .filter_map(|app| Some((app.name.as_str(), app.also.as_deref()?)))
+            .collect();
+        context.host.about_user = Some(about_user(user.name.as_deref(), &apps, memory_text));
         context.host.answer_language = user.answer_language;
         context.host.whole_lists = true;
     }

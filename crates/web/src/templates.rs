@@ -129,7 +129,9 @@ struct FamilyGon {
 struct FamilyAppGon {
     id: String,
     name: String,
+    also: Option<String>,
     url: String,
+    icon: Option<String>,
 }
 
 /// `url` when it is an http(s) link, so config cannot inject `javascript:` hrefs.
@@ -259,7 +261,9 @@ async fn build_family_gon(gw: &GatewayState) -> FamilyGon {
                 Some(FamilyAppGon {
                     id: app.id.clone(),
                     name: app.name.clone(),
+                    also: app.also.clone(),
                     url: web_url(&app.url)?,
+                    icon: app.icon.clone(),
                 })
             })
             .collect(),

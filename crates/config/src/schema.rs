@@ -419,6 +419,7 @@ pub struct MoltisConfig {
 /// id = "visum"
 /// name = "Visum"
 /// url = "https://visum.example.org/"
+/// also = "Photos"
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -449,13 +450,16 @@ impl FamilyConfig {
     }
 }
 
-/// A launcher entry; `id` names its glyph.
+/// A launcher entry; `id` names its glyph, or `icon` when set.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FamilyApp {
     pub id: String,
     pub name: String,
     pub url: String,
+    /// The smaller name below, also told to the model.
+    pub also: Option<String>,
+    pub icon: Option<String>,
 }
 
 /// `name` is the `[providers.<name>]` key; `label` reads inside a sentence.

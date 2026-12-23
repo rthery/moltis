@@ -1597,6 +1597,14 @@ fn compact_prompt_keeps_memory_and_shortens_the_tool_list() {
 }
 
 #[test]
+fn the_first_message_gives_both_names_of_each_app() {
+    let apps = [("Photos", "Visum"), ("Music", "Odeum")];
+    let text = about_user(Some("Ann"), &apps, None);
+    assert!(text.contains("The names of the home's apps: Photos (or Visum), Music (or Odeum).\n"));
+    assert!(!about_user(Some("Ann"), &[], None).contains("apps"));
+}
+
+#[test]
 fn two_users_with_the_same_tools_share_the_system_prompt() {
     let sent = |name: &str, language, memory: &str, shared: bool| {
         let user = UserProfile {
@@ -1608,7 +1616,7 @@ fn two_users_with_the_same_tools_share_the_system_prompt() {
             host: PromptHostRuntimeContext {
                 time: Some("2026-12-23 09:00:00 CET".into()),
                 calendar: Some("Calendar.".into()),
-                about_user: shared.then(|| about_user(Some(name), Some(memory))),
+                about_user: shared.then(|| about_user(Some(name), &[], Some(memory))),
                 answer_language: language.filter(|_| shared),
                 whole_lists: shared,
                 ..Default::default()

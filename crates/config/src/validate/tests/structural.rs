@@ -91,8 +91,10 @@ url = "http://macbook.local:8000/v1"
 
 [[family.apps]]
 id = "visum"
-name = "Visum"
+name = "Photos"
 url = "https://visum.example.org/"
+also = "Visum"
+icon = "image"
 "#;
     let result = validate_toml_str(toml);
     let unknown: Vec<_> = result

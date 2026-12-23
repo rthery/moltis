@@ -71,6 +71,14 @@ function toolTitle(call: FamilyMcpTool): string {
 	return capitalize(call.tool.replace(/[_-]+/g, " ").trim()) || call.tool;
 }
 
+/** Id of the drawn glyph for a service: its app's `icon`, else its own; null when neither is drawn. */
+export function serviceGlyph(id: string | null): string | null {
+	const icon = get("family")?.apps?.find((app) => app.id === id)?.icon;
+	const drawn = (glyph?: string | null) =>
+		!!glyph && /^[a-z0-9-]+$/.test(glyph) && document.getElementById(`fg-${glyph}`) !== null;
+	return [icon, id].find(drawn) ?? null;
+}
+
 function serviceLabel(server: string): string {
 	const services = get("family")?.services || [];
 	return services.find((s) => s.mcp === server)?.label || capitalize(server.replace(/[_-]+/g, " "));

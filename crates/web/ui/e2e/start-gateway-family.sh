@@ -26,6 +26,13 @@ name = "Visum"
 url = "https://visum.example.org"
 
 [[family.apps]]
+id = "garum"
+name = "Recipes"
+also = "Garum"
+icon = "soup"
+url = "https://garum.example.org"
+
+[[family.apps]]
 id = "evil"
 name = "Evil"
 url = "javascript:alert(1)"
@@ -55,6 +62,7 @@ cat >> "${CONFIG_TOML}" <<EOF
 [[family.apps]]
 id = "vesta"
 name = "Vesta"
+also = "Assistant"
 url = "http://127.0.0.1:${MOLTIS_E2E_FAMILY_PORT}/"
 EOF
 # family-voice.spec.js serves the model and the speech on this port.

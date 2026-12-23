@@ -20,6 +20,12 @@ html[data-family] .family-brand {
 	white-space: nowrap;
 }
 
+html[data-family] .family-brand small {
+	align-self: end;
+	color: var(--muted);
+	font: 400 12px/24px var(--font-body);
+}
+
 html[data-family] .family-topbar .status-dot:not(.connected) {
 	margin-left: 4px;
 }
@@ -156,6 +162,17 @@ html[data-family] .family-launcher a {
 	color: var(--text);
 	font: 500 12px/16px var(--font-body);
 	text-decoration: none;
+}
+
+html[data-family] .family-launcher-names {
+	display: grid;
+	text-align: center;
+}
+
+html[data-family] .family-launcher-names small {
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 400;
 }
 
 html[data-family] .family-launcher a:hover {
@@ -772,6 +789,10 @@ html[data-family] .family-settings-sidebar .settings-group-label {
 }
 
 @media (max-width: 767.98px) {
+	html[data-family] .family-brand small {
+		display: none;
+	}
+
 	html[data-family] body:has(.family-settings-phead) > header {
 		display: none;
 	}

@@ -270,12 +270,24 @@ fn opening_text(host: &PromptHostRuntimeContext) -> String {
     text
 }
 
-/// The user's name and `MEMORY.md`, for [`PromptHostRuntimeContext::about_user`].
+/// The user's name, the names of their apps and `MEMORY.md`, for
+/// [`PromptHostRuntimeContext::about_user`]. `apps` are the names the user sees, each with
+/// another one people use.
 #[must_use]
-pub fn about_user(name: Option<&str>, memory_text: Option<&str>) -> String {
+pub fn about_user(name: Option<&str>, apps: &[(&str, &str)], memory_text: Option<&str>) -> String {
     let mut text = String::new();
     if let Some(name) = name {
         text.push_str(&format!("The user's name is {name}.\n"));
+    }
+    if !apps.is_empty() {
+        let list: Vec<String> = apps
+            .iter()
+            .map(|(name, also)| format!("{name} (or {also})"))
+            .collect();
+        text.push_str(&format!(
+            "The names of the home's apps: {}.\n",
+            list.join(", ")
+        ));
     }
     if let Some(memory) = memory_text.filter(|memory| !memory.is_empty()) {
         text.push_str("What you already know about the user:\n\n");
