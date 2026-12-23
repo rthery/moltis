@@ -36,7 +36,9 @@ test.describe("Family mode (Vesta front door)", () => {
 		await launcherBtn.click();
 		const launcher = page.locator("#familyLauncher");
 		await expect(launcher).toBeVisible();
-		await expect(launcher.getByRole("link")).toHaveText(["Visum"]);
+		await expect(launcher.getByRole("link")).toHaveText(["Visum", "Vesta"]);
+		await expect(launcher.getByRole("link", { name: "Vesta" })).toHaveAttribute("aria-current", "page");
+		await expect(launcher.getByRole("link", { name: "Visum" })).not.toHaveAttribute("aria-current");
 		await expect(launcher.getByRole("link", { name: "Visum" })).toHaveAttribute("href", "https://visum.example.org");
 		await page.keyboard.press("Escape");
 		await expect(launcher).toBeHidden();
@@ -54,6 +56,25 @@ test.describe("Family mode (Vesta front door)", () => {
 		await menu.getByRole("menuitem", { name: "e2e-bot settings" }).click();
 		await expect(page).toHaveURL(/\/settings\/profile$/);
 		await expect(menu).toBeHidden();
+	});
+
+	test("an installed app's link is offered to install once", async ({ page }) => {
+		const fire = () =>
+			page.evaluate(() => {
+				const event = new Event("beforeinstallprompt", { cancelable: true });
+				event.prompt = () => Promise.resolve();
+				window.dispatchEvent(event);
+			});
+		await page.goto("/chats/main#install");
+		await expect(page.locator("#familyLauncherBtn")).toBeVisible();
+		await expect(page).toHaveURL(/\/chats\/main$/);
+		await fire();
+		const offer = page.locator("#familyInstallOffer");
+		await expect(offer).toContainText("Install e2e-bot as an app?");
+		await offer.getByRole("button", { name: "Install" }).click();
+		await expect(offer).toHaveCount(0);
+		await fire();
+		await expect(offer).toHaveCount(0);
 	});
 
 	test("Sign out logs out of the front door, then Atrium", async ({ page }) => {

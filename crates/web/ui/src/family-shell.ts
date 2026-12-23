@@ -18,6 +18,20 @@ interface Popover {
 
 const popovers: Popover[] = [];
 
+// Links between installed apps, as in the Penates shell (PEN-DOC-15).
+const INSTALL_HASH = "#install";
+const INSTALL_OFFER = "penates-install";
+const installed = window.matchMedia("(display-mode: standalone)");
+
+type InstallEvent = Event & { prompt(): Promise<unknown> };
+let installEvent: InstallEvent | null = null;
+
+// Listened for at load: the browser may fire it before the app has started.
+window.addEventListener("beforeinstallprompt", (event) => {
+	installEvent = event as InstallEvent;
+	offerInstall();
+});
+
 function botName(): string {
 	return get("identity")?.name?.trim() || "Vesta";
 }
@@ -88,6 +102,57 @@ function appGlyph(app: FamilyApp): Element {
 	return box;
 }
 
+function isCurrent(url: string): boolean {
+	return URL.canParse(url) && new URL(url).origin === window.location.origin;
+}
+
+/** A new browsing context is what lets the browser hand the link to the other installed app. */
+function openAsApp(link: HTMLAnchorElement): void {
+	if (!installed.matches) return;
+	link.target = "_blank";
+	link.rel = "noopener";
+	link.hash = INSTALL_HASH;
+}
+
+/** Shows the install offer once, to someone another installed app sent here. */
+function offerInstall(): void {
+	const event = installEvent;
+	if (!(event && familyMode()) || localStorage.getItem(INSTALL_OFFER) !== "wanted") return;
+	event.preventDefault();
+	localStorage.setItem(INSTALL_OFFER, "done");
+	const offer = document.createElement("div");
+	offer.id = "familyInstallOffer";
+	offer.className = "family-install-offer";
+	offer.setAttribute("role", "status");
+	const text = document.createElement("span");
+	text.textContent = t("chat:familyChats.installAsk", { name: botName() });
+	const install = document.createElement("button");
+	install.type = "button";
+	install.className = "provider-btn";
+	install.textContent = t("chat:familyChats.install");
+	install.addEventListener("click", () => {
+		offer.remove();
+		void event.prompt();
+	});
+	const dismiss = document.createElement("button");
+	dismiss.type = "button";
+	dismiss.className = "provider-btn provider-btn-secondary";
+	dismiss.textContent = t("chat:familyChats.installDismiss");
+	dismiss.addEventListener("click", () => offer.remove());
+	offer.append(text, install, dismiss);
+	document.body.appendChild(offer);
+}
+
+function initInstallOffer(): void {
+	if (window.location.hash === INSTALL_HASH) {
+		history.replaceState(history.state, "", window.location.pathname + window.location.search);
+		if (!(installed.matches || localStorage.getItem(INSTALL_OFFER))) {
+			localStorage.setItem(INSTALL_OFFER, "wanted");
+		}
+	}
+	offerInstall();
+}
+
 function buildLauncher(apps: FamilyApp[]): HTMLElement[] {
 	const button = topbarButton("familyLauncherBtn", "layoutGrid", t("chat:familyChats.services"));
 	const panel = document.createElement("nav");
@@ -103,6 +168,8 @@ function buildLauncher(apps: FamilyApp[]): HTMLElement[] {
 		const name = document.createElement("span");
 		name.textContent = app.name;
 		link.appendChild(name);
+		if (isCurrent(app.url)) link.setAttribute("aria-current", "page");
+		else link.addEventListener("click", () => openAsApp(link));
 		item.appendChild(link);
 		list.appendChild(item);
 	}
@@ -195,6 +262,7 @@ export function initFamilyShell(): void {
 	actions.append(...buildAccount());
 	document.addEventListener("click", onDocumentClick);
 	document.addEventListener("keydown", onKeydown);
+	initInstallOffer();
 }
 
 /** The line under the composer. No-op outside family mode. */

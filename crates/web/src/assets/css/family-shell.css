@@ -162,6 +162,33 @@ html[data-family] .family-launcher a:hover {
 	background: var(--surface2);
 }
 
+html[data-family] .family-launcher a[aria-current] {
+	background: var(--surface2);
+	font-weight: 600;
+}
+
+html[data-family] .family-install-offer {
+	position: fixed;
+	left: 50%;
+	bottom: max(16px, env(safe-area-inset-bottom));
+	transform: translateX(-50%);
+	z-index: 70;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	width: max-content;
+	max-width: calc(100vw - 32px);
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--surface);
+	box-shadow: 0 8px 24px rgb(0 0 0 / 20%);
+	color: var(--text);
+	font: 500 14px/20px var(--font-body);
+}
+
 html[data-family] .family-launcher-glyph {
 	display: inline-flex;
 	align-items: center;

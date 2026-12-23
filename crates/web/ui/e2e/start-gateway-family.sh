@@ -48,6 +48,14 @@ label = "Flamma"
 name = "custom-macbook"
 label = "the MacBook"
 EOF
+# Vesta itself, on the origin the browser is at.
+cat >> "${CONFIG_TOML}" <<EOF
+
+[[family.apps]]
+id = "vesta"
+name = "Vesta"
+url = "http://127.0.0.1:${MOLTIS_E2E_FAMILY_PORT}/"
+EOF
 # family-voice.spec.js serves the model and the speech on this port.
 if [ -n "${MOLTIS_E2E_SPEECH_PORT:-}" ]; then
 	cat >> "${CONFIG_TOML}" <<EOF
