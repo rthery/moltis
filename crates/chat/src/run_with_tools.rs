@@ -29,6 +29,7 @@ use {
         },
         tool_registry::ToolRegistry,
     },
+    moltis_common::private_chat,
     moltis_config::ToolMode,
     moltis_sessions::{PersistedMessage, store::SessionStore},
 };
@@ -49,7 +50,7 @@ use crate::{
     },
     chat_error::parse_chat_error,
     dates::{date_history, date_message},
-    memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools},
+    memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools, may_search_memory},
     message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
     prompt::{
@@ -178,6 +179,11 @@ pub(crate) async fn run_with_tools(
             persona.config.memory.agent_write_mode,
         );
     }
+    let private_allowed = private_chat::is_local_provider(provider.name());
+    if !private_allowed {
+        filtered_registry =
+            filtered_registry.clone_allowed_by(|name| !private_chat::is_private_tool(name));
+    }
     if tools_enabled
         && matches!(
             persona.config.tools.registry_mode,
@@ -204,6 +210,7 @@ pub(crate) async fn run_with_tools(
             && query.len() >= 10
             && !query.starts_with('/')
             && let Some(manager) = state.memory_manager()
+            && may_search_memory(manager.as_ref(), session_key)
         {
             #[cfg(feature = "metrics")]
             let prefetch_start = Instant::now();
@@ -1045,6 +1052,8 @@ pub(crate) async fn run_with_tools(
         prompt_runtime_context,
     );
     tool_context["_trace_correlation_key"] = serde_json::json!(run_id);
+    // Always set, so that the model's own arguments cannot set it.
+    tool_context[private_chat::ALLOWED_KEY] = serde_json::json!(private_allowed);
     if let Some(controls) = tool_controls {
         if let Some(active_tools) = controls.active_tools {
             tool_context["active_tools"] = serde_json::json!(active_tools);
@@ -1103,7 +1112,7 @@ pub(crate) async fn run_with_tools(
             info!(
                 run_id,
                 session = session_key,
-                error = %msg,
+                error = %private_chat::loggable(session_key, msg),
                 "context window exceeded — compacting and retrying"
             );
 
@@ -1215,7 +1224,7 @@ pub(crate) async fn run_with_tools(
                     .await
                 },
                 Err(e) => {
-                    warn!(run_id, error = %e, "retry compaction failed");
+                    warn!(run_id, error = %private_chat::loggable(session_key, &e.to_string()), "retry compaction failed");
                     broadcast(
                         state,
                         "chat",
@@ -1358,7 +1367,7 @@ pub(crate) async fn run_with_tools(
                     },
                     Err(error) => {
                         let error = error.to_string();
-                        warn!(run_id, error = %error, "voice reply generation skipped");
+                        warn!(run_id, error = %private_chat::loggable(session_key, &error), "voice reply generation skipped");
                         audio_warning = Some(error);
                         None
                     },
@@ -1442,7 +1451,7 @@ pub(crate) async fn run_with_tools(
         },
         Err(e) => {
             let error_str = e.to_string();
-            warn!(run_id, error = %error_str, "agent run error");
+            warn!(run_id, error = %private_chat::loggable(session_key, &error_str), "agent run error");
             state.set_run_error(run_id, error_str.clone()).await;
             let error_obj = parse_chat_error(&error_str, Some(provider_name));
             mark_unsupported_model(state, model_store, model_id, provider_name, &error_obj).await;

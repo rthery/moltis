@@ -283,6 +283,51 @@ impl HookPayload {
             Self::Command { .. } => HookEvent::Command,
         }
     }
+
+    /// Belongs to a private chat, or to the call that makes a chat private.
+    fn is_private(&self) -> bool {
+        use crate::private_chat::{is_private, is_private_tool};
+        match self {
+            Self::BeforeToolCall {
+                session_key,
+                tool_name,
+                ..
+            }
+            | Self::AfterToolCall {
+                session_key,
+                tool_name,
+                ..
+            }
+            | Self::ToolResultPersist {
+                session_key,
+                tool_name,
+                ..
+            } => is_private(session_key) || is_private_tool(tool_name),
+            Self::AfterLLMCall {
+                session_key,
+                tool_calls,
+                ..
+            } => {
+                is_private(session_key)
+                    || tool_calls
+                        .iter()
+                        .filter_map(|call| call.get("name").and_then(Value::as_str))
+                        .any(is_private_tool)
+            },
+            Self::BeforeAgentStart { session_key, .. }
+            | Self::AgentEnd { session_key, .. }
+            | Self::BeforeLLMCall { session_key, .. }
+            | Self::BeforeCompaction { session_key, .. }
+            | Self::AfterCompaction { session_key, .. }
+            | Self::MessageReceived { session_key, .. }
+            | Self::MessageSending { session_key, .. }
+            | Self::MessageSent { session_key, .. }
+            | Self::SessionStart { session_key, .. }
+            | Self::SessionEnd { session_key }
+            | Self::Command { session_key, .. } => is_private(session_key),
+            Self::GatewayStart { .. } | Self::GatewayStop => false,
+        }
+    }
 }
 
 // ── HookAction ──────────────────────────────────────────────────────────────
@@ -537,7 +582,7 @@ impl HookRegistry {
     pub async fn dispatch(&self, payload: &HookPayload) -> Result<HookAction> {
         let event = payload.event();
         let handlers = match self.handlers.get(&event) {
-            Some(h) if !h.is_empty() => h,
+            Some(h) if !h.is_empty() && !payload.is_private() => h,
             _ => return Ok(HookAction::Continue),
         };
 
@@ -559,7 +604,7 @@ impl HookRegistry {
     pub async fn dispatch_fail_closed(&self, payload: &HookPayload) -> Result<HookAction> {
         let event = payload.event();
         let handlers = match self.handlers.get(&event) {
-            Some(h) if !h.is_empty() => h,
+            Some(h) if !h.is_empty() && !payload.is_private() => h,
             _ => return Ok(HookAction::Continue),
         };
 
@@ -695,7 +740,7 @@ impl HookRegistry {
     pub fn dispatch_sync(&self, payload: &HookPayload) -> Result<HookAction> {
         let event = payload.event();
         let handlers = match self.handlers.get(&event) {
-            Some(h) if !h.is_empty() => h,
+            Some(h) if !h.is_empty() && !payload.is_private() => h,
             _ => return Ok(HookAction::Continue),
         };
 

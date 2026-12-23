@@ -359,4 +359,10 @@ export default {
 		undone: "Memory removed",
 		undoFailed: "Couldn't undo",
 	},
+	// ── Private chat ─────────────────────────────────────────
+	privateChat: {
+		banner:
+			"Private chat. It is kept nowhere: it disappears when you delete it, after 30 minutes without a message, or when {{name}} restarts.",
+		refused: "This chat holds private data, which this model may not receive. Choose another one.",
+	},
 };

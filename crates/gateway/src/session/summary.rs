@@ -14,7 +14,8 @@ use crate::state::GatewayState;
 /// the session has enough messages to be worth summarizing.
 pub(crate) async fn run_session_summary_if_enabled(state: &Arc<GatewayState>, session_key: &str) {
     let config = &state.config;
-    if !config.memory.enable_session_summary {
+    if !config.memory.enable_session_summary || moltis_common::private_chat::is_private(session_key)
+    {
         return;
     }
 

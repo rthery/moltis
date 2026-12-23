@@ -121,6 +121,11 @@ pub(crate) async fn send_chat_push_notification(
     text: &str,
     order: u64,
 ) {
+    let text = if moltis_common::private_chat::is_private(session_key) {
+        "New reply"
+    } else {
+        text
+    };
     let summary = summarize_for_notification(text, 140);
     if summary.is_empty() {
         debug!(session_key, "skipping push notification: empty summary");

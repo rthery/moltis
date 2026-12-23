@@ -34,6 +34,7 @@ export class Session {
 	externalSessionId: string | null;
 	mcpDisabled: boolean | undefined;
 	archived: boolean | undefined;
+	private: boolean;
 	activeChannel: boolean | string | undefined;
 	version: number;
 
@@ -77,6 +78,7 @@ export class Session {
 		this.externalSessionId = serverData.externalSessionId || null;
 		this.mcpDisabled = serverData.mcpDisabled;
 		this.archived = serverData.archived;
+		this.private = serverData.private === true;
 		this.activeChannel = serverData.activeChannel;
 		this.version = serverData.version || 0;
 
@@ -137,7 +139,9 @@ export class Session {
 		this.externalSessionId = serverData.externalSessionId || null;
 		this.mcpDisabled = serverData.mcpDisabled;
 		this.archived = serverData.archived;
+		this.private = serverData.private === true;
 		this.activeChannel = serverData.activeChannel;
+		if (this.private) this.preview = "";
 		this.updateBadge();
 		this.dataVersion.value++;
 		return true;
@@ -190,6 +194,7 @@ export class Session {
 			mcpDisabled: this.mcpDisabled,
 			preview: this.preview,
 			archived: this.archived,
+			private: this.private,
 			agent_id: this.agent_id,
 			mode_id: this.mode_id,
 			node_id: this.node_id,

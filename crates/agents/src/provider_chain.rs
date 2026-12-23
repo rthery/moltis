@@ -141,6 +141,15 @@ pub fn classify_error(err: &anyhow::Error) -> ProviderErrorKind {
     ProviderErrorKind::Unknown
 }
 
+/// A provider that may answer private chats could echo their content in its errors.
+fn loggable<'a>(provider: &str, error: &'a str) -> &'a str {
+    if moltis_common::private_chat::is_local_provider(provider) {
+        "(hidden)"
+    } else {
+        error
+    }
+}
+
 // ── Circuit breaker (same pattern as embeddings_fallback.rs) ─────────────
 
 /// Circuit breaker state for a single provider.
@@ -278,7 +287,7 @@ impl ProviderChain {
                             if kind.should_failover() && !emitted_output {
                                 warn!(
                                     provider = entry.provider.id(),
-                                    error = %error,
+                                    error = %loggable(entry.provider.name(), &error),
                                     kind = ?kind,
                                     "provider stream failed, trying next in chain"
                                 );
@@ -471,7 +480,7 @@ impl LlmProvider for ProviderChain {
 
                     warn!(
                         provider = entry.provider.id(),
-                        error = %e,
+                        error = %loggable(entry.provider.name(), &e.to_string()),
                         kind = ?kind,
                         "provider failed, trying next in chain"
                     );

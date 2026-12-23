@@ -350,6 +350,7 @@ impl SessionService for LiveSessionService {
 
             // Backfill preview for sessions that have messages but no preview yet.
             if e.preview.is_none()
+                && !private_chat::is_private(&e.key)
                 && e.message_count > 0
                 && let Ok(history) = self.store.read(&e.key).await
             {
@@ -385,6 +386,7 @@ impl SessionService for LiveSessionService {
                 "mcpDisabled": e.mcp_disabled,
                 "preview": preview,
                 "archived": e.archived,
+                "private": private_chat::is_open(&e.key),
                 "agent_id": agent_id,
                 "agentId": agent_id,
                 "mode_id": e.mode_id,
@@ -461,6 +463,7 @@ impl SessionService for LiveSessionService {
                     "messageCount": entry.message_count,
                     "projectId": entry.project_id,
                     "archived": entry.archived,
+                    "private": private_chat::is_open(key),
                     "sandbox_enabled": entry.sandbox_enabled,
                     "sandbox_image": entry.sandbox_image,
                     "worktree_branch": entry.worktree_branch,
@@ -485,7 +488,7 @@ impl SessionService for LiveSessionService {
 
         // Recompute preview from combined messages every time resolve runs,
         // so sessions get the latest multi-message preview algorithm.
-        if !raw_history.is_empty() {
+        if !raw_history.is_empty() && !private_chat::is_private(key) {
             let new_preview = extract_preview(&raw_history);
             if new_preview.as_deref() != entry.preview.as_deref() {
                 self.metadata.set_preview(key, new_preview.as_deref()).await;
@@ -519,6 +522,7 @@ impl SessionService for LiveSessionService {
                 "messageCount": entry.message_count,
                 "projectId": entry.project_id,
                 "archived": entry.archived,
+                "private": private_chat::is_open(key),
                 "sandbox_enabled": entry.sandbox_enabled,
                 "sandbox_image": entry.sandbox_image,
                 "worktree_branch": entry.worktree_branch,
@@ -551,6 +555,9 @@ impl SessionService for LiveSessionService {
             )));
         }
         if p.label.is_some() {
+            if private_chat::is_private(key) {
+                return Err(ServiceError::message("a private chat has no title"));
+            }
             let _ = self.metadata.upsert(key, p.label).await;
         }
         if p.model.is_some() {
@@ -673,6 +680,7 @@ impl SessionService for LiveSessionService {
             "label": entry.label,
             "model": entry.model,
             "archived": entry.archived,
+            "private": private_chat::is_open(key),
             "sandbox_enabled": entry.sandbox_enabled,
             "sandbox_image": entry.sandbox_image,
             "sandbox_backend": entry.sandbox_backend,

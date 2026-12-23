@@ -22,6 +22,7 @@ use {
         },
         prompt::{PromptRuntimeContext, build_system_prompt_minimal_runtime_details},
     },
+    moltis_common::private_chat,
     moltis_sessions::store::SessionStore,
 };
 
@@ -468,7 +469,7 @@ pub(crate) async fn run_streaming(
                             },
                             Err(error) => {
                                 let error = error.to_string();
-                                warn!(run_id, error = %error, "voice reply generation skipped");
+                                warn!(run_id, error = %private_chat::loggable(session_key, &error), "voice reply generation skipped");
                                 audio_warning = Some(error);
                                 None
                             },
@@ -563,7 +564,7 @@ pub(crate) async fn run_streaming(
                     {
                         warn!(
                             run_id,
-                            error = %msg,
+                            error = %private_chat::loggable(session_key, &msg),
                             delay_ms,
                             server_retries_remaining,
                             rate_limit_retries_remaining,
@@ -598,7 +599,7 @@ pub(crate) async fn run_streaming(
                         continue 'attempts;
                     }
 
-                    warn!(run_id, error = %msg, "chat stream error");
+                    warn!(run_id, error = %private_chat::loggable(session_key, &msg), "chat stream error");
                     state.set_run_error(run_id, msg.clone()).await;
                     mark_unsupported_model(state, model_store, model_id, provider_name, &error_obj)
                         .await;

@@ -12,7 +12,10 @@ use moltis_metrics::{counter, histogram, labels, llm as llm_metrics};
 
 use futures::StreamExt;
 
-use moltis_common::hooks::{HookAction, HookPayload, HookRegistry};
+use moltis_common::{
+    hooks::{HookAction, HookPayload, HookRegistry},
+    private_chat,
+};
 
 use crate::{
     model::{
@@ -37,7 +40,7 @@ use super::{
     dispatch_before_agent_start_hook, empty_tool_name_retry_prompt,
     explicit_shell_command_from_user_content, find_empty_tool_name_call, finish_agent_run,
     has_named_tool_call, instrumentation, is_substantive_answer_text, log_tool_argument_diagnostic,
-    resolve_tool_lookup,
+    private_chat_refusal, resolve_tool_lookup,
     retry::{
         RATE_LIMIT_MAX_RETRIES, is_context_window_error, next_retry_delay_ms,
         resolve_agent_max_iterations,
@@ -533,7 +536,7 @@ pub async fn run_agent_loop_streaming_with_limits(
                 // Don't count the failed attempt as an iteration.
                 iterations -= 1;
                 warn!(
-                    error = %err,
+                    error = %private_chat::loggable(&session_key_for_hooks, &err),
                     delay_ms,
                     server_retries_remaining,
                     rate_limit_retries_remaining,
@@ -852,6 +855,8 @@ pub async fn run_agent_loop_streaming_with_limits(
                         )
                     };
                     Some(reason)
+                } else if let Some(reason) = private_chat_refusal(&session_key, &tc_name) {
+                    Some(reason)
                 } else if let Some(ref t) = tool {
                     let schema = t.parameters_schema();
                     coerce_scalar_args(&schema, &mut args);
@@ -884,7 +889,12 @@ pub async fn run_agent_loop_streaming_with_limits(
                             metadata: tc.metadata.clone(),
                         });
                     }
-                    info!(tool = %tc_name, id = %tc.id, args = %args, "executing tool");
+                    info!(
+                        tool = %tc_name,
+                        id = %tc.id,
+                        args_bytes = args.to_string().len(),
+                        "executing tool"
+                    );
                 }
 
                 async move {

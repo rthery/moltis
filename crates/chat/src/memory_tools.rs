@@ -659,6 +659,11 @@ impl AgentTool for AgentScopedMemorySearchTool {
             .get("query")
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow::anyhow!("missing 'query' parameter"))?;
+        let session_key = params.get("_session_key").and_then(Value::as_str);
+        anyhow::ensure!(
+            may_search_memory(self.manager.as_ref(), session_key.unwrap_or_default()),
+            "memory search is not available in a private chat"
+        );
         let requested_limit = params.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize;
         let limit = requested_limit.clamp(1, 50);
         let search_limit = limit
@@ -1226,6 +1231,15 @@ impl AgentTool for MemoryForgetTool {
             "checkpointIds": checkpoint_ids,
         }))
     }
+}
+
+/// A private chat's words may not go to an embedding or reranking model.
+pub(crate) fn may_search_memory(
+    manager: &dyn moltis_memory::runtime::MemoryRuntime,
+    session_key: &str,
+) -> bool {
+    !moltis_common::private_chat::is_private(session_key)
+        || !(manager.has_embeddings() || manager.llm_reranking_enabled())
 }
 
 pub(crate) fn install_agent_scoped_memory_tools(

@@ -1031,3 +1031,31 @@ fn test_agent_id_serde_compat() {
     assert!(meta.get("main").unwrap().agent_id.is_none());
     assert!(meta.get("main").unwrap().mode_id.is_none());
 }
+
+#[tokio::test]
+async fn a_private_session_loses_its_title_and_preview_for_good() {
+    let meta = SqliteSessionMetadata::new(sqlite_pool().await);
+    meta.upsert("session:p", Some("Blood test".into()))
+        .await
+        .unwrap();
+    meta.set_preview("session:p", Some("my blood test")).await;
+    meta.upsert("session:o", Some("Garden".into()))
+        .await
+        .unwrap();
+
+    meta.make_private("session:p").await.unwrap();
+    // A new session made private at its first message has no row yet.
+    meta.make_private("session:new").await.unwrap();
+    meta.upsert("session:p", Some("Again".into()))
+        .await
+        .unwrap();
+    meta.set_preview("session:p", Some("again")).await;
+
+    let private = meta.get("session:p").await.unwrap();
+    assert_eq!((private.label, private.preview), (None, None));
+    let other = meta.get("session:o").await.unwrap();
+    assert_eq!(other.label.as_deref(), Some("Garden"));
+    let mut keys = meta.private_keys().await.unwrap();
+    keys.sort();
+    assert_eq!(keys, ["session:new", "session:p"]);
+}

@@ -25,6 +25,7 @@ use {
         runner::{AgentLoopLimits, RunnerEvent, run_agent_loop_with_context_and_limits},
         tool_registry::{AgentTool, ToolRegistry},
     },
+    moltis_common::private_chat,
     moltis_config::{
         AgentRuntimeLimits,
         schema::{AgentPreset, AgentsConfig, FailoverConfig},
@@ -204,6 +205,11 @@ impl SpawnAgentTool {
         if !deny_tools.is_empty() {
             let deny: HashSet<&str> = deny_tools.iter().map(String::as_str).collect();
             sub_tools = sub_tools.clone_allowed_by(|name| !deny.contains(name));
+        }
+
+        // A sub-agent may use any provider, and is no chat that can turn private.
+        if private_chat::has_tools() {
+            sub_tools = sub_tools.clone_allowed_by(|name| !private_chat::is_private_tool(name));
         }
 
         if delegate_only && sub_tools.get("spawn_agent").is_none() {

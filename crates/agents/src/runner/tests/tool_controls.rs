@@ -322,3 +322,44 @@ async fn no_tool_context_runs_normally() {
     assert_eq!(result.text, "Done!");
     assert_eq!(result.tool_calls_made, 1);
 }
+
+// ── private chats ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_private_chat_runs_mcp_tools_and_memory_reads_only() {
+    let key = "session:runner-private";
+    assert!(private_chat_refusal(key, "echo_tool").is_none());
+    moltis_common::private_chat::open(key);
+    assert!(private_chat_refusal(key, "memory_save").is_some());
+    assert!(private_chat_refusal(key, "spawn_agent").is_some());
+    assert!(private_chat_refusal(key, "memory_search").is_none());
+    assert!(private_chat_refusal(key, "mcp__visum__photos_search").is_none());
+
+    let provider = Arc::new(ToolCallingProvider {
+        call_count: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(EchoTool));
+    let rejected = Arc::new(std::sync::Mutex::new(false));
+    let seen = Arc::clone(&rejected);
+    let on_event: OnEvent = Box::new(move |event| {
+        if matches!(event, RunnerEvent::ToolCallRejected { .. }) {
+            *seen.lock().unwrap() = true;
+        }
+    });
+    run_agent_loop_with_context_and_limits(
+        provider,
+        &tools,
+        "You are a test bot.",
+        &UserContent::text("Hi"),
+        Some(&on_event),
+        None,
+        Some(serde_json::json!({"_session_key": key})),
+        None,
+        None,
+        AgentLoopLimits::default(),
+    )
+    .await
+    .unwrap();
+    assert!(*rejected.lock().unwrap());
+}

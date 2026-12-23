@@ -28,6 +28,9 @@ const FRENCH_NOTICE: &str =
     "Je n'ai rien enregistré. Dites « Retiens que… » suivi de l'information à garder.";
 const ENGLISH_NOTICE: &str =
     "Nothing was saved. Say \"Remember that…\" followed by what I should keep.";
+const FRENCH_PRIVATE_NOTICE: &str =
+    "Je n'ai rien enregistré : cette discussion est privée et n'est pas conservée.";
+const ENGLISH_PRIVATE_NOTICE: &str = "Nothing was saved: this chat is private and is not kept.";
 
 /// What introduces a fact to keep; `true` for French.
 const FACT_LEADS: &[(&str, bool)] = &[
@@ -302,22 +305,34 @@ impl SaveCheck {
             },
         };
         reply.push_str("\n\n");
-        reply.push_str(if french {
-            FRENCH_NOTICE
-        } else {
-            ENGLISH_NOTICE
+        reply.push_str(match (french, in_private_chat(context)) {
+            (true, false) => FRENCH_NOTICE,
+            (false, false) => ENGLISH_NOTICE,
+            (true, true) => FRENCH_PRIVATE_NOTICE,
+            (false, true) => ENGLISH_PRIVATE_NOTICE,
         });
         calls
     }
 }
 
-/// Runs `memory_save` as the model would have. `None` when the turn has no such tool.
+fn in_private_chat(context: &Value) -> bool {
+    context
+        .get("_session_key")
+        .and_then(Value::as_str)
+        .is_some_and(moltis_common::private_chat::is_private)
+}
+
+/// Runs `memory_save` as the model would have. `None` when the turn has no such tool, or
+/// the chat is private.
 async fn save(
     tools: &ToolRegistry,
     context: &Value,
     content: String,
     on_event: &OnRunnerEvent,
 ) -> Option<bool> {
+    if in_private_chat(context) {
+        return None;
+    }
     let tool = tools.get(SAVE_TOOL)?;
     let id = format!("{LATE_SAVE_ID}{}", uuid::Uuid::new_v4().simple());
     let mut arguments = serde_json::json!({ "content": content });

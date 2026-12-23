@@ -430,6 +430,7 @@ async fn build_recent_sessions_snapshot(gw: &GatewayState, limit: usize) -> Vec<
             "mcpDisabled": entry.mcp_disabled,
             "preview": preview,
             "archived": entry.archived,
+            "private": moltis_common::private_chat::is_open(&entry.key),
             "agent_id": agent_id,
             "agentId": agent_id_camel,
             "node_id": entry.node_id,

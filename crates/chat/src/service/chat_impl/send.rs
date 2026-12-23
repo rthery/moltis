@@ -8,7 +8,10 @@ use {
     tracing::{debug, info, warn},
 };
 
-use moltis_service_traits::ServiceResult;
+use {
+    moltis_common::private_chat::{self, is_local_provider},
+    moltis_service_traits::{ServiceError, ServiceResult},
+};
 
 #[cfg(feature = "local-llm")]
 use moltis_providers::model_id::raw_model_id;
@@ -252,6 +255,28 @@ impl LiveChatService {
                 }));
             },
         };
+
+        // No turn runs on this chat while the permit is held.
+        let closed = private_chat::is_closed(&session_key);
+        if closed && !queued_replay {
+            private_chat::reuse_closed(&session_key);
+        }
+        let private = private_chat::is_private(&session_key);
+        let refusal = if private && closed {
+            Some("this private chat is closed")
+        } else if private
+            && (explicit_shell_command.is_some()
+                || params.get(crate::params::CHANNEL_REPLY_TARGET).is_some())
+        {
+            Some("this chat holds private data: it cannot run shell commands or answer a channel")
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            self.finish_unstarted_turn(&run_id, &session_key, permit, queued_replay)
+                .await;
+            return Err(ServiceError::forbidden(refusal));
+        }
 
         if let Some(shell_command) = explicit_shell_command {
             if request_tool_policy
@@ -507,7 +532,7 @@ impl LiveChatService {
         };
         let model_id = explicit_model.as_deref().or(session_model.as_deref());
 
-        let provider_result: Result<Arc<dyn moltis_agents::model::LlmProvider>, String> = {
+        let provider_result: ServiceResult<Arc<dyn moltis_agents::model::LlmProvider>> = {
             let reg = self.providers.read().await;
             let primary_result = model_selection::resolve_primary(
                 &reg,
@@ -517,7 +542,12 @@ impl LiveChatService {
             );
 
             match primary_result {
-                Err(error) => Err(error),
+                Err(error) => Err(error.into()),
+                Ok(primary) if private && !is_local_provider(primary.name()) => {
+                    Err(ServiceError::forbidden(
+                        "this chat holds private data, which this model may not receive",
+                    ))
+                },
                 Ok(primary) => {
                     let user_selected = model_id.is_some();
                     let skip_failover = !self.failover_config.enabled
@@ -525,11 +555,15 @@ impl LiveChatService {
                     if skip_failover {
                         Ok(primary)
                     } else {
-                        let fallbacks = if self.failover_config.fallback_models.is_empty() {
+                        let mut fallbacks = if self.failover_config.fallback_models.is_empty() {
                             reg.fallback_providers_for(primary.id(), primary.name())
                         } else {
                             reg.providers_for_models(&self.failover_config.fallback_models)
                         };
+                        // The turn may still read private data, which must not fail over.
+                        if is_local_provider(primary.name()) {
+                            fallbacks.retain(|fallback| is_local_provider(fallback.name()));
+                        }
                         if fallbacks.is_empty() {
                             Ok(primary)
                         } else {
@@ -548,7 +582,7 @@ impl LiveChatService {
             Err(error) => {
                 self.finish_unstarted_turn(&run_id, &session_key, permit, queued_replay)
                     .await;
-                return Err(error.into());
+                return Err(error);
             },
         };
         info!(
@@ -1047,7 +1081,7 @@ impl LiveChatService {
                     .await;
                 },
                 Err(e) => {
-                    warn!(session = %session_key, error = %e, "auto-compact failed, proceeding with full history");
+                    warn!(session = %session_key, error = %private_chat::loggable(&session_key, &e.to_string()), "auto-compact failed, proceeding with full history");
                     broadcast(
                         &self.state,
                         "chat",
@@ -1364,6 +1398,7 @@ impl LiveChatService {
                         && turn_number > 0
                         && turn_number % interval == 0
                         && !stream_only
+                        && !private_chat::is_private(&session_key_clone)
                         && memory_write_mode_allows_save(write_mode)
                         && let Some(mm) = state.memory_manager()
                     {
@@ -1432,6 +1467,7 @@ impl LiveChatService {
             if private_context
                 && !ephemeral
                 && auto_title_enabled
+                && !private_chat::is_private(&session_key_clone)
                 && let Ok(count) = session_store.count(&session_key_clone).await
                 && count >= 2
                 && !queued_replay

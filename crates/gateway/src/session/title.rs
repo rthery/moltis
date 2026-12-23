@@ -11,6 +11,8 @@ use {
     tracing::{debug, info, warn},
 };
 
+use moltis_common::private_chat;
+
 use crate::{
     broadcast::{BroadcastOpts, broadcast},
     state::GatewayState,
@@ -27,6 +29,9 @@ const MIN_MESSAGES_FOR_TITLE: usize = 2;
 /// - there are too few messages
 /// - no provider is available
 pub(crate) async fn generate_title_if_needed(state: &Arc<GatewayState>, session_key: &str) {
+    if private_chat::is_private(session_key) {
+        return;
+    }
     let Err(e) = try_generate_title_if_needed(state, session_key).await else {
         return;
     };
@@ -62,6 +67,10 @@ pub(crate) async fn generate_title_for_session(
     state: &Arc<GatewayState>,
     session_key: &str,
 ) -> Result<Option<String>> {
+    anyhow::ensure!(
+        !private_chat::is_private(session_key),
+        "a private chat has no title"
+    );
     let Some(session_store) = state.services.session_store.as_ref() else {
         return Ok(None);
     };
@@ -123,6 +132,10 @@ pub(crate) async fn generate_title_for_session(
         state.config.tools.max_tool_result_bytes,
     );
     let title = moltis_agents::title::generate_title(provider, &chat_msgs).await?;
+    anyhow::ensure!(
+        !private_chat::is_private(session_key),
+        "a private chat has no title"
+    );
     // Persist the title as the session label and read back the
     // entry atomically so the broadcast version is consistent.
     let entry = session_metadata

@@ -4,6 +4,7 @@ pub mod context_command;
 pub mod error;
 pub mod hooks;
 pub mod http_client;
+pub mod private_chat;
 #[cfg(feature = "process")]
 pub mod process_tree;
 pub mod secret_serde;

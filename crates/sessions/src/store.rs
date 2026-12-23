@@ -1,12 +1,15 @@
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
+    time::Instant,
 };
 
 use {
     crate::{Error, Result, storage_layout},
     fd_lock::RwLock,
+    moltis_common::private_chat,
     serde::{Deserialize, Serialize},
 };
 
@@ -19,9 +22,21 @@ pub struct SearchResult {
     pub message_index: usize,
 }
 
+/// Content of a private chat, which never reaches the disk.
+struct PrivateChat {
+    messages: Vec<serde_json::Value>,
+    media: HashMap<String, Vec<u8>>,
+    last_write: Instant,
+}
+
 /// Append-only JSONL session storage with file locking.
+///
+/// Chats marked in [`private_chat`] are kept in memory instead; a closed one drops
+/// every write.
 pub struct SessionStore {
     pub base_dir: PathBuf,
+    /// Disk writes hold the read half, so none can follow `make_private`.
+    private: tokio::sync::RwLock<HashMap<String, PrivateChat>>,
 }
 
 #[must_use]
@@ -36,7 +51,114 @@ fn slice_on_char_boundaries(content: &str, start: usize, end: usize) -> &str {
 
 impl SessionStore {
     pub fn new(base_dir: PathBuf) -> Self {
-        Self { base_dir }
+        Self {
+            base_dir,
+            private: tokio::sync::RwLock::default(),
+        }
+    }
+
+    /// Moves a chat's messages and media to memory and deletes its files.
+    pub async fn make_private(&self, key: &str) -> Result<()> {
+        let mut private = self.private.write().await;
+        if private_chat::is_closed(key) {
+            return Err(Error::message("this private chat is closed"));
+        }
+        if !private.contains_key(key) {
+            self.ensure_migrated(key).await?;
+            let chat = PrivateChat {
+                messages: self.read_file(key).await?,
+                media: self.read_all_media(key).await?,
+                last_write: Instant::now(),
+            };
+            private.insert(key.to_owned(), chat);
+        }
+        private_chat::open(key);
+        self.erase_files(key).await
+    }
+
+    /// Drops a private chat's content; what a running turn still writes is discarded.
+    pub async fn close_private(&self, key: &str) {
+        let mut private = self.private.write().await;
+        private_chat::close(key);
+        private.remove(key);
+    }
+
+    /// When an open private chat last changed.
+    pub async fn private_last_write(&self, key: &str) -> Option<Instant> {
+        self.private.read().await.get(key).map(|c| c.last_write)
+    }
+
+    /// Applies `write` in memory when the chat is private. Otherwise returns the guard to
+    /// hold while writing to disk.
+    async fn write_private(
+        &self,
+        key: &str,
+        write: impl FnOnce(&mut PrivateChat),
+    ) -> Option<tokio::sync::RwLockReadGuard<'_, HashMap<String, PrivateChat>>> {
+        let guard = self.private.read().await;
+        if !private_chat::is_private(key) {
+            return Some(guard);
+        }
+        drop(guard);
+        if let Some(chat) = self.private.write().await.get_mut(key) {
+            write(chat);
+            chat.last_write = Instant::now();
+        }
+        None
+    }
+
+    /// `f` over the messages in memory; `None` when the chat is not private.
+    async fn read_private<T>(
+        &self,
+        key: &str,
+        f: impl FnOnce(&[serde_json::Value]) -> T,
+    ) -> Option<T> {
+        let private = self.private.read().await;
+        private_chat::is_private(key).then(|| f(private.get(key).map_or(&[], |c| &c.messages)))
+    }
+
+    async fn read_all_media(&self, key: &str) -> Result<HashMap<String, Vec<u8>>> {
+        let dir = self.media_dir_for(key);
+        tokio::task::spawn_blocking(move || {
+            let mut media = HashMap::new();
+            if !dir.exists() {
+                return Ok(media);
+            }
+            for entry in fs::read_dir(&dir)? {
+                let entry = entry?;
+                if let Ok(name) = entry.file_name().into_string()
+                    && entry.file_type()?.is_file()
+                {
+                    media.insert(name, read_media_file(&entry.path())?);
+                }
+            }
+            Ok(media)
+        })
+        .await?
+    }
+
+    /// Deletes a chat's files, those of the older layout included.
+    pub async fn erase_files(&self, key: &str) -> Result<()> {
+        let paths = [
+            Some(self.path_for(key)),
+            storage_layout::legacy_history_path(&self.base_dir, key),
+            Some(self.media_dir_for(key)),
+            storage_layout::legacy_media_dir(&self.base_dir, key),
+        ];
+        let base_dir = self.base_dir.clone();
+        let key = key.to_string();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            storage_layout::suppress_legacy_fallback(&base_dir, &key)?;
+            for path in paths.into_iter().flatten() {
+                if path.is_dir() {
+                    fs::remove_dir_all(&path)?;
+                } else if path.exists() {
+                    fs::remove_file(&path)?;
+                }
+            }
+            Ok(())
+        })
+        .await?
     }
 
     /// Encode a session key as an injective, filesystem-safe component.
@@ -83,6 +205,14 @@ impl SessionStore {
     /// Save a media file for a session. Returns the relative path from base_dir.
     pub async fn save_media(&self, key: &str, filename: &str, data: &[u8]) -> Result<String> {
         storage_layout::validate_media_filename(filename)?;
+        let Some(_disk) = self
+            .write_private(key, |chat| {
+                chat.media.insert(filename.to_owned(), data.to_vec());
+            })
+            .await
+        else {
+            return Self::media_reference(key, filename);
+        };
         self.ensure_migrated(key).await?;
         let dir = self.media_dir_for(key);
         let file_path = dir.join(filename);
@@ -101,6 +231,14 @@ impl SessionStore {
     /// Read a media file. Returns raw bytes.
     pub async fn read_media(&self, key: &str, filename: &str) -> Result<Vec<u8>> {
         storage_layout::validate_media_filename(filename)?;
+        let private = self.private.read().await;
+        if private_chat::is_private(key) {
+            return private
+                .get(key)
+                .and_then(|chat| chat.media.get(filename).cloned())
+                .ok_or_else(|| Error::message("media not found"));
+        }
+        drop(private);
         self.ensure_migrated(key).await?;
         let file_path = self.media_dir_for(key).join(filename);
 
@@ -110,6 +248,12 @@ impl SessionStore {
 
     /// Append a message (JSON value) as a single line to the session file.
     pub async fn append(&self, key: &str, message: &serde_json::Value) -> Result<()> {
+        let Some(_disk) = self
+            .write_private(key, |chat| chat.messages.push(message.clone()))
+            .await
+        else {
+            return Ok(());
+        };
         self.ensure_migrated(key).await?;
         let path = self.path_for(key);
         let line = serde_json::to_string(message)?;
@@ -133,7 +277,14 @@ impl SessionStore {
 
     /// Read all messages from a session file.
     pub async fn read(&self, key: &str) -> Result<Vec<serde_json::Value>> {
+        if let Some(messages) = self.read_private(key, <[_]>::to_vec).await {
+            return Ok(messages);
+        }
         self.ensure_migrated(key).await?;
+        self.read_file(key).await
+    }
+
+    async fn read_file(&self, key: &str) -> Result<Vec<serde_json::Value>> {
         let path = self.path_for(key);
 
         tokio::task::spawn_blocking(move || -> Result<Vec<serde_json::Value>> {
@@ -170,6 +321,14 @@ impl SessionStore {
         max_messages: usize,
         max_bytes: usize,
     ) -> Result<Vec<serde_json::Value>> {
+        if let Some(messages) = self.read_private(key, <[_]>::to_vec).await {
+            if messages.len() > max_messages {
+                return Err(Error::message(format!(
+                    "session history exceeds {max_messages} messages"
+                )));
+            }
+            return Ok(messages);
+        }
         self.ensure_migrated(key).await?;
         let path = self.path_for(key);
 
@@ -233,6 +392,10 @@ impl SessionStore {
 
     /// Read the last N messages from a session file.
     pub async fn read_last_n(&self, key: &str, n: usize) -> Result<Vec<serde_json::Value>> {
+        let last = |all: &[serde_json::Value]| all[all.len().saturating_sub(n)..].to_vec();
+        if let Some(messages) = self.read_private(key, last).await {
+            return Ok(messages);
+        }
         self.ensure_migrated(key).await?;
         let path = self.path_for(key);
 
@@ -261,6 +424,15 @@ impl SessionStore {
 
     /// Delete the session file and its media directory.
     pub async fn clear(&self, key: &str) -> Result<()> {
+        let Some(_disk) = self
+            .write_private(key, |chat| {
+                chat.messages.clear();
+                chat.media.clear();
+            })
+            .await
+        else {
+            return Ok(());
+        };
         self.ensure_migrated(key).await?;
         let path = self.path_for(key);
         let media_dir = self.media_dir_for(key);
@@ -368,6 +540,15 @@ impl SessionStore {
 
     /// Replace the entire session history with the given messages.
     pub async fn replace_history(&self, key: &str, messages: Vec<serde_json::Value>) -> Result<()> {
+        let guard = self.private.read().await;
+        if private_chat::is_private(key) {
+            drop(guard);
+            if let Some(chat) = self.private.write().await.get_mut(key) {
+                chat.messages = messages;
+                chat.last_write = Instant::now();
+            }
+            return Ok(());
+        }
         self.ensure_migrated(key).await?;
         let path = self.path_for(key);
 
@@ -400,6 +581,9 @@ impl SessionStore {
     /// Lines that fail to deserialize into `PersistedMessage` are skipped
     /// (with a warning), matching the behavior of [`read`].
     pub async fn read_typed(&self, key: &str) -> Result<Vec<crate::message::PersistedMessage>> {
+        if let Some(messages) = self.read_private(key, typed).await {
+            return Ok(messages);
+        }
         self.ensure_migrated(key).await?;
         let path = self.path_for(key);
 
@@ -434,6 +618,9 @@ impl SessionStore {
         key: &str,
         n: usize,
     ) -> Result<Vec<crate::message::PersistedMessage>> {
+        if let Some(mut messages) = self.read_private(key, typed).await {
+            return Ok(messages.split_off(messages.len().saturating_sub(n)));
+        }
         self.ensure_migrated(key).await?;
         let path = self.path_for(key);
 
@@ -466,32 +653,8 @@ impl SessionStore {
         key: &str,
         messages: &[crate::message::PersistedMessage],
     ) -> Result<()> {
-        self.ensure_migrated(key).await?;
-        let path = self.path_for(key);
-        let values: Vec<serde_json::Value> = messages.iter().map(|m| m.to_value()).collect();
-
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let file = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&path)?;
-            let mut lock = RwLock::new(file);
-            let mut guard = lock
-                .write()
-                .map_err(|e| Error::lock_failed(e.to_string()))?;
-            for msg in &values {
-                let line = serde_json::to_string(msg)?;
-                writeln!(*guard, "{line}")?;
-            }
-            Ok(())
-        })
-        .await??;
-
-        Ok(())
+        self.replace_history(key, messages.iter().map(|m| m.to_value()).collect())
+            .await
     }
 
     /// Append a typed message to the session file.
@@ -505,6 +668,9 @@ impl SessionStore {
 
     /// Count messages in a session file without parsing them.
     pub async fn count(&self, key: &str) -> Result<u32> {
+        if let Some(count) = self.read_private(key, <[_]>::len).await {
+            return Ok(u32::try_from(count).unwrap_or(u32::MAX));
+        }
         self.ensure_migrated(key).await?;
         let path = self.path_for(key);
 
@@ -523,6 +689,13 @@ impl SessionStore {
         })
         .await?
     }
+}
+
+fn typed(messages: &[serde_json::Value]) -> Vec<crate::message::PersistedMessage> {
+    messages
+        .iter()
+        .filter_map(|m| Deserialize::deserialize(m).ok())
+        .collect()
 }
 
 fn stored_sessions(base_dir: &std::path::Path) -> Vec<(String, PathBuf)> {
@@ -605,6 +778,68 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SessionStore::new(dir.path().to_path_buf());
         (store, dir)
+    }
+
+    /// Every file under `dir` whose bytes hold `needle`.
+    fn files_with(dir: &std::path::Path, needle: &str) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files_with(&path, needle));
+            } else if fs::read(&path)
+                .unwrap()
+                .windows(needle.len())
+                .any(|w| w == needle.as_bytes())
+            {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    #[tokio::test]
+    async fn a_private_chat_leaves_the_disk_and_ends_when_closed() {
+        let (store, dir) = temp_store();
+        let key = "session:store-private";
+        let msg = |n: u8| json!({"role": "user", "content": format!("marker-{n}")});
+        // One message in the older layout, then the usual one.
+        fs::write(
+            dir.path().join("session_store-private.jsonl"),
+            format!("{}\n", msg(0)),
+        )
+        .unwrap();
+        store.append(key, &msg(1)).await.unwrap();
+        store.save_media(key, "a.txt", b"marker-m").await.unwrap();
+        assert!(!files_with(dir.path(), "marker").is_empty());
+
+        store.make_private(key).await.unwrap();
+        store.append(key, &msg(2)).await.unwrap();
+        store.save_media(key, "b.txt", b"marker-b").await.unwrap();
+        assert_eq!(store.read(key).await.unwrap(), [msg(0), msg(1), msg(2)]);
+        assert_eq!(store.read_last_n(key, 1).await.unwrap(), [msg(2)]);
+        assert_eq!(store.count(key).await.unwrap(), 3);
+        assert_eq!(store.read_media(key, "a.txt").await.unwrap(), b"marker-m");
+        assert_eq!(store.read_media(key, "b.txt").await.unwrap(), b"marker-b");
+        assert!(files_with(dir.path(), "marker").is_empty());
+        assert!(store.search("marker", 5).await.unwrap().is_empty());
+
+        store.replace_history(key, vec![msg(3)]).await.unwrap();
+        assert_eq!(store.read(key).await.unwrap(), [msg(3)]);
+
+        store.close_private(key).await;
+        // A turn still running after the chat is gone.
+        store.append(key, &msg(4)).await.unwrap();
+        store.save_media(key, "c.txt", b"marker-c").await.unwrap();
+        assert!(store.make_private(key).await.is_err());
+        assert!(store.read(key).await.unwrap().is_empty());
+        assert!(store.read_media(key, "a.txt").await.is_err());
+        assert!(files_with(dir.path(), "marker").is_empty());
+
+        private_chat::reuse_closed(key);
+        store.append(key, &msg(5)).await.unwrap();
+        assert_eq!(store.read(key).await.unwrap(), [msg(5)]);
+        assert_eq!(files_with(dir.path(), "marker").len(), 1);
     }
 
     #[test]

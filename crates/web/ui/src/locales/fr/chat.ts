@@ -360,4 +360,10 @@ export default {
 		undone: "Mémoire supprimée",
 		undoFailed: "Impossible d'annuler",
 	},
+	// ── Private chat ─────────────────────────────────────────
+	privateChat: {
+		banner:
+			"Discussion privée. Elle n'est enregistrée nulle part : elle disparaît quand tu la supprimes, après 30 minutes sans message, ou au redémarrage de {{name}}.",
+		refused: "Cette discussion contient des données privées que ce modèle ne peut pas recevoir. Choisis-en un autre.",
+	},
 };

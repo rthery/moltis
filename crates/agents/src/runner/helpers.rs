@@ -750,3 +750,13 @@ pub(crate) fn apply_loop_detector_intervention(
         },
     }
 }
+
+/// Why a tool may not run in a private chat: only MCP tools and memory reads do, since
+/// the others could keep or send out what the chat holds.
+pub(crate) fn private_chat_refusal(session_key: &str, tool: &str) -> Option<String> {
+    let allowed =
+        tool.starts_with("mcp__") || matches!(tool, "memory_search" | "memory_get" | "tool_search");
+    (!allowed && moltis_common::private_chat::is_private(session_key)).then(|| {
+        format!("tool `{tool}` is not available in a private chat, where nothing may be saved")
+    })
+}

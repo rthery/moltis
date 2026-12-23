@@ -552,7 +552,7 @@ impl ApprovalManager {
                 seen: false,
                 tx,
             });
-        debug!(id = %id, command, session_key, "approval request created");
+        debug!(id = %id, command_bytes = command.len(), session_key, "approval request created");
         (id, rx)
     }
 
@@ -866,12 +866,18 @@ mod tests {
                 details: Some(serde_json::json!({"kind": "mcp"})),
             })
             .await;
-        assert!(mgr.resolve_with_scope(&id, ApprovalDecision::Approved, Some(command), false).await);
+        assert!(
+            mgr.resolve_with_scope(&id, ApprovalDecision::Approved, Some(command), false)
+                .await
+        );
         assert_eq!(
             mgr.check_command(command).await.unwrap(),
             ApprovalAction::NeedsApproval
         );
-        assert!(!mgr.resolve_with_scope(&id, ApprovalDecision::Approved, None, false).await);
+        assert!(
+            !mgr.resolve_with_scope(&id, ApprovalDecision::Approved, None, false)
+                .await
+        );
     }
 
     #[tokio::test]
@@ -881,9 +887,15 @@ mod tests {
             ..Default::default()
         };
         let (id, rx) = mgr.create_request("rm -rf /tmp/x", Some("s")).await;
-        assert_eq!(mgr.wait_for_request(&id, rx).await, ApprovalDecision::Timeout);
+        assert_eq!(
+            mgr.wait_for_request(&id, rx).await,
+            ApprovalDecision::Timeout
+        );
         assert!(mgr.pending_requests().await.is_empty());
-        assert!(!mgr.resolve_with_scope(&id, ApprovalDecision::Approved, None, false).await);
+        assert!(
+            !mgr.resolve_with_scope(&id, ApprovalDecision::Approved, None, false)
+                .await
+        );
     }
 
     #[tokio::test]

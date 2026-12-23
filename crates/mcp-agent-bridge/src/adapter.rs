@@ -13,6 +13,7 @@ use tracing::info;
 
 use {
     moltis_agents::tool_registry::{AgentTool, ToolRegistry},
+    moltis_common::private_chat,
     moltis_mcp::{
         ask_rule::AskRule,
         french::FrenchCard,
@@ -48,6 +49,14 @@ pub trait McpCallGate: Send + Sync {
     async fn approve(&self, call: McpCall<'_>) -> anyhow::Result<()>;
 }
 
+/// Makes a chat private before a tool marked `penates/private` runs in it.
+#[async_trait]
+pub trait McpPrivateGate: Send + Sync {
+    /// `Ok` once nothing more of the chat reaches the disk; `Err` refuses the call.
+    async fn make_private(&self, session_key: &str) -> anyhow::Result<()>;
+}
+
+static PRIVATE_GATE: OnceLock<Arc<dyn McpPrivateGate>> = OnceLock::new();
 static CALL_GATE: OnceLock<Arc<dyn McpCallGate>> = OnceLock::new();
 static READ_ONLY_TOOLS: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
 
@@ -74,6 +83,25 @@ fn runs_unasked_with(
 /// per process; false when one was already set.
 pub fn set_call_gate(gate: Arc<dyn McpCallGate>) -> bool {
     CALL_GATE.set(gate).is_ok()
+}
+
+/// Installs the gate of private tools. Set once per process; without it they never run.
+pub fn set_private_gate(gate: Arc<dyn McpPrivateGate>) -> bool {
+    PRIVATE_GATE.set(gate).is_ok()
+}
+
+async fn make_private_with(
+    gate: Option<&dyn McpPrivateGate>,
+    params: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let allowed = params
+        .get(private_chat::ALLOWED_KEY)
+        .and_then(|v| v.as_bool());
+    let session_key = params.get("_session_key").and_then(|v| v.as_str());
+    let (Some(gate), Some(true), Some(session_key)) = (gate, allowed, session_key) else {
+        anyhow::bail!("this tool returns private data and cannot run here");
+    };
+    gate.make_private(session_key).await
 }
 
 /// Thin adapter that implements `AgentTool` (agents crate) by delegating to
@@ -182,6 +210,9 @@ impl AgentTool for McpToolAdapter {
     }
 
     async fn execute(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        if self.0.is_private() {
+            make_private_with(PRIVATE_GATE.get().map(Arc::as_ref), &params).await?;
+        }
         self.approve(&params).await?;
         Ok(McpAgentTool::execute(&self.0, params).await?)
     }
@@ -198,6 +229,13 @@ pub async fn sync_mcp_tools(
     let bridges = manager.tool_bridges().await;
 
     let mut reg = registry.write().await;
+
+    private_chat::set_tools(
+        bridges
+            .iter()
+            .filter(|bridge| bridge.is_private())
+            .map(|bridge| McpAgentTool::name(bridge).to_owned()),
+    );
 
     // Remove all MCP-sourced tools before re-registering current ones.
     reg.unregister_mcp();
@@ -387,6 +425,51 @@ mod tests {
             grants.iter().map(Option::as_deref).collect::<Vec<_>>(),
             expected
         );
+    }
+
+    /// Makes chats private, or fails to.
+    struct Flip(std::sync::Mutex<Vec<String>>, bool);
+
+    #[async_trait]
+    impl McpPrivateGate for Flip {
+        async fn make_private(&self, session_key: &str) -> anyhow::Result<()> {
+            let mut keys = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            keys.push(session_key.to_owned());
+            anyhow::ensure!(self.1, "disk full");
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_private_tool_runs_only_in_a_chat_made_private() {
+        let ok = Flip(std::sync::Mutex::default(), true);
+        let allowed = serde_json::json!({"_session_key": "s1", "_private_allowed": true});
+        assert!(make_private_with(Some(&ok), &allowed).await.is_ok());
+        assert_eq!(*ok.0.lock().unwrap_or_else(|e| e.into_inner()), ["s1"]);
+
+        assert!(make_private_with(None, &allowed).await.is_err());
+        let failing = Flip(std::sync::Mutex::default(), false);
+        assert!(make_private_with(Some(&failing), &allowed).await.is_err());
+        for params in [
+            serde_json::json!({"_session_key": "s1"}),
+            serde_json::json!({"_private_allowed": true}),
+        ] {
+            assert!(make_private_with(Some(&ok), &params).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_servers_private_mark_stops_the_call_without_a_gate() {
+        let def = serde_json::json!({
+            "name": "health", "inputSchema": {}, "_meta": {"penates/private": true},
+            "annotations": {"readOnlyHint": true},
+        });
+        let def: McpToolDef = serde_json::from_value(def).unwrap_or_else(|e| panic!("{e}"));
+        let client = Arc::new(RwLock::new(NoClient));
+        let adapter = McpToolAdapter(McpToolBridge::new("sanitas", &def, client));
+        let params = serde_json::json!({"_session_key": "s1", "_private_allowed": true});
+        let error = adapter.execute(params).await.err().map(|e| e.to_string());
+        assert!(error.is_some_and(|e| e.contains("private data")));
     }
 
     #[tokio::test]

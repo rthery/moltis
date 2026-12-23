@@ -26,6 +26,7 @@ use {
 
 use {
     moltis_agents::tool_registry::ToolRegistry,
+    moltis_common::private_chat,
     moltis_providers::ProviderRegistry,
     moltis_service_traits::ServiceError,
     moltis_sessions::{
@@ -751,10 +752,18 @@ impl LiveChatService {
             .find_map(|m| m.get("model").and_then(|v| v.as_str()).map(String::from));
         let model_id = session_model.or(history_model);
 
-        model_id
+        let provider = model_id
             .and_then(|id| reg.get(&id))
             .or_else(|| reg.first())
-            .ok_or_else(|| error::Error::message("no LLM providers configured"))
+            .ok_or_else(|| error::Error::message("no LLM providers configured"))?;
+        if private_chat::is_private(session_key)
+            && !private_chat::is_local_provider(provider.name())
+        {
+            return Err(error::Error::message(
+                "this chat holds private data, which its model may not receive",
+            ));
+        }
+        Ok(provider)
     }
 
     /// Resolve the active session key for a connection.

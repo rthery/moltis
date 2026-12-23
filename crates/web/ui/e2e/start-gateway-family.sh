@@ -93,7 +93,7 @@ provider = "openai"
 base_url = "http://127.0.0.1:${MOLTIS_E2E_SPEECH_PORT}/v1"
 EOF
 fi
-# family-provider.spec.js answers as the second machine on this port.
+# family-provider.spec.js and family-private.spec.js answer as the second machine on this port.
 if [ -n "${MOLTIS_E2E_FAMILY_HELPER_PORT:-}" ]; then
 	cat >> "${CONFIG_TOML}" <<EOF
 
@@ -118,7 +118,13 @@ priority_models = ["small"]
 
 [failover]
 exact_model = true
+
+[mcp.servers.sanitas]
+command = "node"
+args = ["${SCRIPT_DIR}/private-mcp-server.js"]
 EOF
+	# The other machine stands for a provider that may not receive private data.
+	export MOLTIS_PRIVATE_PROVIDERS="custom-macbook"
 fi
 export MOLTIS_E2E_CONFIG_TOML="${CONFIG_TOML}"
 export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-${NAME}"

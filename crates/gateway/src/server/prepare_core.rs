@@ -447,7 +447,9 @@ pub async fn prepare_gateway_core_with_profile(
             .create_if_missing(true)
             .foreign_keys(true)
             .synchronous(SqliteSynchronous::Normal)
-            .busy_timeout(std::time::Duration::from_secs(5));
+            .busy_timeout(std::time::Duration::from_secs(5))
+            // Titles and previews of private chats leave no copy in free pages.
+            .pragma("secure_delete", "ON");
         if !db_exists {
             options = options.journal_mode(SqliteJournalMode::Wal);
         }
@@ -661,6 +663,8 @@ pub async fn prepare_gateway_core_with_profile(
     let session_state_store = Arc::new(moltis_sessions::state_store::SessionStateStore::new(
         db_pool.clone(),
     ));
+    crate::private_chat::forget_previous(&session_store, &session_metadata, &session_state_store)
+        .await;
 
     let agent_persona_store = Arc::new(crate::agent_persona::AgentPersonaStore::new(
         db_pool.clone(),

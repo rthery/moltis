@@ -320,6 +320,7 @@ pub(super) async fn finalize_prepared_gateway(
                                 "mcpDisabled": entry.mcp_disabled,
                                 "preview": preview,
                                 "archived": entry.archived,
+                                "private": moltis_common::private_chat::is_open(&entry.key),
                                 "agent_id": agent_id.clone(),
                                 "agentId": agent_id,
                                 "node_id": entry.node_id,

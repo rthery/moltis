@@ -80,6 +80,7 @@ pub struct McpToolBridge {
     input_schema: serde_json::Value,
     read_only: bool,
     open_world: bool,
+    private: bool,
     ask: AskRule,
     title: Option<String>,
     confirm: Option<String>,
@@ -117,6 +118,7 @@ impl McpToolBridge {
             input_schema: tool_def.input_schema.clone(),
             read_only: tool_def.is_read_only(),
             open_world: tool_def.is_open_world(),
+            private: tool_def.is_private(),
             ask: AskRule::from_meta(tool_def.meta.as_ref()),
             title: tool_def.display_title().map(str::to_owned),
             confirm: tool_def.confirm_template().map(str::to_owned),
@@ -186,6 +188,11 @@ impl McpToolBridge {
     /// True when the server declares the tool open-world (`openWorldHint: true`).
     pub fn is_open_world(&self) -> bool {
         self.open_world
+    }
+
+    /// True when a call makes its chat private (`penates/private`).
+    pub fn is_private(&self) -> bool {
+        self.private
     }
 
     /// What "Allow in this chat" covers for this tool.

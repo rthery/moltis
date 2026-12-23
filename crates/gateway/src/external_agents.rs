@@ -555,6 +555,11 @@ impl ExternalAgentChatService {
         let session_key = resolve_session_key(params, &self.state).await;
         let entry = self.session_metadata.get(&session_key).await?;
         let kind = entry.external_agent_kind?;
+        if moltis_common::private_chat::is_private(&session_key) {
+            return Some(Err(
+                "this chat holds private data, which an external agent may not receive".into(),
+            ));
+        }
         if !security::allows_external_agent_request(params, entry.channel_binding.is_some()) {
             return Some(Err(
                 "external agents are unavailable for public or tool-restricted turns".into(),

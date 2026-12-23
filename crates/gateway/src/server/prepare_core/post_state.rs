@@ -622,11 +622,20 @@ pub(super) async fn complete_startup(
         if let Some(tools) = state.config.mcp.read_only_tools.clone() {
             moltis_mcp_agent_bridge::set_read_only_tools(tools);
         }
-        moltis_mcp_agent_bridge::set_call_gate(Arc::new(crate::approval::McpApprovalGate::new(
-            Arc::clone(&approval_manager),
-            Arc::clone(&broadcaster),
-        )
-        .with_notice(crate::approval_notice::ApprovalNotice::from_env())));
+        moltis_mcp_agent_bridge::set_call_gate(Arc::new(
+            crate::approval::McpApprovalGate::new(
+                Arc::clone(&approval_manager),
+                Arc::clone(&broadcaster),
+            )
+            .with_notice(crate::approval_notice::ApprovalNotice::from_env()),
+        ));
+        moltis_mcp_agent_bridge::set_private_gate(Arc::new(
+            crate::private_chat::PrivateChatGate::new(
+                Arc::clone(&session_store),
+                Arc::clone(&session_metadata),
+                Arc::clone(&state.services.session),
+            ),
+        ));
         // Build gateway URL for sandbox-to-gateway communication.
         // Only inject when the sandbox network policy allows host access
         // (Trusted or Bypass). With NetworkPolicy::Blocked the container

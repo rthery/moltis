@@ -5,7 +5,7 @@
 //! no-op when instrumentation is disabled, so the runner needs no `cfg` gates.
 
 use {
-    moltis_common::hooks::ChannelBinding,
+    moltis_common::{hooks::ChannelBinding, private_chat},
     moltis_observability::{
         ObservationKind, RecorderSettings, TokenUsage, TraceScope, TurnRecorder,
     },
@@ -113,6 +113,9 @@ pub fn begin_turn(
     environment: String,
     release: String,
 ) -> Option<TurnRecorder> {
+    if private_chat::is_private(session_key) || private_chat::has_tools() {
+        return None;
+    }
     let scope = trace_scope(session_key, channel, environment, release);
     let recorder = TurnRecorder::begin("agent-run", scope, settings)?;
 

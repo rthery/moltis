@@ -87,6 +87,7 @@ import "./pages/SettingsPage"; // also imports channels, providers, mcp, hooks, 
 
 // Import side-effect modules
 import "./nav-counts";
+import "./private-chat";
 import "./session-search";
 import "./time-format";
 

@@ -7,6 +7,10 @@ impl LiveSessionService {
             .and_then(|v| v.as_str())
             .ok_or_else(|| "missing 'key' parameter".to_string())?;
 
+        if private_chat::is_private(key) {
+            return Err("a private chat cannot be shared".into());
+        }
+
         let visibility = params
             .get("visibility")
             .and_then(|v| v.as_str())

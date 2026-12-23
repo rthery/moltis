@@ -448,6 +448,7 @@ impl SqliteSessionMetadata {
                 node_id             TEXT,
                 external_agent_kind TEXT,
                 external_session_id TEXT,
+                private             INTEGER NOT NULL DEFAULT 0,
                 version             INTEGER NOT NULL DEFAULT 0
             )"#,
         )
@@ -502,7 +503,8 @@ impl SqliteSessionMetadata {
             r#"INSERT INTO sessions (key, id, label, created_at, updated_at, version)
                VALUES (?, ?, ?, ?, ?, 0)
                ON CONFLICT(key) DO UPDATE SET
-                 label = COALESCE(excluded.label, sessions.label),
+                 label = CASE WHEN sessions.private = 0
+                              THEN COALESCE(excluded.label, sessions.label) END,
                  version = sessions.version + 1"#,
         )
         .bind(key)
@@ -608,7 +610,7 @@ impl SqliteSessionMetadata {
 
     /// Store a short preview of the first user message for sidebar display.
     pub async fn set_preview(&self, key: &str, preview: Option<&str>) {
-        sqlx::query("UPDATE sessions SET preview = ?, version = version + 1 WHERE key = ?")
+        sqlx::query("UPDATE sessions SET preview = CASE WHEN private = 0 THEN ? END, version = version + 1 WHERE key = ?")
             .bind(preview)
             .bind(key)
             .execute(&self.pool)
@@ -883,6 +885,40 @@ impl SqliteSessionMetadata {
             });
         }
         entry
+    }
+
+    /// Marks a chat private: it loses its title and preview, and gets none again.
+    pub async fn make_private(&self, key: &str) -> std::result::Result<(), sqlx::Error> {
+        self.upsert(key, None).await?;
+        sqlx::query(
+            "UPDATE sessions SET private = 1, label = NULL, preview = NULL, version = version + 1 WHERE key = ?",
+        )
+        .bind(key)
+        .execute(&self.pool)
+        .await?;
+        self.flush_log().await
+    }
+
+    /// Tells the pages about a change kept outside this table.
+    pub fn announce(&self, key: &str) {
+        self.emit(crate::session_events::SessionEvent::Patched {
+            session_key: key.to_string(),
+        });
+    }
+
+    /// Empties the write-ahead log, which still holds the old rows.
+    pub async fn flush_log(&self) -> std::result::Result<(), sqlx::Error> {
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&self.pool)
+            .await
+            .map(drop)
+    }
+
+    /// Chats marked private, whose content is lost when the process ends.
+    pub async fn private_keys(&self) -> std::result::Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT key FROM sessions WHERE private = 1")
+            .fetch_all(&self.pool)
+            .await
     }
 
     pub async fn list(&self) -> Vec<SessionEntry> {

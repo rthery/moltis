@@ -11,7 +11,7 @@ use {
 };
 
 use {
-    moltis_common::hooks::HookRegistry,
+    moltis_common::{hooks::HookRegistry, private_chat},
     moltis_projects::ProjectStore,
     moltis_sessions::{
         message::PersistedMessage, metadata::SqliteSessionMetadata, state_store::SessionStateStore,

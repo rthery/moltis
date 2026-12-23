@@ -131,6 +131,9 @@ pub struct McpToolDef {
 /// `_meta` key of the approval summary template, e.g. "Album {name} with {count} photos".
 pub const CONFIRM_META_KEY: &str = "penates/confirm";
 
+/// `_meta` key of a tool whose results may not be kept: calling it makes the chat private.
+pub const PRIVATE_META_KEY: &str = "penates/private";
+
 /// Behaviour hints of an MCP tool (Vesta fork). A tool without `readOnlyHint: true`
 /// asks the user before each call; one with `openWorldHint: true` asks every time.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -163,6 +166,19 @@ impl McpToolDef {
     /// The approval summary template from `_meta["penates/confirm"]`.
     pub fn confirm_template(&self) -> Option<&str> {
         self.meta.as_ref()?.get(CONFIRM_META_KEY)?.as_str()
+    }
+
+    /// True when `_meta["penates/private"]` is set to anything but `false`.
+    pub fn is_private(&self) -> bool {
+        self.meta
+            .as_ref()
+            .and_then(|meta| meta.get(PRIVATE_META_KEY))
+            .is_some_and(|mark| {
+                !matches!(
+                    mark,
+                    serde_json::Value::Bool(false) | serde_json::Value::Null
+                )
+            })
     }
 
     /// True only when the server declares the tool open-world (mail, invitations).
@@ -424,6 +440,9 @@ mod tests {
             "_meta": {"penates/confirm": "Album {name} with {count} photos"}
         }));
         assert_eq!(album.display_title(), Some("Create an album"));
-        assert_eq!(album.confirm_template(), Some("Album {name} with {count} photos"));
+        assert_eq!(
+            album.confirm_template(),
+            Some("Album {name} with {count} photos")
+        );
     }
 }

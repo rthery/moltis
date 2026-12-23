@@ -48,7 +48,16 @@ impl LiveSessionService {
             }
         }
 
-        self.store.clear(key).await.map_err(ServiceError::message)?;
+        let private = private_chat::is_private(key);
+        if private {
+            self.store.close_private(key).await;
+            self.store
+                .erase_files(key)
+                .await
+                .map_err(ServiceError::message)?;
+        } else {
+            self.store.clear(key).await.map_err(ServiceError::message)?;
+        }
 
         // Clean up sandbox resources for this session.
         if let Some(ref router) = self.sandbox_router
@@ -73,6 +82,9 @@ impl LiveSessionService {
         }
 
         self.metadata.remove(key).await;
+        if private && let Err(error) = self.metadata.flush_log().await {
+            warn!(session = %key, %error, "database log not emptied");
+        }
 
         // Dispatch SessionEnd hook (read-only).
         if let Some(ref hooks) = self.hook_registry {
@@ -96,6 +108,9 @@ impl LiveSessionService {
             .get("label")
             .and_then(|v| v.as_str())
             .map(String::from);
+        if private_chat::is_private(parent_key) {
+            return Err("a private chat cannot be copied".into());
+        }
 
         let messages = self
             .store

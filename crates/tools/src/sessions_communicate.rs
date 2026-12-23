@@ -385,6 +385,10 @@ impl AgentTool for SessionsHistoryTool {
             return Err(Error::message(format!("session access denied: {key}")).into());
         }
 
+        if moltis_common::private_chat::is_private(key) {
+            return Err(Error::message(format!("session is private: {key}")).into());
+        }
+
         let limit = u64_param(&params, "limit", 20).min(100) as usize;
         let offset = u64_param(&params, "offset", 0) as usize;
 

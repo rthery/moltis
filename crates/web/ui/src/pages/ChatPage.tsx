@@ -17,6 +17,7 @@ import {
 	smartScrollToBottom,
 } from "../chat-ui";
 import { ChannelBoundBanner } from "../components/ChannelBoundBanner";
+import { PrivateChatBanner } from "../components/PrivateChatBanner";
 import { SessionHeader } from "../components/SessionHeader";
 import { mountFamilyChatHeader } from "../family-chats";
 import { mountFamilyLocation, unmountFamilyLocation } from "../family-location";
@@ -698,7 +699,13 @@ function mountSessionHeaderControls(): void {
 	if (family && toolbar) mountFamilyChatHeader(toolbar);
 	const channelBoundBannerMount = S.$("channelBoundBannerMount");
 	if (channelBoundBannerMount) {
-		render(<ChannelBoundBanner />, channelBoundBannerMount);
+		render(
+			<>
+				<ChannelBoundBanner />
+				<PrivateChatBanner />
+			</>,
+			channelBoundBannerMount,
+		);
 	}
 }
 

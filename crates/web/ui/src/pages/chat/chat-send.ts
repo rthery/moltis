@@ -4,6 +4,7 @@ import { chatAddMsg, chatAddMsgWithAttachments, setComposerStopButton } from "..
 import { highlightCodeBlocks } from "../../code-highlight";
 import { refreshLocation } from "../../family-location";
 import { renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
+import { t } from "../../i18n";
 import {
 	getPendingAttachments,
 	hasPendingAttachments,
@@ -119,7 +120,7 @@ export function handleHistoryDown(): void {
 // ── Send helpers ────────────────────────────────────────────
 
 export function rememberChatHistory(text: string): void {
-	if (!text) return;
+	if (!text || sessionStore.activeSession.value?.private) return;
 	S.chatHistory.push(text);
 	if (S.chatHistory.length > 200) S.setChatHistory(S.chatHistory.slice(-200));
 	localStorage.setItem("moltis-chat-history", JSON.stringify(S.chatHistory));
@@ -166,7 +167,8 @@ export function handleChatSendRpcResponse(
 		return;
 	}
 	if (!res.ok && res.error) {
-		handleChatSendFailure(sessionKey, res.error.message || "Request failed");
+		const refused = res.error.code === "FORBIDDEN" && sessionStore.getByKey(sessionKey)?.private;
+		handleChatSendFailure(sessionKey, refused ? t("chat:privateChat.refused") : res.error.message || "Request failed");
 	}
 }
 

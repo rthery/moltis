@@ -340,10 +340,16 @@ impl ChatService for LiveChatService {
             }
         }
 
+        // A private chat's summary stays in the chat.
+        let memory_manager = self
+            .state
+            .memory_manager()
+            .filter(|_| !moltis_common::private_chat::is_private(&session_key));
+
         // Run silent memory turn before summarization — saves important memories to disk.
         // The manager implements MemoryWriter directly (with path validation, size limits,
         // and automatic re-indexing), so no manual sync_path is needed after the turn.
-        if let Some(mm) = self.state.memory_manager()
+        if let Some(mm) = memory_manager
             && let Ok(provider) = self.resolve_provider(&session_key, &history).await
         {
             let config = moltis_config::discover_and_load();
@@ -493,7 +499,7 @@ impl ChatService for LiveChatService {
         notify_channels_of_compaction(&self.state, &session_key, &outcome, show_hint).await;
 
         // Save compaction summary to memory file and trigger sync.
-        if let Some(mm) = self.state.memory_manager() {
+        if let Some(mm) = memory_manager {
             let memory_dir = moltis_config::agent_workspace_dir(&session_agent_id).join("memory");
             if let Err(e) = tokio::fs::create_dir_all(&memory_dir).await {
                 warn!(error = %e, "compact: failed to create memory dir");

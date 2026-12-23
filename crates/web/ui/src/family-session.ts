@@ -2,6 +2,7 @@
 import { get } from "./gon";
 import { t } from "./i18n";
 import * as S from "./state";
+import { sessionStore } from "./stores/session-store";
 
 const ID = "familySessionBanner";
 const DRAFT = "vesta_draft:";
@@ -18,7 +19,7 @@ function saveDraft(): void {
 	const text = input()?.value;
 	if (text === undefined) return;
 	const key = DRAFT + S.activeSessionKey;
-	if (text) localStorage.setItem(key, text);
+	if (text && !sessionStore.activeSession.value?.private) localStorage.setItem(key, text);
 	else localStorage.removeItem(key);
 }
 

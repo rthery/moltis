@@ -234,3 +234,27 @@ async fn other_replies_stay_as_they_are() {
         assert_eq!(run(message, reply, None, false).await.reply, reply);
     }
 }
+
+#[tokio::test]
+async fn a_private_chat_saves_nothing_and_says_so() {
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::clone(&kept),
+        fails: false,
+    }));
+    let (check, on_event) = SaveCheck::watch(
+        &UserContent::Text("Retiens que le code est 12.".into()),
+        Box::new(|_| {}),
+    );
+    let key = "session:remember-private";
+    moltis_common::private_chat::open(key);
+    let context = serde_json::json!({ "_session_key": key });
+    let mut reply = "C'est noté.".to_string();
+    let calls = check
+        .settle(&tools, &context, "2026-12-22", 0, &on_event, &mut reply)
+        .await;
+    assert_eq!(calls, 0);
+    assert!(kept.lock().unwrap().is_empty());
+    assert!(reply.ends_with(FRENCH_PRIVATE_NOTICE));
+}
