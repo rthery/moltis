@@ -630,8 +630,16 @@ mod tests {
         result
     }
 
-    /// Requests the front door receives while one call waits, its prompt shown or not.
-    async fn notices(seen: bool) -> Vec<String> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Seen {
+        Never,
+        AtOnce,
+        AfterOne,
+    }
+
+    /// Requests the front door receives while one call waits, its prompt shown at once,
+    /// after the first request, or never. It refuses the first `refused` of them.
+    async fn notices(seen: Seen, refused: usize) -> Vec<String> {
         use {
             moltis_mcp_agent_bridge::McpCallGate,
             tokio::io::{AsyncReadExt, AsyncWriteExt},
@@ -639,7 +647,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/approval-waiting", listener.local_addr().unwrap());
         let (heard, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let mgr = Arc::new(ApprovalManager::default());
+        let shown = Arc::clone(&mgr);
         tokio::spawn(async move {
+            let mut count = 0;
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut request = Vec::new();
                 while !request.ends_with(b"}}") {
@@ -647,17 +658,36 @@ mod tests {
                         break;
                     }
                 }
-                let answer = b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n";
-                stream.write_all(answer).await.unwrap();
+                count += 1;
+                if seen == Seen::AfterOne {
+                    for request in shown.pending_requests().await {
+                        shown.mark_seen(&request.id).await;
+                    }
+                }
+                let status = if count > refused {
+                    "204 No Content"
+                } else {
+                    "429 Too Many Requests"
+                };
+                let answer = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
+                stream.write_all(answer.as_bytes()).await.unwrap();
                 heard.send(String::from_utf8(request).unwrap()).unwrap();
             }
         });
-        let mgr = Arc::new(ApprovalManager::default());
-        let notice = ApprovalNotice::new(url, "s3cret", std::time::Duration::from_millis(100));
-        let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast)).with_notice(notice);
+        let mut notice = ApprovalNotice::new(url, "s3cret", std::time::Duration::from_millis(100));
+        if let Some(notice) = &mut notice {
+            notice.retry = std::time::Duration::from_millis(50);
+        }
+        let gate =
+            McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast)).with_notice(notice);
         let svc = LiveExecApprovalService::new(Arc::clone(&mgr));
         let args = serde_json::json!({"name": "Vacances"});
-        let call = gate.approve(mcp_call("mcp__visum__album_create", &args, "session:a", false));
+        let call = gate.approve(mcp_call(
+            "mcp__visum__album_create",
+            &args,
+            "session:a",
+            false,
+        ));
         let answer = async {
             let request = loop {
                 if let Some(r) = mgr.pending_requests_for_session("session:a").await.pop() {
@@ -665,7 +695,7 @@ mod tests {
                 }
                 tokio::task::yield_now().await;
             };
-            if seen {
+            if seen == Seen::AtOnce {
                 svc.seen(serde_json::json!({"requestId": request.id}))
                     .await
                     .unwrap();
@@ -682,17 +712,31 @@ mod tests {
 
     #[tokio::test]
     async fn one_notice_when_no_page_shows_the_prompt() {
-        let requests = notices(false).await;
+        let requests = notices(Seen::Never, 0).await;
         assert_eq!(requests.len(), 1);
         assert!(requests[0].starts_with("POST /approval-waiting "));
         assert!(requests[0].contains("authorization: Bearer s3cret"));
         assert!(requests[0].contains(r#""session":"session:a""#));
-        assert!(!requests[0].contains("Vacances"), "arguments stay in the chat");
+        assert!(
+            !requests[0].contains("Vacances"),
+            "arguments stay in the chat"
+        );
     }
 
     #[tokio::test]
     async fn no_notice_when_a_page_shows_the_prompt() {
-        assert!(notices(true).await.is_empty());
+        assert!(notices(Seen::AtOnce, 0).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_notice_is_sent_again_until_taken() {
+        assert_eq!(notices(Seen::Never, 2).await.len(), 3);
+        assert_eq!(notices(Seen::Never, usize::MAX).await.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_refused_notice_is_dropped_once_a_page_shows_the_prompt() {
+        assert_eq!(notices(Seen::AfterOne, usize::MAX).await.len(), 1);
     }
 
     #[test]
