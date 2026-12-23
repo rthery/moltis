@@ -2,6 +2,7 @@
 
 import { chatAddMsg, chatAddMsgWithAttachments, setComposerStopButton } from "../../chat-ui";
 import { highlightCodeBlocks } from "../../code-highlight";
+import { refreshLocation } from "../../family-location";
 import { renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
 import {
 	getPendingAttachments,
@@ -238,6 +239,7 @@ let sendInProgress = false;
 const confirmedChannelSendTargets = new Set<string>();
 
 export function sendChat(): void {
+	void refreshLocation();
 	void sendChatAsync();
 }
 
@@ -333,6 +335,7 @@ export async function sendSpokenTurn(
 	language: string | null,
 	sessionKey: string,
 ): Promise<string | undefined> {
+	void refreshLocation();
 	S.setChatSeq(S.chatSeq + 1);
 	const userEl = forActiveSession(sessionKey, () => chatAddMsg("user", renderMarkdown(text), true)) ?? null;
 	const params: ChatSendParams = {

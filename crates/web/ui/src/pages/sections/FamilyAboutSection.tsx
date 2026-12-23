@@ -93,6 +93,25 @@ export function FamilyAboutSection(): VNode {
 						{vestaVersion ? `Vesta ${vestaVersion} · Moltis ${moltisVersion}` : `Moltis ${moltisVersion}`}
 					</span>
 				</div>
+				<div className="family-settings-row" data-about="credits">
+					<div className="family-settings-text">
+						<div className="family-settings-label">{t("settings:familyAbout.credits")}</div>
+						<div className="family-settings-caption">
+							{t("settings:familyAbout.weatherCredit")}{" "}
+							<a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">
+								Open-Meteo.com
+							</a>{" "}
+							(CC BY 4.0)
+						</div>
+						<div className="family-settings-caption">
+							{t("settings:familyAbout.townsCredit")}{" "}
+							<a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">
+								GeoNames
+							</a>{" "}
+							(CC BY 4.0)
+						</div>
+					</div>
+				</div>
 			</div>
 		</div>
 	);

@@ -363,6 +363,12 @@ export default {
 		answerEn: "English",
 		theme: "Theme",
 		themeHint: "Shared with every Penates service.",
+		location: "Use my approximate location",
+		locationHint:
+			"For the weather, while a chat is open on this device. {{name}} keeps the nearest town for 30 minutes, never the exact place.",
+		locationOff: "Off",
+		locationOn: "On",
+		locationRefused: "Your browser refused. Allow the location for this site, then try again.",
 		themeAuto: "Auto",
 		themeLight: "Light",
 		themeDark: "Dark",
@@ -417,5 +423,8 @@ export default {
 		awake: "Awake",
 		asleep: "Asleep",
 		version: "Version",
+		credits: "Data sources",
+		weatherCredit: "Weather:",
+		townsCredit: "Towns:",
 	},
 };

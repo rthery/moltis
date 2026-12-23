@@ -915,6 +915,9 @@ test.describe("Family mode profile and about", () => {
 		await expect(page.locator('[data-about="version"] .family-settings-value')).toHaveText(
 			/^Vesta 0\.1\.0 \u00b7 Moltis \S+$/,
 		);
+		const credits = page.locator('[data-about="credits"]');
+		await expect(credits).toContainText("Open-Meteo.com");
+		await expect(credits).toContainText("GeoNames");
 	});
 
 	for (const [state, label] of [
@@ -1068,5 +1071,66 @@ test.describe("Family mode connected services", () => {
 		await expect(line.locator(".family-tool-label")).toHaveText("Visum didn't answer");
 		await expect(line.locator(".family-reconnect")).toHaveCount(0);
 		await expect(line.getByRole("button", { name: "Try again" })).toBeVisible();
+	});
+});
+
+test.describe("Family mode location", () => {
+	const LYON = { latitude: 45.76404, longitude: 4.83566 };
+
+	/** Stands in for the front door's `/_vesta/location`. */
+	async function mockLocation(page) {
+		const calls = [];
+		await page.route(
+			(url) => url.pathname === "/_vesta/location",
+			(route) => {
+				const request = route.request();
+				calls.push([request.method(), request.headers()["x-vesta-request"], request.postDataJSON()]);
+				return request.method() === "DELETE"
+					? route.fulfill({ status: 204, body: "" })
+					: route.fulfill({ status: 200, contentType: "application/json", body: '{"town":"Lyon"}' });
+			},
+		);
+		return calls;
+	}
+
+	const SENT = ["POST", "1", { latitude: 45.76, longitude: 4.84 }];
+	const FORGOTTEN = ["DELETE", "1", null];
+	const choice = (page, name) => page.locator("[data-profile-location]").getByRole("button", { name, exact: true });
+
+	test("off by default; on sends a rounded place, off forgets it", async ({ page, context }) => {
+		await context.setGeolocation(LYON);
+		await context.grantPermissions(["geolocation"]);
+		const calls = await mockLocation(page);
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await page.goto("/settings/profile");
+		await expect(choice(page, "Off")).toHaveAttribute("aria-pressed", "true");
+		expect(calls).toEqual([]);
+
+		await choice(page, "On").click();
+		await expect.poll(() => calls).toEqual([SENT]);
+		await page.goto("/chats/main");
+		await expect.poll(() => calls).toEqual([SENT, SENT]);
+
+		await page.goto("/settings/profile");
+		await expect(choice(page, "On")).toHaveAttribute("aria-pressed", "true");
+		await choice(page, "Off").click();
+		await expect.poll(() => calls).toEqual([SENT, SENT, FORGOTTEN]);
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		expect(calls).toHaveLength(3);
+	});
+
+	test("a refusal leaves the switch off and sends nothing", async ({ page, context }) => {
+		await context.clearPermissions();
+		const calls = await mockLocation(page);
+		await page.addInitScript(() => {
+			navigator.geolocation.getCurrentPosition = (_done, failed) => failed({ code: 1 });
+		});
+		await page.goto("/settings/profile");
+		await choice(page, "On").click();
+		await expect(page.getByText("Your browser refused.")).toBeVisible();
+		await expect(choice(page, "Off")).toHaveAttribute("aria-pressed", "true");
+		expect(calls).toEqual([]);
 	});
 });

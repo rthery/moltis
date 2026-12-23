@@ -64,6 +64,21 @@ test("never speaks a code block, closed or not", () => {
 	assert.deepEqual(stream("Look at this one.\n```js\nlet a = 1. b"), ["Look at this one."]);
 });
 
+test("never speaks the line that credits a source", () => {
+	const answer = "La demande se fait en mairie.";
+	for (const line of [
+		"Source : https://www.service-public.gouv.fr/F1 (mis à jour le 2026-04-08)",
+		"**Source :** [Service-Public. Carte d'identité](https://www.service-public.gouv.fr/F1), vue hier.",
+		"*Sources: Open-Meteo. Météo-France.*",
+	]) {
+		assert.deepEqual(stream(`${answer}\n\n${line}`), [answer], line);
+		assert.deepEqual(stream(`${answer}\n${line}\nBonne journée à toi.`), [answer, "Bonne journée à toi."], line);
+	}
+	assert.deepEqual(stream("La source de la Loire est au mont Gerbier-de-Jonc."), [
+		"La source de la Loire est au mont Gerbier-de-Jonc.",
+	]);
+});
+
 test("lists become one piece per line", () => {
 	assert.deepEqual(stream("Il faut :\n1. De la farine\n2. Des œufs\n"), ["Il faut :", "De la farine", "Des œufs"]);
 });

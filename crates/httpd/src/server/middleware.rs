@@ -45,6 +45,15 @@ pub(super) fn build_cors_layer() -> CorsLayer {
         .allow_headers(Any)
 }
 
+/// Behind Vesta's front door the page may ask where the user is, for the weather.
+fn permissions_policy(front_door: bool) -> axum::http::HeaderValue {
+    axum::http::HeaderValue::from_static(if front_door {
+        "camera=(), microphone=(self), geolocation=(self), payment=()"
+    } else {
+        "camera=(), microphone=(self), geolocation=(), payment=()"
+    })
+}
+
 /// Apply the full middleware stack to the router.
 ///
 /// Layer order (outermost -> innermost for requests):
@@ -88,7 +97,7 @@ where
         ))
         .layer(SetResponseHeaderLayer::overriding(
             header::HeaderName::from_static("permissions-policy"),
-            HeaderValue::from_static("camera=(), microphone=(self), geolocation=(), payment=()"),
+            permissions_policy(moltis_auth::front_door::enabled()),
         ))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(cors);
@@ -191,5 +200,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(elevated.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn only_the_family_page_may_ask_where_the_user_is() {
+        assert!(permissions_policy(true).to_str().unwrap().contains("geolocation=(self)"));
+        assert!(permissions_policy(false).to_str().unwrap().contains("geolocation=()"));
     }
 }

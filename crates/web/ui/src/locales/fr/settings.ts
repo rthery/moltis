@@ -364,6 +364,12 @@ export default {
 		answerEn: "Anglais",
 		theme: "Thème",
 		themeHint: "Partagé avec tous les services Penates.",
+		location: "Utiliser ma position approximative",
+		locationHint:
+			"Pour la météo, quand une conversation est ouverte sur cet appareil. {{name}} garde la ville la plus proche 30 minutes, jamais l'endroit exact.",
+		locationOff: "Non",
+		locationOn: "Oui",
+		locationRefused: "Ton navigateur a refusé. Autorise la position pour ce site, puis réessaie.",
 		themeAuto: "Automatique",
 		themeLight: "Clair",
 		themeDark: "Sombre",
@@ -420,5 +426,8 @@ export default {
 		awake: "Allumé",
 		asleep: "En veille",
 		version: "Version",
+		credits: "Sources des données",
+		weatherCredit: "Météo :",
+		townsCredit: "Villes :",
 	},
 };

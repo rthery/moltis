@@ -19,6 +19,7 @@ import {
 import { ChannelBoundBanner } from "../components/ChannelBoundBanner";
 import { SessionHeader } from "../components/SessionHeader";
 import { mountFamilyChatHeader } from "../family-chats";
+import { mountFamilyLocation, unmountFamilyLocation } from "../family-location";
 import { mountFamilyComposerHint } from "../family-shell";
 import { mountFamilyVoice, unmountFamilyVoice } from "../family-voice";
 import { warmOnOpen } from "../family-warm";
@@ -936,6 +937,7 @@ registerPrefix(
 
 		if (gon.familyMode()) {
 			mountFamilyVoice();
+			mountFamilyLocation();
 			stopWarming = warmOnOpen();
 		} else {
 			initVoiceInput(S.$("micBtn") as HTMLButtonElement | null);
@@ -951,6 +953,7 @@ registerPrefix(
 		}
 		S.chatMsgBox?.removeEventListener("copy", handleChatCopy);
 		unmountFamilyVoice();
+		unmountFamilyLocation();
 		stopWarming?.();
 		stopWarming = null;
 		teardownVoiceInput();

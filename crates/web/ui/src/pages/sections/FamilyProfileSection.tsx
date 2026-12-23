@@ -3,6 +3,7 @@
 import type { VNode } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { familyChatTitle, unarchiveFamilyChat } from "../../family-chats";
+import { locationOn, setLocation } from "../../family-location";
 import * as gon from "../../gon";
 import { sendRpc } from "../../helpers";
 import { t } from "../../i18n";
@@ -25,6 +26,11 @@ const THEMES: [string, string][] = [
 	["system", "themeAuto"],
 	["light", "themeLight"],
 	["dark", "themeDark"],
+];
+
+const LOCATION: [string, string][] = [
+	["off", "locationOff"],
+	["on", "locationOn"],
 ];
 
 interface SegProps<V> {
@@ -55,6 +61,7 @@ export function FamilyProfileSection(): VNode {
 	const userName = gon.get("identity")?.user_name?.trim() || gon.get("family")?.user || "";
 	const [language, setLanguage] = useState<AnswerLanguage | undefined>(undefined);
 	const [theme, setTheme] = useState(savedMode());
+	const [location, setLocationShown] = useState(locationOn() ? "on" : "off");
 	const [showArchived, setShowArchived] = useState(false);
 	const mounted = useRef(true);
 
@@ -84,6 +91,15 @@ export function FamilyProfileSection(): VNode {
 			if (res?.ok) return;
 			setLanguage(previous);
 			showToast(t("settings:familyProfile.saveFailed"), "error");
+		});
+	}
+
+	function pickLocation(next: string): void {
+		setLocationShown(next);
+		setLocation(next === "on").then((done) => {
+			if (done) return;
+			if (mounted.current) setLocationShown("off");
+			showToast(t("settings:familyProfile.locationRefused"), "error");
 		});
 	}
 
@@ -158,6 +174,13 @@ export function FamilyProfileSection(): VNode {
 						<div className="family-settings-caption">{t("settings:familyProfile.themeHint")}</div>
 					</div>
 					<Seg label={t("settings:familyProfile.theme")} options={THEMES} value={theme} onPick={pickTheme} />
+				</div>
+				<div className="family-settings-row family-settings-row-control" data-profile-location>
+					<div className="family-settings-text">
+						<div className="family-settings-label">{t("settings:familyProfile.location")}</div>
+						<div className="family-settings-caption">{t("settings:familyProfile.locationHint", { name: botName })}</div>
+					</div>
+					<Seg label={t("settings:familyProfile.location")} options={LOCATION} value={location} onPick={pickLocation} />
 				</div>
 			</div>
 

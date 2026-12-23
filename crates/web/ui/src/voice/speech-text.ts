@@ -13,6 +13,8 @@ const LIST_NUMBER = /(?:^|\n)\s*\d+\.$/;
 const SENTENCE_END = /[.!?…]+["'”’»)*_\]]*(?=\s)|\n/gu;
 const CLAUSE_END = /[,;:](?=\s)/g;
 const FENCE = "```";
+/** A line that credits a source: written, never read aloud. */
+const SOURCE_LINE = /(?<=^|\n)[\s*_>-]*sources?[*_]*\s*[:：]/iu;
 
 /** Plain words for the speech server: no Markdown, links, code or emojis. */
 export function toSpeech(markdown: string): string {
@@ -61,6 +63,7 @@ export class SentenceStream {
 	private drain(end: boolean): string[] {
 		const out: string[] = [];
 		this.dropCode(end);
+		this.dropSource(end);
 		for (let cut = this.nextCut(); cut > 0; cut = this.nextCut()) {
 			this.emit(this.buffer.slice(0, cut), out);
 			this.buffer = this.buffer.slice(cut);
@@ -92,10 +95,24 @@ export class SentenceStream {
 		}
 	}
 
+	private dropSource(end: boolean): void {
+		for (;;) {
+			const line = SOURCE_LINE.exec(this.buffer);
+			if (!line) return;
+			const close = this.buffer.indexOf("\n", line.index + line[0].length);
+			if (close < 0) {
+				if (end) this.buffer = this.buffer.slice(0, line.index);
+				return;
+			}
+			this.buffer = this.buffer.slice(0, line.index) + this.buffer.slice(close + 1);
+		}
+	}
+
 	/** End of the next piece in `buffer`, or 0 when it is not complete yet. */
 	private nextCut(): number {
-		const open = this.buffer.indexOf(FENCE);
-		const ready = open < 0 ? this.buffer : this.buffer.slice(0, open);
+		// Unfinished code or source line: what comes before may go.
+		const open = [this.buffer.indexOf(FENCE), this.buffer.search(SOURCE_LINE)].filter((at) => at >= 0);
+		const ready = this.buffer.slice(0, Math.min(this.buffer.length, ...open));
 		return this.sentenceCut(ready) || this.clauseCut(ready);
 	}
 
