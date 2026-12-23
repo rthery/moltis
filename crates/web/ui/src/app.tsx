@@ -159,7 +159,8 @@ registerPage("/", () => {
 
 initTheme();
 injectMarkdownStyles();
-initHighlighter();
+// The family chat loads it with the first code block.
+if (!gon.familyMode()) initHighlighter();
 initPWA();
 initMobile();
 const i18nReady = initI18n()
@@ -456,6 +457,8 @@ try {
 } catch (_) {
 	// Non-fatal — sandbox info will arrive via bootstrap.
 }
+// The front door serves this page to signed-in people only: no need to wait for the answer.
+if (gon.familyMode()) startAppAfterI18n();
 // Check auth status before mounting the app.
 fetch("/api/auth/status")
 	.then((r) => (r.ok ? r.json() : null))
@@ -748,8 +751,8 @@ function startApp(): void {
 		path = preferredChatPath();
 		history.replaceState(null, "", path);
 	}
-	mount(path);
 	connect();
+	mount(path);
 	initModelLifecycleTracking();
 	fetchBootstrap();
 	initInstallBanner();

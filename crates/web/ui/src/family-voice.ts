@@ -29,6 +29,7 @@ const SPEECH_TIMEOUT_MS = 45_000;
 const SHORT_ANSWER_WORDS = 3;
 const OFFLINE_LIMIT_MS = 5_000;
 const BARS = 5;
+const DOTS = 3;
 
 /** Spoken in the language of the conversation, which can differ from the page's. */
 const APPROVAL_NOTICE = {
@@ -87,6 +88,12 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): H
 	return node;
 }
 
+function strokes(className: string, count: number): HTMLSpanElement {
+	const group = el("span", className);
+	for (let i = 0; i < count; i++) group.appendChild(document.createElement("i"));
+	return group;
+}
+
 /** Android plays at call volume while the microphone is open (PEN-462): said in one conversation only. */
 const VOLUME_HINT_SEEN = "vesta_voice_volume_hint";
 
@@ -94,7 +101,8 @@ const VOLUME_HINT_SEEN = "vesta_voice_volume_hint";
 class VoicePanel {
 	readonly root = el("section", "family-voice");
 	private readonly main = el("button", "family-voice-main");
-	private readonly meter = el("span", "family-voice-meter");
+	/** One drawing per state, picked in CSS: a state never differs by its shade alone. */
+	private readonly sign = el("span", "family-voice-sign");
 	private readonly status = el("span", "family-voice-status");
 	/** A live region inside a button is not announced. */
 	private readonly announcer = el("span", "sr-only");
@@ -107,12 +115,17 @@ class VoicePanel {
 		this.root.setAttribute("aria-label", t("chat:familyVoice.title"));
 		this.main.type = "button";
 		this.main.addEventListener("click", onTap);
-		this.meter.setAttribute("aria-hidden", "true");
-		for (let i = 0; i < BARS; i++) this.meter.appendChild(document.createElement("i"));
+		this.sign.setAttribute("aria-hidden", "true");
+		this.sign.append(
+			familyIconEl("mic", "family-voice-mic"),
+			strokes("family-voice-dots", DOTS),
+			strokes("family-voice-bars", BARS),
+			familyIconEl("pointer", "family-voice-pointer"),
+		);
 		const words = el("span", "family-voice-words");
 		this.announcer.setAttribute("role", "status");
 		words.append(this.status, this.hint);
-		this.main.append(this.meter, words);
+		this.main.append(this.sign, words);
 		this.end.type = "button";
 		this.end.appendChild(familyIconEl("x"));
 		this.end.append(t("chat:familyVoice.end"));
@@ -224,6 +237,11 @@ class VoiceSession {
 
 	private mount(): void {
 		clearNotice();
+		this.attach();
+	}
+
+	/** Also after the page draws the chat again, which it does on every connect. */
+	attach(): void {
 		const composer = document.getElementById("chatComposer");
 		composer?.setAttribute("hidden", "");
 		composer?.insertAdjacentElement("beforebegin", this.panel.root);
@@ -346,6 +364,7 @@ export function mountFamilyVoice(): void {
 		void session.start();
 	});
 	send.insertAdjacentElement("beforebegin", button);
+	session?.attach();
 }
 
 window.addEventListener(SIGNED_OUT_EVENT, () => session?.end());

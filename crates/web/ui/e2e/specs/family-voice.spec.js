@@ -244,6 +244,27 @@ test.describe("Family voice conversation", () => {
 		expect(await trackStates(page)).toEqual(["ended"]);
 	});
 
+	test("a conversation started as the page connects keeps its panel", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer });
+		// As the app does: pressed as soon as the page answers, before it draws the chat again.
+		await page.addInitScript(() => {
+			const timer = setInterval(() => {
+				document.getElementById("familyVoiceBtn")?.click();
+				if (document.getElementById("familyVoice")) clearInterval(timer);
+			}, 1);
+		});
+		await page.goto("/chats/main");
+		await waitForWsConnected(page);
+		await expect(page.locator("#messages")).toBeVisible();
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+		await page.waitForTimeout(500);
+		await expect(panel(page)).toHaveCount(1);
+		await expect(page.locator("#chatComposer")).toBeHidden();
+		await panel(page).getByRole("button", { name: "End" }).click();
+		await expect(panel(page)).toHaveCount(0);
+		await expect(page.locator("#chatComposer")).toBeVisible();
+	});
+
 	test("fits a 375 px phone", async ({ page }) => {
 		server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer });
 		await open(page);

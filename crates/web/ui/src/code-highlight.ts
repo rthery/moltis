@@ -111,7 +111,7 @@ async function highlightCodeElement(codeEl: HTMLElement): Promise<void> {
 }
 
 export async function highlightCodeBlocks(containerEl: HTMLElement | null): Promise<void> {
-	if (!containerEl) return;
+	if (!containerEl?.querySelector("pre code[data-lang]")) return;
 	await initHighlighter();
 	if (!highlighter) return;
 	const codeEls = containerEl.querySelectorAll("pre code[data-lang]");
