@@ -329,10 +329,19 @@ pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) 
         message.push('\n');
         message.push_str(&always_reply_in(language));
     }
+    if runtime.host.whole_lists {
+        message.push(' ');
+        message.push_str(WHOLE_LISTS);
+    }
     Some(message)
 }
 
 const FOLLOW_MESSAGE_LANGUAGE: &str = "Always reply in the same language as the user's latest message: an English message gets an English answer, a French message gets a French answer.";
+
+/// A 4B model otherwise answers "you have six unread emails", above all when `MEMORY.md`
+/// says the user likes short answers.
+const WHOLE_LISTS: &str =
+    "A short answer still names every message, event or file found, never only how many.";
 
 fn always_reply_in(language: moltis_config::AnswerLanguage) -> String {
     format!(

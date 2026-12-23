@@ -155,6 +155,7 @@ mod tests {
     fn the_user_stands_once_before_the_calendar() {
         let mut context = context(Some("Calendar."));
         context.host.about_user = Some("The user's name is Ann.".into());
+        context.host.whole_lists = true;
         let ctx = Some(&context);
         let now = at("2026-12-23T08:00:31Z");
         let first = text(date_message(UserContent::text("Bonjour"), &[], ctx, now));
@@ -163,7 +164,7 @@ mod tests {
         let history = [stored("Bonjour", "2026-12-23T08:00:30Z")];
         assert_eq!(date_history(&history, ctx).unwrap()[0]["content"], first);
         let second = text(date_message(UserContent::text("Oui"), &history, ctx, now));
-        assert!(!second.contains("Ann"));
+        assert!(!second.contains("Ann") && second.contains("names every message"));
     }
 
     #[test]

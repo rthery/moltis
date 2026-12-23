@@ -581,6 +581,7 @@ pub(crate) fn move_user_to_first_message(
     if config.chat.compact_prompt && context.host.calendar.is_some() {
         context.host.about_user = Some(about_user(user.name.as_deref(), memory_text));
         context.host.answer_language = user.answer_language;
+        context.host.whole_lists = true;
     }
 }
 

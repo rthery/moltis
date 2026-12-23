@@ -52,6 +52,8 @@ pub struct PromptHostRuntimeContext {
     pub about_user: Option<String>,
     /// Asked for next to each message when `about_user` is set.
     pub answer_language: Option<moltis_config::AnswerLanguage>,
+    /// Tells the model, with each message, to name every item of a list.
+    pub whole_lists: bool,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub session_key: Option<String>,

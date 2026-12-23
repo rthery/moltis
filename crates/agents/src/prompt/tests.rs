@@ -387,6 +387,7 @@ fn test_runtime_context_injected_when_provided() {
             calendar: None,
             about_user: None,
             answer_language: None,
+            whole_lists: false,
             provider: Some("openai".into()),
             model: Some("gpt-5".into()),
             session_key: Some("main".into()),
@@ -1609,6 +1610,7 @@ fn two_users_with_the_same_tools_share_the_system_prompt() {
                 calendar: Some("Calendar.".into()),
                 about_user: shared.then(|| about_user(Some(name), Some(memory))),
                 answer_language: language.filter(|_| shared),
+                whole_lists: shared,
                 ..Default::default()
             },
             ..Default::default()
@@ -1647,6 +1649,7 @@ fn two_users_with_the_same_tools_share_the_system_prompt() {
     assert!(to_ann.contains("The user's name is Ann.") && to_ann.contains("Ann likes tea."));
     assert!(to_ann.contains("Always reply in French"));
     assert!(!to_paul.contains("Ann") && !to_paul.contains("Always reply"));
+    assert!(!ann.contains("names every") && to_ann.contains("names every"));
     let (alone, _) = sent("Ann", french, "Ann likes tea.", false);
     assert!(alone.contains("name is Ann.") && alone.contains("tea") && alone.contains("French"));
 }
