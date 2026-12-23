@@ -13,6 +13,11 @@ const GUARDED_GAIN = 2;
 const MIN_SPEECH_MS = 200;
 const MAX_TURN_MS = 60_000;
 const MIN_THRESHOLD = 0.01;
+/** For microphones whose processing leaves everything faint, silence included. */
+const FAINT_THRESHOLD = 0.004;
+/** Speech dips below the threshold more often than this; a noisier room doesn't. */
+const STEADY_MS = 2000;
+const START_FLOOR = 0.004;
 const MAX_FLOOR = 0.03;
 
 export type SpeechEvent = "start" | "pause" | "resume" | "end" | "cancel";
@@ -21,13 +26,17 @@ export type SpeechEvent = "start" | "pause" | "resume" | "end" | "cancel";
 export class Endpointer {
 	/** Set while Vesta's voice is playing. */
 	guarded = false;
-	private floor = 0.004;
+	private floor = START_FLOOR;
 	private speaking = false;
 	private paused = false;
 	private onset = 0;
 	private loud = 0;
 	private silence = 0;
 	private length = 0;
+	private steady = 0;
+
+	/** `faint`: a source where speech can stay below the usual threshold. */
+	constructor(private readonly faint = false) {}
 
 	get inSpeech(): boolean {
 		return this.speaking;
@@ -40,11 +49,12 @@ export class Endpointer {
 		this.loud = 0;
 		this.silence = 0;
 		this.length = 0;
+		this.steady = 0;
 	}
 
 	isLoud(rms: number): boolean {
-		const threshold = Math.max(MIN_THRESHOLD, this.floor * 3);
-		return rms > (this.guarded && !this.speaking ? threshold * GUARDED_GAIN : threshold);
+		if (this.guarded && !this.speaking) return rms > Math.max(MIN_THRESHOLD, this.floor * 3) * GUARDED_GAIN;
+		return rms > Math.max(this.faint ? FAINT_THRESHOLD : MIN_THRESHOLD, this.floor * 3);
 	}
 
 	push(rms: number, ms: number): SpeechEvent | null {
@@ -73,12 +83,15 @@ export class Endpointer {
 		if (loud) {
 			this.loud += ms;
 			this.silence = 0;
+			this.steady += ms;
+			if (this.faint && this.steady >= STEADY_MS) this.floor = Math.max(this.floor, START_FLOOR);
 			if (this.length >= MAX_TURN_MS) return this.finish();
 			if (!this.paused) return null;
 			this.paused = false;
 			return "resume";
 		}
 		this.silence += ms;
+		this.steady = 0;
 		if (this.silence >= END_SILENCE_MS) return this.finish();
 		if (this.paused || this.silence < PAUSE_MS || this.loud < MIN_SPEECH_MS) return null;
 		this.paused = true;

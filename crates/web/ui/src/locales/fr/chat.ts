@@ -338,6 +338,8 @@ export default {
 		starting: "Ouverture du micro\u2026",
 		listening: "J'écoute\u2026",
 		listeningHint: "Fais une pause quand tu as fini, et je réponds.",
+		noSound: "Le micro ne donne aucun son",
+		noSoundHint: "Vérifie qu'il n'est pas coupé et que ton appareil autorise ce navigateur à l'utiliser.",
 		transcribing: "Compris\u2026",
 		thinking: "Je réfléchis\u2026",
 		speaking: "Je parle\u2026",

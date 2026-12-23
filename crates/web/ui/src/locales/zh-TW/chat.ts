@@ -334,6 +334,8 @@ export default {
 		starting: "正在開啟麥克風\u2026",
 		listening: "正在聽\u2026",
 		listeningHint: "說完後停頓一下，我就會回答。",
+		noSound: "麥克風沒有聲音",
+		noSoundHint: "請檢查麥克風是否已靜音，以及裝置是否允許此瀏覽器使用它。",
 		transcribing: "聽到了\u2026",
 		thinking: "正在思考\u2026",
 		speaking: "正在說話\u2026",

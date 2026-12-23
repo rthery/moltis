@@ -110,6 +110,9 @@ class VoicePanel {
 	private readonly end = el("button", "family-voice-end");
 	private readonly volumeHint = isAndroid() && !localStorage.getItem(VOLUME_HINT_SEEN);
 
+	private snapshot: VoiceSnapshot | null = null;
+	private noSound = false;
+
 	constructor(onTap: () => void, onEnd: () => void) {
 		this.root.id = "familyVoice";
 		this.root.setAttribute("aria-label", t("chat:familyVoice.title"));
@@ -135,6 +138,7 @@ class VoicePanel {
 	}
 
 	update(snapshot: VoiceSnapshot): void {
+		this.snapshot = snapshot;
 		const { state, tapOnly, canInterrupt } = snapshot;
 		const talk = state === "speaking" && !tapOnly;
 		const interrupt = t(talk ? "chat:familyVoice.interruptTalk" : "chat:familyVoice.interruptTap");
@@ -159,14 +163,22 @@ class VoicePanel {
 		this.end.focus();
 	}
 
+	/** The microphone gives nothing at all. The state stays: the app reads it. */
+	silent(silent: boolean): void {
+		this.noSound = silent;
+		if (this.snapshot) this.update(this.snapshot);
+	}
+
 	private show(state: VoiceSnapshot["state"] | "starting", hint: string, canInterrupt: boolean): void {
+		const noSound = this.noSound && state === "listening";
 		this.root.dataset.state = state;
-		const status = t(`chat:familyVoice.${state}`);
+		this.root.toggleAttribute("data-no-sound", noSound);
+		const status = t(`chat:familyVoice.${noSound ? "noSound" : state}`);
 		if (this.status.textContent !== status) {
 			this.status.textContent = status;
 			this.announcer.textContent = status;
 		}
-		this.hint.textContent = hint;
+		this.hint.textContent = noSound ? t("chat:familyVoice.noSoundHint") : hint;
 		this.main.disabled = !canInterrupt;
 	}
 }
@@ -189,6 +201,7 @@ class VoiceSession {
 		this.capture = new Capture({
 			speech: (event, wav) => this.conversation.speech(event, wav),
 			level: (rms, loud, ms) => this.onLevel(rms, loud, ms),
+			silent: (silent) => this.panel.silent(silent),
 			lost: () => this.fail("microphone", new Error("microphone track ended")),
 		});
 		this.conversation = new Conversation({

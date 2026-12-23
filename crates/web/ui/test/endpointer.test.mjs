@@ -76,3 +76,27 @@ test("encodes a 16 kHz mono WAV", () => {
 	assert.equal(view.getUint32(24, true), 16_000);
 	assert.equal(view.getInt16(44, true), Math.trunc(0.5 * 0x7fff));
 });
+
+test("a faint microphone is heard once the room is known", () => {
+	const usual = new Endpointer();
+	const faint = new Endpointer(true);
+	for (const endpointer of [usual, faint]) feed(endpointer, 0.0015, 2500);
+	assert.deepEqual(feed(usual, 0.008, 600), []);
+	assert.deepEqual(feed(faint, 0.008, 600), [["start", 120]]);
+	assert.equal(feed(faint, 0.0015, 800).at(-1)[0], "end");
+});
+
+test("a faint microphone still asks for the usual loudness while Vesta speaks", () => {
+	const endpointer = new Endpointer(true);
+	feed(endpointer, 0.0015, 2500);
+	endpointer.guarded = true;
+	assert.deepEqual(feed(endpointer, 0.018, 1000), []);
+	assert.deepEqual(feed(endpointer, 0.1, 400), [["start", 240]]);
+});
+
+test("a room that gets louder is not one long turn", () => {
+	const endpointer = new Endpointer(true);
+	feed(endpointer, 0.0012, 3000);
+	assert.deepEqual(feed(endpointer, 0.008, 3000).map(([event]) => event), ["start", "pause", "end"]);
+	assert.deepEqual(feed(endpointer, 0.008, 3000), []);
+});

@@ -341,7 +341,7 @@ html[data-family] .family-voice-btn:hover {
 }
 
 /* Listening is the one state in reverse: it is the user's turn. */
-.family-voice[data-state="listening"] {
+.family-voice[data-state="listening"]:not([data-no-sound]) {
 	border-color: var(--accent);
 	background: var(--accent);
 	color: var(--on-accent);
@@ -400,8 +400,11 @@ html[data-family] .family-voice-btn:hover {
 }
 
 /* Opening: the microphone in a dashed ring, not filled yet. */
-.family-voice[data-state="starting"] .family-voice-sign {
+.family-voice:is([data-state="starting"], [data-no-sound]) .family-voice-sign {
 	border: 2px dashed currentColor;
+}
+
+.family-voice[data-state="starting"] .family-voice-sign {
 	animation: family-voice-wait 1.2s ease-in-out infinite;
 }
 
@@ -411,12 +414,12 @@ html[data-family] .family-voice-btn:hover {
 }
 
 /* Listening: the microphone on a solid disc, with a ring that follows the voice. */
-.family-voice:is([data-state="listening"], [data-state="speaking"]) .family-voice-sign {
+.family-voice:is([data-state="listening"]:not([data-no-sound]), [data-state="speaking"]) .family-voice-sign {
 	background: var(--voice-fill);
 	color: var(--voice-ink);
 }
 
-.family-voice[data-state="listening"] .family-voice-sign::after {
+.family-voice[data-state="listening"]:not([data-no-sound]) .family-voice-sign::after {
 	position: absolute;
 	inset: 0;
 	border: 2px solid var(--voice-fill);
@@ -493,7 +496,7 @@ html[data-family] .family-voice-btn:hover {
 		animation: none;
 	}
 
-	.family-voice[data-state="listening"] .family-voice-sign::after {
+	.family-voice[data-state="listening"]:not([data-no-sound]) .family-voice-sign::after {
 		transform: scale(1.18);
 		transition: none;
 	}

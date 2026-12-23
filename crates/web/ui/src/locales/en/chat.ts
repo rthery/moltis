@@ -337,6 +337,8 @@ export default {
 		starting: "Opening the microphone\u2026",
 		listening: "Listening\u2026",
 		listeningHint: "Pause when you're done, and I'll answer.",
+		noSound: "The microphone is silent",
+		noSoundHint: "Check that it isn't muted, and that your computer or phone lets this browser use it.",
 		transcribing: "Got it\u2026",
 		thinking: "Thinking\u2026",
 		speaking: "Speaking\u2026",

@@ -231,6 +231,31 @@ test.describe("Family voice conversation", () => {
 		await expect(page.locator("#chatInput")).toBeVisible();
 	});
 
+	test("a microphone without any sound is named, until it gives some", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer });
+		await open(page);
+		await page.evaluate(() => {
+			navigator.mediaDevices.getUserMedia = async () => {
+				const context = new AudioContext();
+				window.voiceGain = context.createGain();
+				window.voiceGain.gain.value = 0;
+				const tone = context.createOscillator();
+				const out = context.createMediaStreamDestination();
+				tone.connect(window.voiceGain).connect(out);
+				tone.start();
+				return out.stream;
+			};
+		});
+		await talk(page).click();
+		await expect(panel(page)).toContainText("Listening");
+		await expect(panel(page)).toContainText("The microphone is silent", { timeout: 10_000 });
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+		await page.evaluate(() => {
+			window.voiceGain.gain.value = 0.001;
+		});
+		await expect(panel(page)).toContainText("Listening");
+	});
+
 	test("leaving the page or the chat closes the microphone", async ({ page }) => {
 		server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer });
 		await open(page);

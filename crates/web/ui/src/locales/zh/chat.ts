@@ -334,6 +334,8 @@ export default {
 		starting: "正在打开麦克风\u2026",
 		listening: "正在听\u2026",
 		listeningHint: "说完后停顿一下，我就会回答。",
+		noSound: "麦克风没有声音",
+		noSoundHint: "请检查麦克风是否已静音，以及设备是否允许此浏览器使用它。",
 		transcribing: "听到了\u2026",
 		thinking: "正在思考\u2026",
 		speaking: "正在说话\u2026",
