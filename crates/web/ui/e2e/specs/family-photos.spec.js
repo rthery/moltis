@@ -1,5 +1,5 @@
 const { expect, test } = require("../base-test");
-const { expectRpcOk, waitForWsConnected, watchPageErrors } = require("../helpers");
+const { expectRpcOk, waitForChatRendered, watchPageErrors } = require("../helpers");
 
 const VISUM = "https://visum.example.org";
 const PIXEL = Buffer.from(
@@ -44,7 +44,7 @@ test.describe("Family photo strip", () => {
 		errors = watchPageErrors(page);
 		await page.route(`${VISUM}/**`, (route) => route.fulfill({ contentType: "image/png", body: PIXEL }));
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		// Tool events are dropped while the session is still loading.
 		await expect(page.locator("#welcomeCard")).toBeVisible();
 	});

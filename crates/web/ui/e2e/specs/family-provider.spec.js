@@ -1,8 +1,6 @@
 const http = require("node:http");
 const { expect, test } = require("../base-test");
-const { expectRpcOk, waitForWsConnected } = require("../helpers");
-
-const PORT = Number(process.env.MOLTIS_E2E_FAMILY_HELPER_PORT);
+const { expectRpcOk, waitForChatRendered } = require("../helpers");
 
 function chunk(delta, finish) {
 	const choices = [{ index: 0, delta, finish_reason: finish }];
@@ -37,13 +35,13 @@ function startHelper() {
 			server.closeAllConnections();
 		});
 	return new Promise((resolve) => {
-		server.listen(PORT, "127.0.0.1", () => resolve({ asked, stop }));
+		server.listen(Number(test.info().project.metadata.helperPort), "127.0.0.1", () => resolve({ asked, stop }));
 	});
 }
 
 async function openChat(page) {
 	await page.goto("/chats/main");
-	await waitForWsConnected(page);
+	await waitForChatRendered(page);
 	await expect(page.locator(".family-provider-btn")).toBeVisible();
 }
 
@@ -91,7 +89,7 @@ test.describe("Family mode machine picker", () => {
 		expect(new Set(helper.asked)).toEqual(new Set(["big none"]));
 
 		await page.reload();
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expect(button).toHaveAccessibleName("Answers here: The MacBook");
 
 		await button.click();

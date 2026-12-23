@@ -140,12 +140,23 @@ const onboardingBaseURL = process.env.MOLTIS_E2E_ONBOARDING_BASE_URL || `http://
 const onboardingAuthPort = resolvePort("MOLTIS_E2E_ONBOARDING_AUTH_PORT", usedPorts);
 const onboardingAuthBaseURL = `http://127.0.0.1:${onboardingAuthPort}`;
 
-const familyPort = resolvePort("MOLTIS_E2E_FAMILY_PORT", usedPorts);
-const familyBaseURL = `http://127.0.0.1:${familyPort}`;
+// With MOLTIS_E2E_ONLY_PROJECT=family, each of these workers has a gateway of its own.
+const familyWorkers =
+	onlyProject === "family" ? Number.parseInt(process.env.MOLTIS_E2E_FAMILY_WORKERS || "", 10) || 4 : 1;
+const familyGateways = Array.from({ length: familyWorkers }, (_, i) => {
+	const suffix = i === 0 ? "" : `_${i + 1}`;
+	return {
+		instance: i === 0 ? "" : `-${i + 1}`,
+		port: resolvePort(`MOLTIS_E2E_FAMILY_PORT${suffix}`, usedPorts),
+		helperPort: resolvePort(`MOLTIS_E2E_FAMILY_HELPER_PORT${suffix}`, usedPorts),
+	};
+});
+// Playwright gives each worker its number, and loads this file again in it.
+const familyGateway = familyGateways[Number(process.env.TEST_PARALLEL_INDEX || 0) % familyWorkers];
+const familyBaseURL = `http://127.0.0.1:${familyGateway.port}`;
 const familyVoicePort = resolvePort("MOLTIS_E2E_FAMILY_VOICE_PORT", usedPorts);
 const familyVoiceBaseURL = `http://127.0.0.1:${familyVoicePort}`;
 const speechPort = resolvePort("MOLTIS_E2E_SPEECH_PORT", usedPorts);
-const familyHelperPort = resolvePort("MOLTIS_E2E_FAMILY_HELPER_PORT", usedPorts);
 const familyOwner = "e2e-family";
 const familySecret = "e2e-family-secret-0123456789abcdef";
 
@@ -257,6 +268,8 @@ const projects = defaultProjects.concat(
 			? {
 					name: "family",
 					testMatch: /family-(mode|photos|session|provider)\.spec/,
+					fullyParallel: familyWorkers > 1,
+					metadata: { helperPort: familyGateway.helperPort },
 					use: {
 						baseURL: familyBaseURL,
 					},
@@ -382,23 +395,22 @@ const webServer = defaultWebServers.concat(
 					},
 				}
 			: null,
-		includeProject("family")
-			? {
-					command: "./e2e/start-gateway-family.sh",
-					cwd: __dirname,
-					url: `${familyBaseURL}/health`,
-					reuseExistingServer: reuseExistingServer,
-					timeout: 60_000,
-					env: {
-						...process.env,
-						MOLTIS_E2E_FAMILY_PORT: familyPort,
-						MOLTIS_E2E_FAMILY_OWNER: familyOwner,
-						MOLTIS_E2E_FAMILY_SECRET: familySecret,
-						MOLTIS_E2E_SPEECH_PORT: "",
-						MOLTIS_E2E_FAMILY_HELPER_PORT: familyHelperPort,
-					},
-				}
-			: null,
+		...(includeProject("family") ? familyGateways : []).map((gateway) => ({
+			command: "./e2e/start-gateway-family.sh",
+			cwd: __dirname,
+			url: `http://127.0.0.1:${gateway.port}/health`,
+			reuseExistingServer: reuseExistingServer,
+			timeout: 60_000,
+			env: {
+				...process.env,
+				MOLTIS_E2E_FAMILY_INSTANCE: gateway.instance,
+				MOLTIS_E2E_FAMILY_PORT: gateway.port,
+				MOLTIS_E2E_FAMILY_OWNER: familyOwner,
+				MOLTIS_E2E_FAMILY_SECRET: familySecret,
+				MOLTIS_E2E_SPEECH_PORT: "",
+				MOLTIS_E2E_FAMILY_HELPER_PORT: gateway.helperPort,
+			},
+		})),
 		includeProject("family-voice")
 			? {
 					command: "./e2e/start-gateway-family.sh",
@@ -495,7 +507,7 @@ module.exports = defineConfig({
 	fullyParallel: false,
 	forbidOnly: !!process.env.CI,
 	retries: 0,
-	workers: 1,
+	workers: familyWorkers,
 	reporter: process.env.CI
 		? [[path.join(__dirname, "e2e/ci-dot-reporter.cjs")], ["github"], ["html", { open: "never" }]]
 		: [["list"], ["html", { open: "never" }]],

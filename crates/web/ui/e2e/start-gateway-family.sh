@@ -6,12 +6,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../../../.." && pwd)"
-SECRET_FILE="${REPO_ROOT}/target/e2e-family.secret"
+NAME="family${MOLTIS_E2E_SPEECH_PORT:+-voice}${MOLTIS_E2E_FAMILY_INSTANCE:-}"
+SECRET_FILE="${REPO_ROOT}/target/e2e-${NAME}.secret"
 
 mkdir -p "${REPO_ROOT}/target"
 printf '%s' "${MOLTIS_E2E_FAMILY_SECRET}" > "${SECRET_FILE}"
 
-CONFIG_TOML="${REPO_ROOT}/target/e2e-family${MOLTIS_E2E_SPEECH_PORT:+-voice}.toml"
+CONFIG_TOML="${REPO_ROOT}/target/e2e-${NAME}.toml"
 cat > "${CONFIG_TOML}" <<'EOF'
 [family]
 intro = "I'm Vesta, the family assistant. I run at home."
@@ -112,7 +113,7 @@ exact_model = true
 EOF
 fi
 export MOLTIS_E2E_CONFIG_TOML="${CONFIG_TOML}"
-export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-family${MOLTIS_E2E_SPEECH_PORT:+-voice}"
+export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-${NAME}"
 export MOLTIS_FRONT_DOOR_OWNER="${MOLTIS_E2E_FAMILY_OWNER}"
 export MOLTIS_FRONT_DOOR_SECRET_FILE="${SECRET_FILE}"
 exec node "${SCRIPT_DIR}/family-front-door.js"

@@ -68,6 +68,18 @@ async function waitForWsConnected(page, timeoutMs = 10_000) {
 		.toBe(true);
 }
 
+/**
+ * waitForWsConnected, then until the open chat shows the server's history. The chat is
+ * rendered again once the page is connected: what a test adds before that is wiped.
+ */
+async function waitForChatRendered(page) {
+	await waitForWsConnected(page);
+	await page.waitForFunction(() => {
+		var store = window.__moltis_stores?.sessionStore;
+		return Boolean(store?.activeSessionKey.value) && store.refreshInProgressKey.value === "";
+	});
+}
+
 function isRetryableNavigationError(error) {
 	var message = error?.message || String(error || "");
 	return (
@@ -364,6 +376,7 @@ async function expectNoPageHorizontalOverflow(page, label = "page", testInfo = n
 module.exports = {
 	expectPageContentMounted,
 	watchPageErrors,
+	waitForChatRendered,
 	waitForWsConnected,
 	waitForChatSessionReady,
 	navigateAndWait,

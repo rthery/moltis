@@ -1,5 +1,5 @@
 const { expect, test } = require("../base-test");
-const { expectRpcOk, waitForWsConnected } = require("../helpers");
+const { expectRpcOk, waitForChatRendered } = require("../helpers");
 
 test.describe("Family mode (Vesta front door)", () => {
 	test("hidden pages redirect to the chat", async ({ page }) => {
@@ -161,7 +161,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("replies show no metadata, a second provider gets a status line", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "chat.clear", {});
 		const reply = (provider, text, messageIndex) =>
 			expectRpcOk(page, "system-event", {
@@ -195,7 +195,7 @@ test.describe("Family mode (Vesta front door)", () => {
 	});
 	test("answer duration sits in the action row, no tokens", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "chat.clear", {});
 		await expectRpcOk(page, "system-event", {
 			event: "chat",
@@ -222,7 +222,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("formatAnswerDuration", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const out = await page.evaluate(async () => {
 			const appScript = document.querySelector('script[type="module"][src*="js/app.js"]');
 			const appUrl = new URL(appScript.src, window.location.origin);
@@ -270,7 +270,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("MCP approval card shows the question, summary and details", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "system-event", mcpApproval("e2e-mcp-render"));
 		const card = page.locator("#approval-e2e-mcp-render");
 		await expect(card).toBeVisible();
@@ -299,7 +299,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("open-world MCP approval asks to send, details shown", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "system-event", mcpApproval("e2e-mcp-open", { openWorld: true, title: "Send an email" }));
 		const card = page.locator("#approval-e2e-mcp-open");
 		await expect(card.locator(".mcp-approval-question")).toHaveText("Send an email?");
@@ -317,7 +317,7 @@ test.describe("Family mode (Vesta front door)", () => {
 		test(`MCP approval card in ${lang}, server ${fr ? "with" : "without"} French text`, async ({ page }) => {
 			await page.addInitScript((value) => localStorage.setItem("moltis-locale", value), lang);
 			await page.goto("/chats/main");
-			await waitForWsConnected(page);
+			await waitForChatRendered(page);
 			const id = `e2e-mcp-${lang}-${fr}`;
 			const french = { title: "Cr\u00e9er <b>un album</b>", summary: "Album <img src=x> avec 25 photos" };
 			await expectRpcOk(page, "system-event", mcpApproval(id, { fr: fr ? french : null }));
@@ -332,7 +332,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("an approval that asks every time offers Allow and Don't allow only", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const always = mcpApproval("e2e-mcp-always", { canRemember: false, title: "Move or rename" });
 		await expectRpcOk(page, "system-event", always);
 		const card = page.locator("#approval-e2e-mcp-always");
@@ -350,7 +350,7 @@ test.describe("Family mode (Vesta front door)", () => {
 			});
 		});
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "system-event", mcpApproval("e2e-mcp-session"));
 		const card = page.locator("#approval-e2e-mcp-session");
 		await card.getByRole("button", { name: "Allow in this chat" }).click();
@@ -362,7 +362,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("an approval for another session stays out of the open chat", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const other = mcpApproval("e2e-mcp-other");
 		other.payload.sessionKey = "session:e2e-elsewhere";
 		await expectRpcOk(page, "system-event", other);
@@ -385,7 +385,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("an MCP tool call shows as one status line with a spinner", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "chat.clear", {});
 		await expectRpcOk(page, "system-event", toolEvent("tool_call_start", "e2e-run1", { arguments: toolArgs }));
 		const line = page.locator("#tool-e2e-run-e2e-run1");
@@ -399,7 +399,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("a finished MCP tool call shows its count and expands to details", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "chat.clear", {});
 		await expectRpcOk(
 			page,
@@ -433,7 +433,7 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("a failed MCP tool call says the service didn't answer, Try again refills", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "chat.clear", {});
 		await expectRpcOk(page, "system-event", {
 			event: "chat",
@@ -481,7 +481,7 @@ test.describe("Family mode (Vesta front door)", () => {
 			test(`a ${state} approval is not shown as a service failure (${lang})`, async ({ page }) => {
 				await page.addInitScript((value) => localStorage.setItem("moltis-locale", value), lang);
 				await page.goto("/chats/main");
-				await waitForWsConnected(page);
+				await waitForChatRendered(page);
 				await expectRpcOk(page, "chat.clear", {});
 				const id = `e2e-${state}-${lang}`;
 				await expectRpcOk(page, "system-event", toolEvent("tool_call_start", id, { arguments: toolArgs }));
@@ -527,7 +527,7 @@ test.describe("Family chat list and phone layout", () => {
 
 	test("chats are grouped by day and never titled with a session key", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const older = await newLabeledChat(page, "Recette des cr\u00eapes");
 		const oldest = await newLabeledChat(page, "Photos de No\u00ebl");
 		await newLabeledChat(page, "Menu du soir");
@@ -568,7 +568,7 @@ test.describe("Family chat list and phone layout", () => {
 
 	test("rename from the row menu updates the title", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const key = await newLabeledChat(page, "Before rename");
 		const menu = await openRowMenu(page, key);
 		await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Archive", "Delete"]);
@@ -585,7 +585,7 @@ test.describe("Family chat list and phone layout", () => {
 
 	test("delete asks for confirmation, archive hides the chat", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const doomed = await newLabeledChat(page, "To delete");
 		const shelved = await newLabeledChat(page, "To archive");
 
@@ -607,7 +607,7 @@ test.describe("Family chat list and phone layout", () => {
 
 	test("Archived at the bottom of the list brings a chat back to its day group", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const key = await newLabeledChat(page, "Liste de courses");
 		const toggle = page.getByRole("button", { name: "Archived", exact: true });
 		const group = page.locator('.family-chat-group:has([data-group="today"]) .family-chat-title');
@@ -628,7 +628,7 @@ test.describe("Family chat list and phone layout", () => {
 	test("phone: drawer opens and closes with the scrim and Esc, send stays visible", async ({ page }) => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const panel = page.locator("#sessionsPanel");
 		const scrim = page.locator("#sessionsOverlay");
 		const menuBtn = page.getByRole("button", { name: "Open chats" });
@@ -675,7 +675,7 @@ test.describe("Family chat list and phone layout", () => {
 	test("phone: Settings opens as a list, a page goes back to the list, then to the chats", async ({ page }) => {
 		await page.setViewportSize({ width: 375, height: 812 });
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await page.getByRole("button", { name: "Open chats" }).click();
 		await page.locator(".family-sidebar-foot").getByRole("button", { name: "Settings" }).click();
 		const head = page.locator(".family-settings-phead");
@@ -703,7 +703,7 @@ test.describe("Family mode memories", () => {
 
 	async function openMemories(page) {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await clearMemories(page);
 	}
 
@@ -805,7 +805,7 @@ test.describe("Family mode profile and about", () => {
 
 	async function openProfile(page) {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "user.preferences.update", { answer_language: null });
 		await page.goto("/settings/profile");
 		await expect(page.locator(".family-settings-title")).toHaveText("Profile");
@@ -856,7 +856,7 @@ test.describe("Family mode profile and about", () => {
 
 	test("archived chat is listed and Unarchive brings it back to the chat list", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await createSession(page);
 		const key = await activeKey(page);
 		await expectRpcOk(page, "sessions.patch", { key, label: "Vieille recette", archived: true });
@@ -880,7 +880,7 @@ test.describe("Family mode profile and about", () => {
 
 	test("Delete all chats asks for confirmation", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await createSession(page);
 		const key = await activeKey(page);
 		await expectRpcOk(page, "sessions.patch", { key, label: "\u00c0 effacer" });
@@ -1032,7 +1032,7 @@ test.describe("Family mode connected services", () => {
 		services[0].state = "reconnect";
 		const calls = await mockFrontDoor(page, services);
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "chat.clear", {});
 		await expectRpcOk(page, "system-event", {
 			event: "chat",
@@ -1059,7 +1059,7 @@ test.describe("Family mode connected services", () => {
 
 	test("a 403 from a service keeps the plain failure line", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expectRpcOk(page, "chat.clear", {});
 		await expectRpcOk(page, "system-event", authEvent("tool_call_start", "e2e-403", { arguments: {} }));
 		await expectRpcOk(
@@ -1102,7 +1102,7 @@ test.describe("Family mode location", () => {
 		await context.grantPermissions(["geolocation"]);
 		const calls = await mockLocation(page);
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await page.goto("/settings/profile");
 		await expect(choice(page, "Off")).toHaveAttribute("aria-pressed", "true");
 		expect(calls).toEqual([]);
@@ -1117,7 +1117,7 @@ test.describe("Family mode location", () => {
 		await choice(page, "Off").click();
 		await expect.poll(() => calls).toEqual([SENT, SENT, FORGOTTEN]);
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		expect(calls).toHaveLength(3);
 	});
 

@@ -1,5 +1,5 @@
 const { expect, test } = require("../base-test");
-const { waitForWsConnected } = require("../helpers");
+const { waitForChatRendered } = require("../helpers");
 
 test.describe("Family mode: the sign-in ends", () => {
 	test("the text being typed is back after signing in again", async ({ page }) => {
@@ -20,7 +20,7 @@ test.describe("Family mode: the sign-in ends", () => {
 			return route.fulfill({ status: 303, headers: { location: next } });
 		});
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		const input = page.locator("#chatInput");
 		await input.fill("half a sentence");
 
@@ -31,7 +31,7 @@ test.describe("Family mode: the sign-in ends", () => {
 		await expect(input).toHaveValue("half a sentence");
 
 		await banner.getByRole("button", { name: "Sign in" }).click();
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		await expect(page).toHaveURL(/\/chats\/main$/);
 		await expect(input).toHaveValue("half a sentence");
 		await expect(banner).toHaveCount(0);
@@ -39,7 +39,7 @@ test.describe("Family mode: the sign-in ends", () => {
 
 	test("no service worker is registered", async ({ page }) => {
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 		expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
 	});
 
@@ -53,7 +53,7 @@ test.describe("Family mode: the sign-in ends", () => {
 			ws.connectToServer();
 		});
 		await page.goto("/chats/main");
-		await waitForWsConnected(page);
+		await waitForChatRendered(page);
 
 		down = true;
 		await socket.close();
