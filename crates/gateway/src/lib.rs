@@ -52,11 +52,11 @@ pub mod node_exec;
 pub mod nodes;
 pub mod onboarding;
 pub mod pairing;
-#[cfg(feature = "push-notifications")]
 pub mod private_chat;
 pub mod project;
 pub mod project_aware_tools;
 pub mod provider_setup;
+#[cfg(feature = "push-notifications")]
 pub mod push;
 pub mod server;
 pub mod services;
