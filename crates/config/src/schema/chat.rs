@@ -32,8 +32,8 @@ pub struct ChatConfig {
     /// summer) with today's date on every turn.
     #[serde(default)]
     pub date_calendar: bool,
-    /// Short system prompt for small local models: no runtime details, no second list of
-    /// the tools already sent as schemas, brief memory notes and guidelines.
+    /// Short system prompt for small local models: no runtime details, a
+    /// shorter list of tools, brief memory notes and guidelines.
     #[serde(default)]
     pub compact_prompt: bool,
     /// Preferred model IDs to show first in selectors (full or raw model IDs).

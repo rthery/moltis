@@ -1535,7 +1535,7 @@ fn test_prepend_datetime_falls_back_to_today() {
 }
 
 #[test]
-fn compact_prompt_keeps_memory_and_drops_the_second_tool_list() {
+fn compact_prompt_keeps_memory_and_shortens_the_tool_list() {
     let mut tools = ToolRegistry::new();
     struct Search;
     #[async_trait::async_trait]
@@ -1545,7 +1545,7 @@ fn compact_prompt_keeps_memory_and_drops_the_second_tool_list() {
         }
 
         fn description(&self) -> &str {
-            "Search memory"
+            "Search memory for what the user said before, with words of the answer, in the language of the note"
         }
 
         fn parameters_schema(&self) -> serde_json::Value {
@@ -1583,7 +1583,12 @@ fn compact_prompt_keeps_memory_and_drops_the_second_tool_list() {
     assert!(short.contains("Ann likes tea."));
     assert!(short.contains("## Guidelines"));
     assert!(short.contains("Search with `memory_search`"));
-    for gone in ["## Available Tools", "## Documentation", "read_skill"] {
+    assert!(short.contains("- `memory_search`: Search memory for"));
+    for gone in [
+        "in the language of the note",
+        "## Documentation",
+        "read_skill",
+    ] {
         assert!(full.contains(gone) && !short.contains(gone), "{gone}");
     }
 }

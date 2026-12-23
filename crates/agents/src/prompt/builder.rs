@@ -346,10 +346,13 @@ fn build_system_prompt_full(
         append_memory_section(&mut prompt, memory_text, &tool_schemas);
     }
     let model_id = runtime_context.and_then(|ctx| ctx.host.model.as_deref());
-    // Native tools already reach the model as schemas.
-    if !(limits.compact && native_tools) {
-        append_available_tools_section(&mut prompt, native_tools, &tool_schemas);
-    }
+    // Also in the schemas, but a 4B picks its tools worse without this list.
+    let description_max = if limits.compact {
+        80
+    } else {
+        160
+    };
+    append_available_tools_section(&mut prompt, native_tools, &tool_schemas, description_max);
     append_tool_call_guidance(&mut prompt, native_tools, &tool_schemas, model_id);
     append_guidelines_section(&mut prompt, include_tools, limits.compact, guidelines_text);
 
@@ -730,6 +733,7 @@ fn append_available_tools_section(
     prompt: &mut String,
     native_tools: bool,
     tool_schemas: &[serde_json::Value],
+    description_max: usize,
 ) {
     if tool_schemas.is_empty() {
         return;
@@ -740,7 +744,7 @@ fn append_available_tools_section(
         for schema in tool_schemas {
             let name = schema["name"].as_str().unwrap_or("unknown");
             let desc = schema["description"].as_str().unwrap_or("");
-            let compact_desc = truncate_prompt_text(desc, 160);
+            let compact_desc = truncate_prompt_text(desc, description_max);
             if compact_desc.is_empty() {
                 prompt.push_str(&format!("- `{name}`\n"));
             } else {
