@@ -113,6 +113,8 @@ pub(super) fn register(reg: &mut MethodRegistry) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "langfuse")]
+    use moltis_config::{InstrumentationConfig, LangfuseSettings};
     use {
         super::*,
         crate::{
@@ -121,7 +123,6 @@ mod tests {
             services::GatewayServices,
             state::GatewayState,
         },
-        moltis_config::{InstrumentationConfig, LangfuseSettings},
     };
 
     async fn dispatch(
@@ -161,6 +162,7 @@ mod tests {
         )
     }
 
+    #[cfg(feature = "langfuse")]
     #[tokio::test]
     #[serial_test::serial(instrumentation_global_sink)]
     async fn status_preserves_the_latest_skipped_backend_failure() {
@@ -204,6 +206,7 @@ mod tests {
         assert!(error.contains("delivery status"));
     }
 
+    #[cfg(feature = "langfuse")]
     #[tokio::test]
     #[serial_test::serial(instrumentation_global_sink)]
     async fn status_surfaces_each_exporter_delivery_path() {

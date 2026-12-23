@@ -495,7 +495,8 @@ fn tracks_cd_and_pushd_working_directory_changes() {
     );
     let mut repeated_cd = String::new();
     for i in 0..16 {
-        repeated_cd.push_str(&format!("cd /tmp/proj{i} && "));
+        // Not under /tmp: on macOS it is a symlink, and both of its forms are tracked.
+        repeated_cd.push_str(&format!("cd /usr/proj{i} && "));
     }
     repeated_cd.push_str("cd . && ls");
     assert!(
@@ -684,7 +685,7 @@ fn many_leading_home_assignments_fail_fast_at_limit() {
     // at MAX_CANDIDATE_CHECKS instead of stalling.
     let mut padded = String::new();
     for i in 0..20 {
-        padded.push_str(&format!("cd /tmp/d{i} && "));
+        padded.push_str(&format!("cd /usr/d{i} && "));
     }
     padded.push_str("echo");
     for i in 0..200 {
