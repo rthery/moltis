@@ -412,6 +412,7 @@ pub(super) fn build_schema_map() -> KnownKeys {
                 ("workspace_file_max_chars", Leaf),
                 ("context_command", Leaf),
                 ("date_calendar", Leaf),
+                ("compact_prompt", Leaf),
                 ("priority_models", Leaf),
                 ("allowed_models", Leaf),
                 (

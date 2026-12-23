@@ -133,6 +133,8 @@ pub struct PromptBuildLimits {
     pub workspace_file_max_chars: usize,
     /// Inject skill self-improvement guidance into the system prompt.
     pub enable_skill_self_improvement: bool,
+    /// Leave out what a small model with native tool calls can do without.
+    pub compact: bool,
 }
 
 impl Default for PromptBuildLimits {
@@ -140,6 +142,7 @@ impl Default for PromptBuildLimits {
         Self {
             workspace_file_max_chars: DEFAULT_WORKSPACE_FILE_MAX_CHARS,
             enable_skill_self_improvement: true,
+            compact: false,
         }
     }
 }

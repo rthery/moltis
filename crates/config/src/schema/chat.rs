@@ -32,6 +32,10 @@ pub struct ChatConfig {
     /// summer) with today's date on every turn.
     #[serde(default)]
     pub date_calendar: bool,
+    /// Short system prompt for small local models: no runtime details, no second list of
+    /// the tools already sent as schemas, brief memory notes and guidelines.
+    #[serde(default)]
+    pub compact_prompt: bool,
     /// Preferred model IDs to show first in selectors (full or raw model IDs).
     pub priority_models: Vec<String>,
     /// Legacy model allowlist. Kept for backward compatibility.
@@ -70,6 +74,7 @@ impl Default for ChatConfig {
             workspace_file_max_chars: default_workspace_file_max_chars(),
             context_command: None,
             date_calendar: false,
+            compact_prompt: false,
             priority_models: Vec::new(),
             allowed_models: Vec::new(),
             compaction: CompactionConfig::default(),

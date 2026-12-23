@@ -58,6 +58,12 @@ const TOOL_GUIDELINES: &str = concat!(
     "## Silent Replies\n\n",
     "When you have nothing meaningful to add after a tool call, return an empty response.\n",
 );
+const COMPACT_TOOL_GUIDELINES: &str = concat!(
+    "## Guidelines\n\n",
+    "- Do not call tools for greetings, small talk, or what you can answer or write yourself.\n",
+    "- For several steps, take one at a time and check its result before the next.\n",
+    "- The app already shows raw tool results: say in words what matters.\n",
+);
 const MINIMAL_GUIDELINES: &str = concat!(
     "## Guidelines\n\n",
     "- Be helpful, accurate, and concise.\n",
@@ -322,8 +328,10 @@ fn build_system_prompt_full(
     append_mode_section(&mut prompt, runtime_context);
     append_boot_section(&mut prompt, boot_text);
     append_project_context(&mut prompt, project_context);
-    append_runtime_section(&mut prompt, runtime_context, include_tools);
-    append_documentation_section(&mut prompt, runtime_context);
+    if !limits.compact {
+        append_runtime_section(&mut prompt, runtime_context, include_tools);
+        append_documentation_section(&mut prompt, runtime_context);
+    }
     append_skills_section(
         &mut prompt,
         include_tools,
@@ -332,11 +340,18 @@ fn build_system_prompt_full(
     );
     let workspace_files =
         append_workspace_files_section(&mut prompt, agents_text, tools_text, limits);
-    append_memory_section(&mut prompt, memory_text, &tool_schemas);
+    if limits.compact {
+        append_compact_memory_section(&mut prompt, memory_text, &tool_schemas);
+    } else {
+        append_memory_section(&mut prompt, memory_text, &tool_schemas);
+    }
     let model_id = runtime_context.and_then(|ctx| ctx.host.model.as_deref());
-    append_available_tools_section(&mut prompt, native_tools, &tool_schemas);
+    // Native tools already reach the model as schemas.
+    if !(limits.compact && native_tools) {
+        append_available_tools_section(&mut prompt, native_tools, &tool_schemas);
+    }
     append_tool_call_guidance(&mut prompt, native_tools, &tool_schemas, model_id);
-    append_guidelines_section(&mut prompt, include_tools, guidelines_text);
+    append_guidelines_section(&mut prompt, include_tools, limits.compact, guidelines_text);
 
     PromptBuildOutput {
         prompt,
@@ -655,6 +670,56 @@ fn append_memory_section(
     prompt.push('\n');
 }
 
+fn append_compact_memory_section(
+    prompt: &mut String,
+    memory_text: Option<&str>,
+    tool_schemas: &[serde_json::Value],
+) {
+    let memory_content = memory_text.filter(|text| !text.is_empty());
+    let notes = [
+        (
+            "memory_search",
+            "- Search with `memory_search` before saying you don't know something about the user or the family.\n",
+        ),
+        (
+            "memory_save",
+            concat!(
+                "- When the user asks you to remember or note something, call `memory_save`: without it, nothing is kept. ",
+                "`MEMORY.md` takes only what every chat needs (name, age, language, lasting preferences); ",
+                "the rest goes in `memory/<topic>.md`.\n",
+            ),
+        ),
+        (
+            "memory_forget",
+            "- When they ask you to forget something, call `memory_forget`.\n",
+        ),
+    ];
+    let mut notes = notes
+        .iter()
+        .filter(|(tool, _)| has_tool_schema(tool_schemas, tool))
+        .peekable();
+    if memory_content.is_none() && notes.peek().is_none() {
+        return;
+    }
+
+    prompt.push_str("## Long-Term Memory\n\n");
+    if let Some(text) = memory_content {
+        let _ = append_truncated_text_block(
+            prompt,
+            "MEMORY.md",
+            text,
+            MEMORY_BOOTSTRAP_MAX_CHARS,
+            "\n\n*(MEMORY.md truncated: use `memory_search` for the rest)*\n",
+        );
+        prompt.push_str("\n\n");
+        prompt.push_str("This is what you already know about the user.\n\n");
+    }
+    for (_, note) in notes {
+        prompt.push_str(note);
+    }
+    prompt.push('\n');
+}
+
 fn has_tool_schema(tool_schemas: &[serde_json::Value], tool_name: &str) -> bool {
     tool_schemas
         .iter()
@@ -705,6 +770,7 @@ fn append_tool_call_guidance(
 fn append_guidelines_section(
     prompt: &mut String,
     include_tools: bool,
+    compact: bool,
     guidelines_text: Option<&str>,
 ) {
     if let Some(text) = guidelines_text
@@ -713,9 +779,9 @@ fn append_guidelines_section(
         prompt.push_str(text);
         return;
     }
-    prompt.push_str(if include_tools {
-        TOOL_GUIDELINES
-    } else {
-        MINIMAL_GUIDELINES
+    prompt.push_str(match (include_tools, compact) {
+        (true, true) => COMPACT_TOOL_GUIDELINES,
+        (true, false) => TOOL_GUIDELINES,
+        (false, _) => MINIMAL_GUIDELINES,
     });
 }

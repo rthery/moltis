@@ -1533,3 +1533,57 @@ fn test_prepend_datetime_falls_back_to_today() {
         _ => panic!("expected Text variant"),
     }
 }
+
+#[test]
+fn compact_prompt_keeps_memory_and_drops_the_second_tool_list() {
+    let mut tools = ToolRegistry::new();
+    struct Search;
+    #[async_trait::async_trait]
+    impl crate::tool_registry::AgentTool for Search {
+        fn name(&self) -> &str {
+            "memory_search"
+        }
+
+        fn description(&self) -> &str {
+            "Search memory"
+        }
+
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object", "properties": {}})
+        }
+
+        async fn execute(&self, _: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({}))
+        }
+    }
+    tools.register(Box::new(Search));
+    let build = |compact| {
+        build_system_prompt_with_session_runtime_details(
+            &tools,
+            true,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("Ann likes tea."),
+            PromptBuildLimits {
+                compact,
+                ..Default::default()
+            },
+            None,
+        )
+        .prompt
+    };
+    let (full, short) = (build(false), build(true));
+    assert!(short.contains("Ann likes tea."));
+    assert!(short.contains("## Guidelines"));
+    assert!(short.contains("Search with `memory_search`"));
+    for gone in ["## Available Tools", "## Documentation", "read_skill"] {
+        assert!(full.contains(gone) && !short.contains(gone), "{gone}");
+    }
+}
