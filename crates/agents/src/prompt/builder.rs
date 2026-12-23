@@ -60,7 +60,7 @@ const TOOL_GUIDELINES: &str = concat!(
 );
 const COMPACT_TOOL_GUIDELINES: &str = concat!(
     "## Guidelines\n\n",
-    "- Do not call tools for greetings, small talk, or what you can answer or write yourself.\n",
+    "- Answer greetings, small talk and what you know yourself, without tools. When asked to write a message, a card or a poem, write it at once: do not look anyone up first.\n",
     "- For several steps, take one at a time and check its result before the next.\n",
     "- The app already shows raw tool results: say in words what matters.\n",
 );
