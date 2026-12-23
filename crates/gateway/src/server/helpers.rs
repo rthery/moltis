@@ -344,6 +344,10 @@ pub fn approval_manager_from_config(config: &moltis_config::MoltisConfig) -> App
 
     manager.allowlist = config.tools.exec.allowlist.clone();
     manager.strict_allowlist = config.tools.exec.strict_allowlist;
+    // The user may have to be notified and come back (Vesta fork).
+    if std::env::var_os(crate::approval_notice::URL_ENV).is_some() {
+        manager.timeout = crate::approval_notice::APPROVAL_TIMEOUT;
+    }
     manager
 }
 

@@ -308,7 +308,11 @@ const WRITE_METHODS: &[&str] = &[
     "connectors.datasets.remove",
 ];
 
-const APPROVAL_METHODS: &[&str] = &["exec.approval.request", "exec.approval.resolve"];
+const APPROVAL_METHODS: &[&str] = &[
+    "exec.approval.request",
+    "exec.approval.resolve",
+    "exec.approval.seen",
+];
 
 const PAIRING_METHODS: &[&str] = &[
     "node.pair.request",
@@ -1197,6 +1201,7 @@ mod tests {
             "sessions.clear_all",
             "exec.approval.request",
             "exec.approval.resolve",
+            "exec.approval.seen",
             "subscribe",
             "unsubscribe",
             "system-event",

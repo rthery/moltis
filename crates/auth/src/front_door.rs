@@ -75,6 +75,11 @@ impl FrontDoor {
         &self.owner
     }
 
+    /// The instance secret, which the front door also accepts back from this instance.
+    pub fn secret(&self) -> &str {
+        &self.secret
+    }
+
     /// `is_local`: a direct loopback connection with no proxy header.
     pub fn check(&self, headers: &HeaderMap, is_local: bool) -> FrontDoorCheck {
         let secret = headers

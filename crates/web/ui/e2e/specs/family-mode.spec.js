@@ -268,6 +268,16 @@ test.describe("Family mode (Vesta front door)", () => {
 		},
 	});
 
+	test("a shown approval card is reported as seen", async ({ page }) => {
+		const sent = [];
+		page.on("websocket", (ws) => ws.on("framesent", (frame) => sent.push(String(frame.payload))));
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await expectRpcOk(page, "system-event", mcpApproval("e2e-mcp-seen"));
+		const seen = () => sent.filter((f) => f.includes("exec.approval.seen") && f.includes("e2e-mcp-seen"));
+		await expect.poll(() => seen().length).toBe(1);
+	});
+
 	test("MCP approval card shows the question, summary and details", async ({ page }) => {
 		await page.goto("/chats/main");
 		await waitForChatRendered(page);

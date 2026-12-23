@@ -625,7 +625,8 @@ pub(super) async fn complete_startup(
         moltis_mcp_agent_bridge::set_call_gate(Arc::new(crate::approval::McpApprovalGate::new(
             Arc::clone(&approval_manager),
             Arc::clone(&broadcaster),
-        )));
+        )
+        .with_notice(crate::approval_notice::ApprovalNotice::from_env())));
         // Build gateway URL for sandbox-to-gateway communication.
         // Only inject when the sandbox network policy allows host access
         // (Trusted or Bypass). With NetworkPolicy::Blocked the container

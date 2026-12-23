@@ -18,6 +18,7 @@ use {
 };
 
 use crate::{
+    approval_notice::ApprovalNotice,
     broadcast::{BroadcastOpts, broadcast},
     services::{ExecApprovalService, ServiceResult},
     state::GatewayState,
@@ -71,6 +72,15 @@ impl ExecApprovalService for LiveExecApprovalService {
             "pending": pending,
             "requests": requests,
         }))
+    }
+
+    async fn seen(&self, params: Value) -> ServiceResult {
+        let id = params
+            .get("requestId")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'requestId'".to_string())?;
+        self.manager.mark_seen(id).await;
+        Ok(serde_json::json!({ "ok": true }))
     }
 
     async fn resolve(&self, params: Value) -> ServiceResult {
@@ -211,6 +221,7 @@ impl ApprovalBroadcaster for GatewayApprovalBroadcaster {
 pub struct McpApprovalGate {
     manager: Arc<ApprovalManager>,
     broadcaster: Arc<dyn ApprovalBroadcaster>,
+    notice: Option<Arc<ApprovalNotice>>,
 }
 
 impl McpApprovalGate {
@@ -218,7 +229,15 @@ impl McpApprovalGate {
         Self {
             manager,
             broadcaster,
+            notice: None,
         }
+    }
+
+    /// Tells the front door about a request no page on screen shows.
+    #[must_use]
+    pub fn with_notice(mut self, notice: Option<ApprovalNotice>) -> Self {
+        self.notice = notice.map(Arc::new);
+        self
     }
 }
 
@@ -256,6 +275,9 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
             .await
         {
             warn!(%error, tool, "failed to broadcast MCP approval request");
+        }
+        if let (Some(notice), Some(session)) = (&self.notice, session_key) {
+            notice.watch(Arc::clone(&self.manager), &request_id, session, &details);
         }
         match self.manager.wait_for_request(&request_id, receiver).await {
             ApprovalDecision::Approved => {
@@ -606,6 +628,78 @@ mod tests {
         };
         let (result, ()) = tokio::join!(call, answer);
         result
+    }
+
+    /// Requests the front door receives while one call waits, its prompt shown or not.
+    async fn notices(seen: bool) -> Vec<String> {
+        use {
+            moltis_mcp_agent_bridge::McpCallGate,
+            tokio::io::{AsyncReadExt, AsyncWriteExt},
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/approval-waiting", listener.local_addr().unwrap());
+        let (heard, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                while !request.ends_with(b"}}") {
+                    if stream.read_buf(&mut request).await.unwrap() == 0 {
+                        break;
+                    }
+                }
+                let answer = b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n";
+                stream.write_all(answer).await.unwrap();
+                heard.send(String::from_utf8(request).unwrap()).unwrap();
+            }
+        });
+        let mgr = Arc::new(ApprovalManager::default());
+        let notice = ApprovalNotice::new(url, "s3cret", std::time::Duration::from_millis(100));
+        let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast)).with_notice(notice);
+        let svc = LiveExecApprovalService::new(Arc::clone(&mgr));
+        let args = serde_json::json!({"name": "Vacances"});
+        let call = gate.approve(mcp_call("mcp__visum__album_create", &args, "session:a", false));
+        let answer = async {
+            let request = loop {
+                if let Some(r) = mgr.pending_requests_for_session("session:a").await.pop() {
+                    break r;
+                }
+                tokio::task::yield_now().await;
+            };
+            if seen {
+                svc.seen(serde_json::json!({"requestId": request.id}))
+                    .await
+                    .unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            svc.resolve(serde_json::json!({"requestId": request.id, "decision": "denied"}))
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(call, answer);
+        assert!(result.is_err());
+        std::iter::from_fn(|| requests.try_recv().ok()).collect()
+    }
+
+    #[tokio::test]
+    async fn one_notice_when_no_page_shows_the_prompt() {
+        let requests = notices(false).await;
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("POST /approval-waiting "));
+        assert!(requests[0].contains("authorization: Bearer s3cret"));
+        assert!(requests[0].contains(r#""session":"session:a""#));
+        assert!(!requests[0].contains("Vacances"), "arguments stay in the chat");
+    }
+
+    #[tokio::test]
+    async fn no_notice_when_a_page_shows_the_prompt() {
+        assert!(notices(true).await.is_empty());
+    }
+
+    #[test]
+    fn a_notice_goes_to_this_machine_only() {
+        let grace = std::time::Duration::ZERO;
+        assert!(ApprovalNotice::new("http://10.0.0.2:80/x", "s", grace).is_none());
+        assert!(ApprovalNotice::new("https://127.0.0.1.example.org/", "s", grace).is_none());
     }
 
     /// Calls `tool` in `session`; answers its prompt, if one comes, with `answer`.

@@ -797,6 +797,10 @@ pub trait ExecApprovalService: Send + Sync {
     async fn node_set(&self, params: Value) -> ServiceResult;
     async fn request(&self, params: Value) -> ServiceResult;
     async fn resolve(&self, params: Value) -> ServiceResult;
+    /// A page on screen shows the request's prompt (Vesta fork).
+    async fn seen(&self, _params: Value) -> ServiceResult {
+        Ok(serde_json::json!({ "ok": true }))
+    }
 }
 
 pub struct NoopExecApprovalService;

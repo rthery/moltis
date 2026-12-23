@@ -775,6 +775,18 @@ function mcpApprovalGlyph(server: string): SVGSVGElement | null {
 	return svg;
 }
 
+/** Tells the server this prompt is on screen, so the user is not notified about it. */
+function reportSeen(card: HTMLElement, requestId: string): void {
+	const report = (): void => {
+		if (document.visibilityState !== "visible") return;
+		document.removeEventListener("visibilitychange", report);
+		if (card.isConnected) void sendRpc("exec.approval.seen", { requestId });
+	};
+	document.addEventListener("visibilitychange", report);
+	// The caller appends the card right after building it.
+	queueMicrotask(report);
+}
+
 type McpChoice = "once" | "session" | "deny";
 
 function mcpApprovalStatusKey(choice: McpChoice, openWorld: boolean): string {
@@ -835,6 +847,7 @@ function renderMcpApprovalCard(requestId: string, d: McpApprovalDetails): void {
 	footer.appendChild(countdown);
 	card.appendChild(actions);
 	card.appendChild(footer);
+	reportSeen(card, requestId);
 
 	let remaining = d.timeoutSecs && d.timeoutSecs > 0 ? Math.floor(d.timeoutSecs) : 120;
 	const finish = (text: string, state: "resolved" | "expired"): void => {

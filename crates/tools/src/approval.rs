@@ -359,6 +359,8 @@ struct PendingApproval {
     session_grant: Option<String>,
     /// Structured prompt of an MCP call; `None` for exec, process and fs requests.
     details: Option<serde_json::Value>,
+    /// Whether a page on screen has shown the prompt (Vesta fork).
+    seen: bool,
     tx: oneshot::Sender<ApprovalDecision>,
 }
 
@@ -547,6 +549,7 @@ impl ApprovalManager {
                 session_key: session_key.map(str::to_string),
                 session_grant: extras.session_grant.map(str::to_string),
                 details: extras.details,
+                seen: false,
                 tx,
             });
         debug!(id = %id, command, session_key, "approval request created");
@@ -595,6 +598,18 @@ impl ApprovalManager {
             warn!(id, "approval resolve: no pending request");
             false
         }
+    }
+
+    /// Records that a page on screen shows request `id`.
+    pub async fn mark_seen(&self, id: &str) {
+        if let Some(pending) = self.pending.write().await.get_mut(id) {
+            pending.seen = true;
+        }
+    }
+
+    /// True while request `id` waits and no page has shown it.
+    pub async fn is_unseen(&self, id: &str) -> bool {
+        self.pending.read().await.get(id).is_some_and(|p| !p.seen)
     }
 
     /// Number of requests waiting in `session_key`.
