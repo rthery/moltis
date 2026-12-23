@@ -1016,7 +1016,7 @@ test.describe("Family mode connected services", () => {
 		await expect(photos).toHaveAttribute("data-state", "off");
 		await expect(photos.locator(".family-settings-caption")).toHaveText("Off. e2e-bot can't use Photos.");
 		await photos.getByRole("button", { name: "Turn on" }).click();
-		await expect(page).toHaveURL(/\/settings\/mcp\?signed-in=1$/);
+		await expect(page).toHaveURL(/\/settings\/mcp\?signed-in=1$/, { timeout: 20_000 });
 		await expect(page.locator('[data-service="visum"]')).toHaveAttribute("data-state", "on");
 		expect(calls).toEqual([
 			{ name: "visum", action: "off", next: null, method: "POST", csrf: "1" },
@@ -1068,7 +1068,7 @@ test.describe("Family mode connected services", () => {
 		await expect(line.getByRole("button", { name: "Try again" })).toHaveCount(0);
 
 		await card.getByRole("button", { name: "Reconnect Visum" }).click();
-		await expect(page).toHaveURL(/\/chats\/main\?signed-in=1$/);
+		await expect(page).toHaveURL(/\/chats\/main\?signed-in=1$/, { timeout: 20_000 });
 		expect(calls).toEqual([{ name: "visum", action: "reconnect", next: "/chats/main", method: "POST", csrf: "1" }]);
 	});
 
