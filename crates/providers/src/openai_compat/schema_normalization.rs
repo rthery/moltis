@@ -784,6 +784,45 @@ pub fn strip_null_from_typed_enums(schema: &mut serde_json::Value) {
     }
 }
 
+/// Drops the limits and labels that only take tokens: a local model reads every tool on
+/// each new prompt, and the tool checks its arguments itself.
+pub(crate) fn trim_schema_hints(schema: &mut serde_json::Value) {
+    const HINTS: [&str; 6] = [
+        "title",
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+        "multipleOf",
+    ];
+    let Some(obj) = schema.as_object_mut() else {
+        return;
+    };
+    for hint in HINTS {
+        obj.remove(hint);
+    }
+    if obj.get("additionalProperties") == Some(&serde_json::Value::Bool(false)) {
+        obj.remove("additionalProperties");
+    }
+    if let Some(properties) = obj.get_mut("properties").and_then(|v| v.as_object_mut()) {
+        for property in properties.values_mut() {
+            trim_schema_hints(property);
+        }
+    }
+    for keyword in ["items", "additionalProperties"] {
+        if let Some(inner) = obj.get_mut(keyword) {
+            trim_schema_hints(inner);
+        }
+    }
+    for keyword in ["anyOf", "oneOf", "allOf"] {
+        if let Some(variants) = obj.get_mut(keyword).and_then(|v| v.as_array_mut()) {
+            for variant in variants {
+                trim_schema_hints(variant);
+            }
+        }
+    }
+}
+
 /// Collapse union constructs that OpenRouter's non-strict Google path cannot
 /// safely translate into Gemini function declarations.
 pub(crate) fn collapse_schema_unions_for_non_strict_tools(schema: &mut serde_json::Value) {

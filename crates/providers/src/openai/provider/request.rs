@@ -1135,10 +1135,10 @@ mod tests {
         assert_eq!(serialized.len(), 1);
 
         let strict_val = serialized[0]["function"]["strict"].as_bool();
-        assert_eq!(
+        assert_ne!(
             strict_val,
-            Some(false),
-            "Kimi router tools must have strict=false, got: {:?}",
+            Some(true),
+            "Kimi router tools must not be strict, got: {:?}",
             serialized[0]
         );
     }

@@ -272,7 +272,7 @@ async fn initial_fireworks_kimi_registration_applies_model_scoped_quirks() -> an
         let body = capture_fireworks_kimi_request(model, None).await?;
 
         assert_eq!(body["model"], model);
-        assert_eq!(body["tools"][0]["function"]["strict"], false);
+        assert_ne!(body["tools"][0]["function"]["strict"], true);
         let messages = body["messages"].as_array().context("messages array")?;
         let assistant_tool_message = messages
             .iter()

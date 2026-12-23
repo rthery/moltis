@@ -542,7 +542,7 @@ fn to_openai_tools_non_strict_skips_patching() {
     assert_eq!(converted.len(), 1);
 
     let func = &converted[0]["function"];
-    assert_eq!(func["strict"], false);
+    assert_ne!(func["strict"], true);
 
     let serialized = func["parameters"].to_string();
     assert!(
@@ -596,7 +596,7 @@ fn to_openai_tools_non_strict_complex_cron_like_schema() {
 
     let converted = to_openai_tools(&tools, false);
     let func = &converted[0]["function"];
-    assert_eq!(func["strict"], false);
+    assert_ne!(func["strict"], true);
 
     let serialized = func["parameters"].to_string();
     assert!(
@@ -1193,4 +1193,36 @@ fn split_responses_instructions_for_gpt6_2_uses_leading_developer_message() {
     );
     assert_eq!(legacy_input.len(), 1);
     assert_eq!(legacy_input[0]["role"], "user");
+}
+
+#[test]
+fn to_openai_tools_non_strict_drops_limits_and_labels() {
+    let tools = [serde_json::json!({
+        "name": "event_create",
+        "description": "Creates an event",
+        "parameters": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title"],
+            "properties": {
+                "title": {"type": "string", "title": "Title", "minLength": 1, "maxLength": 500},
+                "guests": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 254}},
+                "alarm": {"type": "integer", "minimum": 0, "maximum": 60},
+            },
+        },
+    })];
+    let function = &to_openai_tools(&tools, false)[0]["function"];
+    assert_eq!(
+        function["parameters"],
+        serde_json::json!({
+            "type": "object",
+            "required": ["title"],
+            "properties": {
+                "title": {"type": "string"},
+                "guests": {"type": "array", "items": {"type": "string"}},
+                "alarm": {"type": "integer", "minimum": 0, "maximum": 60},
+            },
+        })
+    );
+    assert!(function.get("strict").is_none());
 }

@@ -17,6 +17,7 @@ use {
 use super::{
     schema_normalization::{
         collapse_schema_unions_for_non_strict_tools, sanitize_schema_for_openai_compat,
+        trim_schema_hints,
     },
     strict_mode::patch_schema_for_strict_mode,
 };
@@ -50,6 +51,8 @@ pub struct ChatCompletionsFunction {
     pub name: String,
     pub description: String,
     pub parameters: serde_json::Value,
+    /// Left out when false, its default.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub strict: bool,
 }
 
@@ -95,6 +98,7 @@ pub fn to_openai_tools(tools: &[serde_json::Value], strict: bool) -> Vec<serde_j
                 patch_schema_for_strict_mode(&mut params);
             } else {
                 collapse_schema_unions_for_non_strict_tools(&mut params);
+                trim_schema_hints(&mut params);
             }
 
             let name = t["name"].as_str()?.to_string();
