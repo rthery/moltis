@@ -357,7 +357,15 @@ pub(crate) async fn run_with_tools(
     let provider_name_for_events = provider_name.to_string();
     let active_partial_for_events = active_partial_assistant.as_ref().map(Arc::clone);
     let (on_event, mut event_rx) = ordered_runner_event_callback();
-    let (save_check, on_event) = remember::SaveCheck::watch(user_content, held_saves, on_event);
+    let (save_check, on_event) = remember::SaveCheck::watch(
+        user_content,
+        held_saves,
+        remember::foreign_words(
+            history_raw,
+            prompt_runtime_context.is_some_and(|context| context.host.at_home.is_some()),
+        ),
+        on_event,
+    );
     let buffer_text = crate::message_lifecycle::buffers_text(hook_registry.as_deref());
     let channel_stream_dispatcher = if buffer_text {
         None

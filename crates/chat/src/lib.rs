@@ -33,6 +33,7 @@ pub mod runtime;
 pub use {
     memory_tools::{AgentScopedMemoryWriter, MemoryForgetTool},
     models::{DisabledModelsStore, LiveModelService, UnsupportedModelInfo},
+    offer::forget_offers,
     runtime::{ChatRuntime, TtsOverride},
     service::{ActiveToolCall, LiveChatService},
     types::{

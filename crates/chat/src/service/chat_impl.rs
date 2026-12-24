@@ -285,6 +285,9 @@ impl ChatService for LiveChatService {
             .clear(&session_key)
             .await
             .map_err(ServiceError::message)?;
+        if let Some(store) = self.session_state_store.as_deref() {
+            crate::offer::forget_offers(store, &session_key).await;
+        }
 
         // Reset client sequence tracking for this session. A cleared chat starts
         // a fresh sequence from the web UI.

@@ -61,6 +61,19 @@ test.describe("Family: the offer to remember", () => {
 		expect(errors).toEqual([]);
 	});
 
+	test("a second tab's tap says it is saved", async ({ page }) => {
+		await mockRemember(page, { now: { ok: true, payload: { alreadySaved: true } } });
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await expectRpcOk(page, "chat.clear", {});
+		await reply(page, 999903, { runId: "run-2", rememberOffer: FACT });
+		const chip = page.locator(".family-offer button");
+		await chip.click();
+		await expect(page.locator("#messages .family-memory .family-tool-label")).toHaveText("Saved to your memories");
+		await expect(page.locator("#messages .family-memory")).toHaveAttribute("data-content", FACT);
+		await expect(chip).toHaveCount(0);
+	});
+
 	test("the server saves nothing it did not offer", async ({ page }) => {
 		await page.goto("/chats/main");
 		await waitForChatRendered(page);

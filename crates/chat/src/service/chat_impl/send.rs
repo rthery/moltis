@@ -1358,6 +1358,10 @@ impl LiveChatService {
                         session_state_store.as_deref().filter(|_| !ephemeral),
                         &session_key_clone,
                         &run_id_clone,
+                        async {
+                            let count = session_store.count(&session_key_clone).await;
+                            count.is_ok_and(|messages| messages > 0)
+                        },
                     )
                     .await;
                 }

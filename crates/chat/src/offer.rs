@@ -12,6 +12,8 @@ use {
 pub(crate) const FIELD: &str = "rememberOffer";
 /// Where a chat's offers wait for a tap, each under its run id.
 const NAMESPACE: &str = "remember_offer";
+/// In place of the fact once it is saved.
+const SAVED: &str = "";
 /// Offers a chat keeps waiting.
 const MAX_WAITING: usize = 20;
 
@@ -397,6 +399,12 @@ const POINTING: &[&str] = &[
     "monde",
 ];
 
+/// Too common to tell one fact from another. Names, "je", "mon" and denials do.
+const STOPWORDS: &[&str] = &[
+    "le", "la", "les", "l", "un", "une", "de", "du", "des", "d", "au", "aux", "à", "et", "en",
+    "est", "sont", "the", "a", "an", "of", "to", "in", "on", "at", "and", "is", "are",
+];
+
 /// Lowercase with plain apostrophes, for matching only.
 fn plain(text: &str) -> String {
     text.to_lowercase().replace(['’', 'ʼ'], "'")
@@ -412,7 +420,7 @@ fn words(text: &str) -> Vec<&str> {
 pub(crate) fn lasting_fact(message: &str) -> Option<String> {
     message
         .split_inclusive(['.', '!', '?', '\n', ';'])
-        .filter(|sentence| !sentence.trim_end().ends_with('?'))
+        .filter(|sentence| !sentence.trim_end().ends_with('?') && !sentence.contains(unseen))
         .map(|sentence| sentence.trim().trim_end_matches(['.', '!', ';']).trim())
         .find(|sentence| states_a_fact(sentence))
         .map(|sentence| sentence.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -425,13 +433,27 @@ pub(crate) fn tried(content: &str) -> Option<String> {
     let words = words(&low);
     (content.chars().count() <= MAX_CHARS
         && !content.contains(char::is_control)
+        && !content.contains(unseen)
         && (2..=MAX_WORDS).contains(&words.len())
-        && !secret(&low, &words))
+        && !secret(content))
     .then(|| content.to_owned())
 }
 
-fn secret(low: &str, words: &[&str]) -> bool {
-    SECRETS.iter().any(|p| low.contains(p)) || words.iter().any(|w| SECRET_WORDS.contains(w))
+/// Characters that show nothing or turn the text around: the button would not read as what is
+/// saved. The selector of coloured emojis is left alone.
+const fn unseen(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0e}'
+        | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// Whether the text is about a code or a password.
+pub(crate) fn secret(text: &str) -> bool {
+    let low = plain(text);
+    SECRETS.iter().any(|p| low.contains(p)) || words(&low).iter().any(|w| SECRET_WORDS.contains(w))
 }
 
 fn states_a_fact(sentence: &str) -> bool {
@@ -444,7 +466,7 @@ fn states_a_fact(sentence: &str) -> bool {
         || words.len() > MAX_WORDS
         || ASKING.contains(&words[0])
         || NOT_TOLD.iter().any(|p| low.contains(p))
-        || secret(&low, &words)
+        || secret(sentence)
     {
         return false;
     }
@@ -583,25 +605,33 @@ fn taste(words: &[&str], at: usize) -> bool {
 }
 
 /// Keeps the offer of `payload` for a later tap, or takes it out when it cannot be kept.
+/// `there` says whether the chat still has messages: it may be emptied or deleted meanwhile.
 pub(crate) async fn keep(
     payload: &mut Value,
     store: Option<&SessionStateStore>,
     session_key: &str,
     run_id: &str,
+    there: impl Future<Output = bool>,
 ) {
     let Some(fact) = payload.get(FIELD).and_then(Value::as_str) else {
         return;
     };
     let kept = match store {
-        Some(store) => store_offer(store, session_key, run_id, fact).await,
-        None => Ok(()),
+        Some(store) => match store_offer(store, session_key, run_id, fact).await {
+            // Asked after the write: whoever empties the chat drops its messages first.
+            Ok(()) if there.await => true,
+            Ok(()) => {
+                forget_offers(store, session_key).await;
+                false
+            },
+            Err(error) => {
+                warn!(%error, "an offer to remember was not kept");
+                false
+            },
+        },
+        None => false,
     };
-    if let Err(error) = &kept {
-        warn!(%error, "an offer to remember was not kept");
-    }
-    if (store.is_none() || kept.is_err())
-        && let Some(payload) = payload.as_object_mut()
-    {
+    if !kept && let Some(payload) = payload.as_object_mut() {
         payload.remove(FIELD);
     }
 }
@@ -622,42 +652,64 @@ async fn store_offer(
     store.set(session_key, NAMESPACE, run_id, fact).await
 }
 
-/// Takes the fact offered with a reply. Only the first of two taps gets it.
-pub(crate) async fn take(
-    store: &SessionStateStore,
-    session_key: &str,
-    run_id: &str,
-) -> Result<Option<String>> {
-    let fact = store.get(session_key, NAMESPACE, run_id).await?;
-    let taken = store.delete(session_key, NAMESPACE, run_id).await?;
-    Ok(fact.filter(|_| taken))
+/// What a tap on an offer did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Tap {
+    /// Saved, as this text.
+    Saved(String),
+    /// An earlier tap saved it, from another tab for one.
+    AlreadySaved,
+    /// No such offer in this chat.
+    Unknown,
 }
 
-/// Puts back a fact that could not be saved, so that the user can tap again.
-pub(crate) async fn put_back(
+/// Saves the offer of `run_id` with `save`, once: a second tap waits for the first. After a
+/// failure the offer still waits.
+pub(crate) async fn tap<F: Future<Output = anyhow::Result<String>>>(
     store: &SessionStateStore,
     session_key: &str,
     run_id: &str,
-    fact: &str,
-) {
-    if let Err(error) = store.set(session_key, NAMESPACE, run_id, fact).await {
-        warn!(%error, "an offer to remember was lost");
+    save: impl FnOnce(String) -> F,
+) -> anyhow::Result<Tap> {
+    static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = SAVING.lock().await;
+    let Some(fact) = store.get(session_key, NAMESPACE, run_id).await? else {
+        return Ok(Tap::Unknown);
+    };
+    if fact == SAVED {
+        return Ok(Tap::AlreadySaved);
+    }
+    let content = save(fact).await?;
+    if let Err(error) = store.set(session_key, NAMESPACE, run_id, SAVED).await {
+        warn!(%error, "an offer that was saved still waits");
+    }
+    Ok(Tap::Saved(content))
+}
+
+/// Drops the offers of a chat that is emptied: they quote it.
+pub async fn forget_offers(store: &SessionStateStore, session_key: &str) {
+    if let Err(error) = store.delete_all(session_key, NAMESPACE).await {
+        warn!(%error, "the offers of a cleared chat were not dropped");
     }
 }
 
-/// Whether `memory` already says it: every telling word is on one of its lines.
+/// Whether `memory` already says it: every telling word is on one of its lines, denied or not
+/// as in `fact`.
 pub(crate) fn known(fact: &str, memory: &str) -> bool {
-    let fact = plain(fact);
-    let telling: Vec<&str> = words(&fact)
-        .into_iter()
-        .filter(|w| w.chars().count() > 3 || w.parse::<u32>().is_ok())
-        .collect();
-    !telling.is_empty()
-        && memory.lines().any(|line| {
-            let line = plain(line);
-            let line = words(&line);
-            telling.iter().all(|w| line.contains(w))
-        })
+    memory.lines().any(|line| says(line, fact))
+}
+
+/// Whether `text` holds every telling word of `fact`, and denies it only if `fact` does.
+pub(crate) fn says(text: &str, fact: &str) -> bool {
+    let (text, fact) = (plain(text), plain(fact));
+    let (said, fact) = (words(&text), words(&fact));
+    let denied = |words: &[&str]| {
+        words
+            .iter()
+            .any(|w| DENIALS.contains(w) || ["n", "ne", "no"].contains(w))
+    };
+    let mut telling = fact.iter().filter(|w| !STOPWORDS.contains(w)).peekable();
+    telling.peek().is_some() && denied(&said) == denied(&fact) && telling.all(|w| said.contains(w))
 }
 
 #[cfg(test)]

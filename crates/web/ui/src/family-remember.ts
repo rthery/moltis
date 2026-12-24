@@ -18,13 +18,13 @@ export function familyRememberOffer(fact: string | undefined, sessionKey: string
 	button.textContent = t("chat:familyMemory.offer", { fact });
 	button.addEventListener("click", async () => {
 		button.disabled = true;
-		const res = await sendRpc<{ content: string }>("family.remember", { sessionKey, runId });
+		const res = await sendRpc<{ content?: string; alreadySaved?: boolean }>("family.remember", { sessionKey, runId });
 		if (!(res?.ok && res.payload)) {
 			button.disabled = false;
 			showToast(t("chat:familyMemory.failed"), "error");
 			return;
 		}
-		const line = renderFamilyMemoryLine(`remember-${runId}`, res.payload);
+		const line = renderFamilyMemoryLine(`remember-${runId}`, { content: res.payload.content ?? fact });
 		completeFamilyMemoryLine(line, true, true);
 		wrap.replaceWith(line);
 	});

@@ -282,26 +282,23 @@ impl LiveChatService {
                 )
             })
             .ok_or_else(|| ServiceError::message("memory is off"))?;
-        let Some(fact) = offer::take(store, &session_key, run_id)
-            .await
-            .map_err(ServiceError::message)?
-        else {
-            return Err(ServiceError::message("nothing to remember"));
-        };
         let timezone = normalized_iana_timezone(params.get("_timezone").and_then(Value::as_str))
             .or_else(default_user_prompt_timezone);
         let today = prompt_today_for_timezone_at(chrono::Utc::now(), timezone.as_deref());
-        let noted = match written_language(&fact) {
-            Some(AnswerLanguage::Fr) => "noté le",
-            _ => "noted",
-        };
-        let content = format!("{fact} ({noted} {today})");
-        let arguments = serde_json::json!({ "content": content, "_session_key": session_key });
-        if let Err(error) = save.execute(arguments).await {
-            offer::put_back(store, &session_key, run_id, &fact).await;
-            return Err(ServiceError::message(error));
+        let tap = offer::tap(store, &session_key, run_id, async |fact| {
+            let noted = match written_language(&fact) {
+                Some(AnswerLanguage::Fr) => "noté le",
+                _ => "noted",
+            };
+            let content = format!("{fact} ({noted} {today})");
+            let arguments = serde_json::json!({ "content": content, "_session_key": session_key });
+            save.execute(arguments).await.map(|_| content)
+        });
+        match tap.await.map_err(ServiceError::message)? {
+            offer::Tap::Saved(content) => Ok(serde_json::json!({ "content": content })),
+            offer::Tap::AlreadySaved => Ok(serde_json::json!({ "alreadySaved": true })),
+            offer::Tap::Unknown => Err(ServiceError::message("nothing to remember")),
         }
-        Ok(serde_json::json!({ "content": content }))
     }
 
     /// Has the model read the system prompt, tools and calendar, so a local server answers the next turn from its cache.

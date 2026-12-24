@@ -703,6 +703,9 @@ impl SessionService for LiveSessionService {
             .ok_or_else(|| "missing 'key' parameter".to_string())?;
 
         self.store.clear(key).await.map_err(ServiceError::message)?;
+        if let Some(ref state_store) = self.state_store {
+            moltis_chat::forget_offers(state_store, key).await;
+        }
         self.metadata.touch(key, 0).await;
         self.metadata.set_preview(key, None).await;
 

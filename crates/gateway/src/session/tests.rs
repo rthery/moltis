@@ -686,6 +686,38 @@ mod tests {
         assert_eq!(mock_tts.convert_calls.load(Ordering::SeqCst), 0);
     }
 
+    #[tokio::test]
+    async fn reset_drops_the_offers_of_the_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        moltis_projects::run_migrations(&pool).await.unwrap();
+        moltis_sessions::run_migrations(&pool).await.unwrap();
+        let state = Arc::new(SessionStateStore::new(pool.clone()));
+        for (key, namespace) in [
+            ("a", "remember_offer"),
+            ("a", "other"),
+            ("b", "remember_offer"),
+        ] {
+            state.set(key, namespace, "run", "Tom").await.unwrap();
+        }
+        let service = LiveSessionService::new(
+            Arc::new(SessionStore::new(dir.path().to_path_buf())),
+            Arc::new(SqliteSessionMetadata::new(pool)),
+        )
+        .with_state_store(Arc::clone(&state));
+        service
+            .reset(serde_json::json!({ "key": "a" }))
+            .await
+            .unwrap();
+        for (key, namespace, left) in [
+            ("a", "remember_offer", 0),
+            ("a", "other", 1),
+            ("b", "remember_offer", 1),
+        ] {
+            assert_eq!(state.list(key, namespace).await.unwrap().len(), left);
+        }
+    }
+
     #[cfg(feature = "voice")]
     #[tokio::test]
     async fn voice_generate_uses_mp3_for_openai_compatible_tts() {

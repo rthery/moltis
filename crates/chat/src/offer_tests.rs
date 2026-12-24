@@ -81,26 +81,95 @@ async fn store() -> SessionStateStore {
     SessionStateStore::new(pool)
 }
 
+const FACT: &str = "Tom a son brevet le 14 janvier";
+
+fn payload() -> Value {
+    json!({ "text": "Bonne chance !", FIELD: FACT })
+}
+
+async fn tapped(store: &SessionStateStore, key: &str, run: &str) -> Tap {
+    tap(store, key, run, async |fact| Ok(fact)).await.unwrap()
+}
+
 #[tokio::test]
-async fn an_offer_is_taken_once_and_in_its_own_chat() {
+async fn an_offer_is_saved_once_and_in_its_own_chat() {
     let store = store().await;
-    let mut payload = json!({ "text": "Bonne chance !", FIELD: "Tom a son brevet le 14 janvier" });
-    keep(&mut payload, Some(&store), "a", "run").await;
+    let mut payload = payload();
+    keep(&mut payload, Some(&store), "a", "run", async { true }).await;
     assert!(payload.get(FIELD).is_some());
-    assert_eq!(take(&store, "b", "run").await.unwrap(), None);
-    assert_eq!(take(&store, "a", "other").await.unwrap(), None);
-    let fact = take(&store, "a", "run").await.unwrap().unwrap();
-    assert_eq!(fact, "Tom a son brevet le 14 janvier");
-    assert_eq!(take(&store, "a", "run").await.unwrap(), None);
-    put_back(&store, "a", "run", &fact).await;
-    assert_eq!(take(&store, "a", "run").await.unwrap(), Some(fact));
+    assert_eq!(tapped(&store, "b", "run").await, Tap::Unknown);
+    assert_eq!(tapped(&store, "a", "other").await, Tap::Unknown);
+    let failed = tap(&store, "a", "run", async |_| anyhow::bail!("disk full")).await;
+    assert!(failed.is_err());
+    // Two tabs at the same moment.
+    let slow = tap(&store, "a", "run", async |fact| {
+        tokio::task::yield_now().await;
+        Ok(fact)
+    });
+    let (first, second) = tokio::join!(slow, tapped(&store, "a", "run"));
+    assert_eq!(first.unwrap(), Tap::Saved(FACT.into()));
+    assert_eq!(second, Tap::AlreadySaved);
+    let left = store.list("a", NAMESPACE).await.unwrap();
+    assert!(left.iter().all(|entry| !entry.value.contains("Tom")));
 }
 
 #[tokio::test]
 async fn an_offer_that_cannot_be_kept_is_not_shown() {
-    let mut payload = json!({ "text": "Bonne chance !", FIELD: "Tom a son brevet le 14 janvier" });
-    keep(&mut payload, None, "a", "run").await;
-    assert_eq!(payload, json!({ "text": "Bonne chance !" }));
+    let bare = json!({ "text": "Bonne chance !" });
+    let mut unkept = payload();
+    keep(&mut unkept, None, "a", "run", async { true }).await;
+    assert_eq!(unkept, bare);
+
+    let store = store().await;
+    let mut emptied = payload();
+    keep(&mut emptied, Some(&store), "a", "run", async { false }).await;
+    assert_eq!(emptied, bare);
+    assert!(store.list("a", NAMESPACE).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_emptied_chat_keeps_no_offer() {
+    let store = store().await;
+    for key in ["a", "b"] {
+        keep(&mut payload(), Some(&store), key, "run", async { true }).await;
+    }
+    forget_offers(&store, "a").await;
+    assert_eq!(tapped(&store, "a", "run").await, Tap::Unknown);
+    assert_eq!(tapped(&store, "b", "run").await, Tap::Saved(FACT.into()));
+}
+
+#[test]
+fn a_different_person_or_a_denial_is_news() {
+    let memory = "- Léa est allergique aux noix (noté le 2026-12-20)";
+    assert!(known("Léa est allergique aux noix", memory));
+    for fact in [
+        "Tom est allergique aux noix",
+        "Je suis allergique aux noix",
+        "Léa n'est pas allergique aux noix",
+        "Léa est pas allergique aux noix",
+    ] {
+        assert!(!known(fact, memory), "{fact}");
+    }
+    let memory = "- Léa n'est pas allergique aux noix";
+    assert!(!known("Léa est allergique aux noix", memory));
+    assert!(!known("Al is allergic to nuts", "- Bo is allergic to nuts"));
+}
+
+#[test]
+fn a_text_that_does_not_read_as_it_is_gets_no_offer() {
+    for c in [
+        '\u{202e}',
+        '\u{2066}',
+        '\u{200b}',
+        '\u{200d}',
+        '\u{feff}',
+        '\u{e0041}',
+    ] {
+        let text = format!("Tom est allergique{c} aux noix");
+        assert_eq!(lasting_fact(&text), None, "{c:?}");
+        assert_eq!(tried(&text), None, "{c:?}");
+    }
+    assert!(lasting_fact("Tom adore les échecs ♟\u{fe0f}").is_some());
 }
 
 #[tokio::test]
