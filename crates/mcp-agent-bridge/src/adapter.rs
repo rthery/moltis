@@ -116,12 +116,25 @@ impl McpToolAdapter {
             return Ok(());
         }
         refuse_unasked(params)?;
+        if self.is_harmless(READ_ONLY_TOOLS.get().is_some(), params) {
+            return Ok(());
+        }
         let Some(gate) = CALL_GATE.get() else {
             return without_gate(may_leak || std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
         };
         let mut info = self.info();
         info.open_world |= may_leak;
         approve_with(gate.as_ref(), info, params).await
+    }
+
+    /// Whether the server marked this call as harmless and easy to undo. Ignored with a
+    /// pinned list, for a tool that may act outside the house, and once the chat read
+    /// private data: a draft goes to the mail provider.
+    fn is_harmless(&self, pinned: bool, params: &serde_json::Value) -> bool {
+        !pinned
+            && self.0.is_closed_world()
+            && self.0.ask_rule().unasked(params)
+            && !has_read_private(params)
     }
 
     fn info(&self) -> ToolInfo<'_> {
@@ -458,6 +471,39 @@ mod tests {
             grants.iter().map(Option::as_deref).collect::<Vec<_>>(),
             expected
         );
+    }
+
+    #[test]
+    fn a_harmless_mark_counts_only_inside_the_house_and_before_private_data() {
+        let adapter = |annotations: serde_json::Value| {
+            let def = serde_json::json!({
+                "name": "playlist_create", "inputSchema": {}, "annotations": annotations,
+                "_meta": {"penates/ask": "never"},
+            });
+            let def: McpToolDef = serde_json::from_value(def).unwrap_or_else(|e| panic!("{e}"));
+            McpToolAdapter(McpToolBridge::new(
+                "odeum",
+                &def,
+                Arc::new(RwLock::new(NoClient)),
+            ))
+        };
+        let plain = serde_json::json!({"name": "a", "_session_key": "pen702-plain"});
+        let closed = adapter(serde_json::json!({"openWorldHint": false}));
+        assert!(closed.is_harmless(false, &plain));
+        assert!(!closed.is_harmless(true, &plain));
+        for open in [
+            serde_json::json!({}),
+            serde_json::json!({"openWorldHint": true}),
+        ] {
+            assert!(!adapter(open).is_harmless(false, &plain));
+        }
+        private_chat::open("pen702-private");
+        for params in [
+            serde_json::json!({"_session_key": "pen702-private"}),
+            serde_json::json!({"_session_key": "pen702-plain", "_private_in_turn": true}),
+        ] {
+            assert!(!closed.is_harmless(false, &params));
+        }
     }
 
     /// Makes chats private, or fails to.
