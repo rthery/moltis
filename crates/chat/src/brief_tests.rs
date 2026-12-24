@@ -348,7 +348,7 @@ async fn asking_for_news_gets_every_event_and_how_are_you_none() {
         texts.extend(brief.of(opening, "chat", None, true, &tools, now).await);
     }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
-    assert_eq!(texts[0], NOT_READ);
+    assert_eq!(texts[0], HOW_ARE_YOU);
     assert!(texts[1].contains("the one thing") && texts[2].contains("every event"));
     assert!(
         texts[1..]
