@@ -1125,6 +1125,7 @@ pub(crate) async fn run_with_tools(
                     .filter(|message| message["role"] == "user")
                     .filter_map(|message| stored_text(&message["content"])),
                 today_in(sent_at, context.host.timezone.as_deref()),
+                context.host.timezone.as_deref(),
                 language == Some(moltis_config::AnswerLanguage::Fr),
                 &filtered_registry,
             )

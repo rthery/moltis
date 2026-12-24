@@ -1,25 +1,26 @@
 //! Questions about what the user has planned are answered from the calendar or not at all
 //! (PEN-706). A 4B model asked "J'ai quoi aujourd'hui ?" after small talk makes appointments up.
 //! For such a turn the model is wrapped: an answer it gives before reading the calendar is
-//! dropped unseen, and the calendar is read in its place. When it cannot be read, a fixed
-//! sentence says so.
+//! dropped unseen, and the calendar is read in its place, as after a call it wrote badly. When
+//! it cannot be read, or the user has none, a fixed sentence says so, and the model answers the
+//! rest of the question (PEN-719).
 
 use std::{
     pin::Pin,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
 use {
     async_trait::async_trait,
-    chrono::NaiveDate,
+    chrono::{NaiveDate, TimeZone},
     futures::StreamExt,
     moltis_agents::{
         model::{
             AgentToolControls, ChatMessage, CompletionResponse, LlmProvider, StreamEvent,
-            TrackedStreamEvent,
+            TrackedStreamEvent, UserContent,
         },
         runner::tool_result::persisted_tool_result_failure,
         tool_registry::ToolRegistry,
@@ -31,6 +32,7 @@ use {
 };
 
 pub(crate) const EVENTS: &str = "mcp__diarium__events_list";
+const DIARIUM: &str = "mcp__diarium__";
 /// What gives titles. `free_busy` only gives hours, and she fills them in.
 const READS: [&str; 3] = [
     EVENTS,
@@ -41,6 +43,13 @@ const READS: [&str; 3] = [
 const FRENCH_UNREAD: &str = "Je n'arrive pas à voir ton agenda pour le moment, alors je ne peux pas te dire ce qui y est prévu.";
 const ENGLISH_UNREAD: &str =
     "I can't see your calendar right now, so I can't tell you what is planned.";
+
+const FRENCH_NONE: &str = "Tu n'as pas encore d'agenda dans Diarium, alors rien n'y est prévu.";
+const ENGLISH_NONE: &str = "You have no calendar in Diarium yet, so nothing is planned in it.";
+/// What Diarium notes then.
+const NONE_YET: &str = "no calendar for events yet";
+/// Longest answer held back before it is shown, in bytes. A 4B model may repeat itself for ever.
+const MAX_HELD: usize = 8000;
 
 /// About the agenda whatever the rest of the question says.
 const AGENDA: &[&str] = &[
@@ -274,6 +283,7 @@ pub(crate) fn guard<'a>(
     message: &str,
     earlier: impl Iterator<Item = &'a str>,
     today: NaiveDate,
+    zone: Option<&str>,
     french: bool,
     tools: &ToolRegistry,
 ) -> Arc<dyn LlmProvider> {
@@ -282,30 +292,156 @@ pub(crate) fn guard<'a>(
     }
     let read = tools.get(EVENTS).map(|_| {
         let (from, to) = crate::calendar::asked_range(message, today);
-        let after = to.succ_opt().unwrap_or(to);
+        let zone = zone.and_then(|name| name.parse::<chrono_tz::Tz>().ok());
         json!({
-            "start": format!("{from}T00:00:00"),
-            "end": format!("{after}T00:00:00"),
+            "start": midnight(from, zone),
+            "end": midnight(to.succ_opt().unwrap_or(to), zone),
         })
     });
     info!(calendar = read.is_some(), "a question about the agenda");
     Arc::new(Guard {
         provider,
         read,
-        unread: if french {
-            FRENCH_UNREAD
-        } else {
-            ENGLISH_UNREAD
-        },
+        french,
+        question: message.to_owned(),
+        rest: rest(message),
+        turn: AtomicUsize::new(usize::MAX),
         asked: AtomicBool::new(false),
     })
+}
+
+/// The start of a day, with its offset when the zone is known.
+fn midnight(day: NaiveDate, zone: Option<chrono_tz::Tz>) -> String {
+    let local = day.and_time(chrono::NaiveTime::MIN);
+    zone.and_then(|zone| zone.from_local_datetime(&local).earliest())
+        .map_or_else(|| format!("{day}T00:00:00"), |at| at.to_rfc3339())
+}
+
+/// The parts of `message` that are about something else: "et on consomme combien ?"
+fn rest(message: &str) -> Option<String> {
+    let mut left: Vec<&str> = Vec::new();
+    let mut asks = false;
+    for part in message
+        .split([',', '.', '?', '!', ';', '\n'])
+        .flat_map(|part| split_word(part, " et "))
+        .flat_map(|part| split_word(part, " and "))
+    {
+        let words = format!(" {} ", plain(part).trim());
+        if words.trim().is_empty() || holds(&words, AGENDA) || holds(&words, PLANNED) {
+            continue;
+        }
+        let long = words.split_whitespace().count() > 2;
+        if !long && names_a_day(&words) {
+            continue;
+        }
+        asks |= long;
+        left.push(part.trim());
+    }
+    asks.then(|| format!("{} ?", left.join(", ")))
+}
+
+fn split_word<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = &'a str> {
+    let mut left = Some(text);
+    std::iter::from_fn(move || {
+        let text = left?;
+        let at = text
+            .as_bytes()
+            .windows(word.len())
+            .position(|bytes| bytes.eq_ignore_ascii_case(word.as_bytes()));
+        left = at.map(|at| &text[at + word.len()..]);
+        Some(at.map_or(text, |at| &text[..at]))
+    })
+}
+
+/// The messages of a turn as if only `rest` was asked, without the calls to the calendar.
+fn only_rest(
+    mut messages: Vec<ChatMessage>,
+    turn: usize,
+    question: &str,
+    rest: &str,
+) -> Vec<ChatMessage> {
+    let after = messages.split_off((turn + 1).min(messages.len()));
+    if let Some(ChatMessage::User { content, .. }) = messages.last_mut() {
+        *content = UserContent::Text(match content {
+            UserContent::Text(text) => text.replace(question, rest),
+            UserContent::Multimodal(_) => rest.to_owned(),
+        });
+    }
+    let mut dropped: Vec<String> = Vec::new();
+    for message in after {
+        match message {
+            ChatMessage::Assistant { tool_calls, .. } => {
+                let (agenda, others): (Vec<_>, Vec<_>) = tool_calls
+                    .into_iter()
+                    .partition(|call| call.name.starts_with(DIARIUM));
+                dropped.extend(agenda.into_iter().map(|call| call.id));
+                if !others.is_empty() {
+                    messages.push(ChatMessage::Assistant {
+                        content: None,
+                        tool_calls: others,
+                        reasoning: None,
+                    });
+                }
+            },
+            ChatMessage::Tool {
+                ref tool_call_id, ..
+            } if !dropped.contains(tool_call_id) => {
+                messages.push(message);
+            },
+            _ => {},
+        }
+    }
+    messages
+}
+
+/// `text` up to the first sentence it says again.
+fn until_repeated(text: &str) -> &str {
+    let mut seen = std::collections::HashSet::new();
+    let mut end = 0;
+    for sentence in text.split_inclusive(['.', '!', '?', '\n']) {
+        if !sentence.trim().is_empty() && !seen.insert(sentence.trim()) {
+            break;
+        }
+        end += sentence.len();
+    }
+    &text[..end]
+}
+
+/// `text` without what it says about the agenda all the same, or at an hour.
+fn without_agenda(text: &str) -> String {
+    let hour = |sentence: &str| {
+        let words = plain(sentence);
+        let mut words = words.split_whitespace().peekable();
+        std::iter::from_fn(|| words.next().map(|word| (word, words.peek().copied()))).any(
+            |(word, next)| {
+                let digits = word.trim_end_matches(|c: char| c.is_alphabetic());
+                digits.parse::<u8>().is_ok_and(|hour| hour < 25)
+                    && (["h", "am", "pm"].contains(&&word[digits.len()..])
+                        || word == digits
+                            && next.is_some_and(|w| ["h", "heures", "am", "pm"].contains(&w)))
+            },
+        )
+    };
+    text.split_inclusive(['.', '!', '?', '\n'])
+        .filter(|sentence| {
+            let words = plain(sentence);
+            !holds(&words, AGENDA) && !holds(&words, PLANNED) && !hour(sentence)
+        })
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 struct Guard {
     provider: Arc<dyn LlmProvider>,
     /// The arguments that read the days asked about, `None` without a calendar.
     read: Option<Value>,
-    unread: &'static str,
+    french: bool,
+    question: String,
+    /// What the question asks besides the agenda.
+    rest: Option<String>,
+    /// Where the question is among the messages. The runner may add its own user messages after.
+    turn: AtomicUsize,
     /// The calendar was read in the model's place already.
     asked: AtomicBool,
 }
@@ -315,14 +451,12 @@ enum Calendar {
     NotRead,
     Read,
     Failed,
+    /// It answered that the user has no calendar.
+    None,
 }
 
-/// What this turn got from the calendar so far.
-fn calendar(messages: &[ChatMessage]) -> Calendar {
-    let turn = messages
-        .iter()
-        .rposition(|message| matches!(message, ChatMessage::User { .. }))
-        .map_or(messages, |at| &messages[at..]);
+/// What the messages since the question got from the calendar.
+fn calendar(turn: &[ChatMessage]) -> Calendar {
     let calls: Vec<&str> = turn
         .iter()
         .filter_map(|message| match message {
@@ -344,7 +478,13 @@ fn calendar(messages: &[ChatMessage]) -> Calendar {
             let failed = serde_json::from_str::<Value>(content)
                 .is_ok_and(|answer| persisted_tool_result_failure(&answer).is_some());
             if !failed {
-                return Calendar::Read;
+                let none = content.contains(NONE_YET)
+                    && (content.contains(r#""events":[]"#) || content.contains(r#"\"events\":[]"#));
+                return if none {
+                    Calendar::None
+                } else {
+                    Calendar::Read
+                };
             }
             state = Calendar::Failed;
         }
@@ -360,11 +500,82 @@ fn written_call(text: &str) -> bool {
 type Tracked<'a> = Pin<Box<dyn Stream<Item = TrackedStreamEvent> + Send + 'a>>;
 
 impl Guard {
-    fn say_unread(&self) -> Tracked<'_> {
+    const fn unread(&self) -> &'static str {
+        if self.french {
+            FRENCH_UNREAD
+        } else {
+            ENGLISH_UNREAD
+        }
+    }
+
+    fn say(&self, text: String) -> Tracked<'_> {
         Box::pin(tokio_stream::iter([
-            TrackedStreamEvent::Event(StreamEvent::Delta(self.unread.to_owned())),
+            TrackedStreamEvent::Event(StreamEvent::Delta(text)),
             TrackedStreamEvent::Event(StreamEvent::Done(Default::default())),
         ]))
+    }
+
+    fn read_it<'a>(&self, read: &'a Value) -> Tracked<'a> {
+        info!("reading the calendar in the model's place");
+        let done = StreamEvent::Done(Default::default());
+        Box::pin(tokio_stream::iter(
+            call(read)
+                .into_iter()
+                .chain([done])
+                .map(TrackedStreamEvent::Event),
+        ))
+    }
+
+    /// `sentence` for the agenda, then what the model answers to the rest of the message.
+    fn say_and_answer(
+        &self,
+        sentence: &'static str,
+        turn: usize,
+        messages: Vec<ChatMessage>,
+        mut tools: Vec<Value>,
+        options: AgentToolControls,
+    ) -> Tracked<'_> {
+        let Some(rest) = &self.rest else {
+            return self.say(sentence.to_owned());
+        };
+        tools.retain(|tool| !tool.to_string().contains(DIARIUM));
+        let messages = only_rest(messages, turn, &self.question, rest);
+        let mut inner = self
+            .provider
+            .stream_with_tools_and_options_tracked(messages, tools, options);
+        Box::pin(async_stream::stream! {
+            let mut held = String::new();
+            let mut called = false;
+            while let Some(event) = inner.next().await {
+                match event {
+                    TrackedStreamEvent::Event(StreamEvent::Delta(text)) if !called => {
+                        held.push_str(&text);
+                        if held.len() > MAX_HELD {
+                            let text = without_agenda(until_repeated(&held));
+                            let text = format!("{sentence}\n\n{text}").trim_end().to_owned();
+                            yield TrackedStreamEvent::Event(StreamEvent::Delta(text));
+                            yield TrackedStreamEvent::Event(StreamEvent::Done(Default::default()));
+                            return;
+                        }
+                    },
+                    TrackedStreamEvent::Event(StreamEvent::ToolCallStart { .. }) => {
+                        called = true;
+                        yield event;
+                    },
+                    TrackedStreamEvent::Event(StreamEvent::Done(usage)) if !called => {
+                        let text = if written_call(&held) {
+                            std::mem::take(&mut held)
+                        } else {
+                            format!("{sentence}\n\n{}", without_agenda(&held)).trim_end().to_owned()
+                        };
+                        yield TrackedStreamEvent::Event(StreamEvent::Delta(text));
+                        yield TrackedStreamEvent::Event(StreamEvent::Done(usage));
+                        return;
+                    },
+                    other => yield other,
+                }
+            }
+        })
     }
 }
 
@@ -415,12 +626,31 @@ impl LlmProvider for Guard {
         tools: Vec<Value>,
         options: AgentToolControls,
     ) -> Tracked<'_> {
-        let state = calendar(&messages);
+        let last = messages
+            .iter()
+            .rposition(|message| matches!(message, ChatMessage::User { .. }))
+            .unwrap_or(0);
+        let turn = self.turn.fetch_min(last, Ordering::AcqRel).min(last);
+        let state = calendar(&messages[turn..]);
         let Some(read) = &self.read else {
-            return self.say_unread();
+            return self.say_and_answer(self.unread(), turn, messages, tools, options);
         };
-        if state == Calendar::Failed {
-            return self.say_unread();
+        match state {
+            Calendar::Failed if !self.asked.swap(true, Ordering::AcqRel) => {
+                return self.read_it(read);
+            },
+            Calendar::Failed => {
+                return self.say_and_answer(self.unread(), turn, messages, tools, options);
+            },
+            Calendar::None => {
+                let none = if self.french {
+                    FRENCH_NONE
+                } else {
+                    ENGLISH_NONE
+                };
+                return self.say_and_answer(none, turn, messages, tools, options);
+            },
+            Calendar::Read | Calendar::NotRead => {},
         }
         let inner = self
             .provider
@@ -433,6 +663,11 @@ impl LlmProvider for Guard {
             let mut held = String::new();
             let mut called = false;
             while let Some(event) = inner.next().await {
+                let event = if !called && held.len() > MAX_HELD {
+                    TrackedStreamEvent::Event(StreamEvent::Done(Default::default()))
+                } else {
+                    event
+                };
                 match event {
                     TrackedStreamEvent::Event(StreamEvent::Delta(text)) if !called => {
                         held.push_str(&text);
@@ -443,12 +678,12 @@ impl LlmProvider for Guard {
                         yield event;
                     },
                     TrackedStreamEvent::Event(StreamEvent::Done(usage)) if !called => {
-                        if written_call(&held) {
+                        if written_call(&held) && held.len() <= MAX_HELD {
                             yield TrackedStreamEvent::Event(StreamEvent::Delta(held));
                             yield TrackedStreamEvent::Event(StreamEvent::Done(usage));
                         } else if self.asked.swap(true, Ordering::AcqRel) {
                             // Read in her place, and still no answer from the calendar.
-                            yield TrackedStreamEvent::Event(StreamEvent::Delta(self.unread.to_owned()));
+                            yield TrackedStreamEvent::Event(StreamEvent::Delta(self.unread().to_owned()));
                             yield TrackedStreamEvent::Event(StreamEvent::Done(usage));
                         } else {
                             info!("reading the calendar in the model's place");
