@@ -100,7 +100,7 @@ pub(crate) fn opening_text<'a>(history: &'a [Value], new: &'a UserContent) -> Op
 }
 
 /// The text of a stored message, the one that goes with a picture included.
-fn stored_text(content: &Value) -> Option<&str> {
+pub(crate) fn stored_text(content: &Value) -> Option<&str> {
     match content {
         Value::Array(parts) => parts.iter().find_map(|part| part["text"].as_str()),
         content => content.as_str(),

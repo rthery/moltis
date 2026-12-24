@@ -6,6 +6,7 @@ version.workspace    = true
 
 [dependencies]
 anyhow                = { workspace = true }
+async-stream          = { workspace = true }
 async-trait           = { workspace = true }
 base64                = { workspace = true }
 chrono                = { features = ["serde"], workspace = true }
@@ -55,7 +56,6 @@ web-ui             = []
 default = ["llm-compaction"]
 
 [dev-dependencies]
-async-stream    = { workspace = true }
 moltis-channels = { workspace = true }
 moltis-protocol = { workspace = true }
 sqlx            = { workspace = true }

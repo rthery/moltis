@@ -1,3 +1,4 @@
+mod agenda;
 mod agent_loop;
 mod brief;
 mod calendar;

@@ -49,7 +49,7 @@ use crate::{
         send_tool_result_to_channels, send_tool_status_to_channels,
     },
     chat_error::parse_chat_error,
-    dates::{date_history, date_message, user_text},
+    dates::{date_history, date_message, stored_text, user_text},
     memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools, may_search_memory},
     message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
@@ -1093,6 +1093,23 @@ pub(crate) async fn run_with_tools(
         }
     }));
 
+    let provider = match (user_text(user_content), prompt_runtime_context) {
+        (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
+            let language = crate::language::written_language(text).or(context.host.answer_language);
+            crate::agenda::guard(
+                provider,
+                text,
+                history_raw
+                    .iter()
+                    .filter(|message| message["role"] == "user")
+                    .filter_map(|message| stored_text(&message["content"])),
+                today_in(sent_at, context.host.timezone.as_deref()),
+                language == Some(moltis_config::AnswerLanguage::Fr),
+                &filtered_registry,
+            )
+        },
+        _ => provider,
+    };
     let provider_ref = provider.clone();
     let first_agent_future = run_agent_loop_streaming_with_limits(
         provider,

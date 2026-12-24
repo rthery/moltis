@@ -129,6 +129,59 @@ pub fn named_dates(message: &str, today: NaiveDate) -> Option<String> {
     (!named.is_empty()).then(|| named.join("\n"))
 }
 
+pub(crate) fn is_weekday(word: &str) -> bool {
+    WEEKDAYS.iter().any(|names| names.contains(&word))
+}
+
+/// The days a question about the agenda is on, the coming month when it names none.
+pub(crate) fn asked_range(message: &str, today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    // "[demain: Friday 2026-12-25]"
+    let named = named_dates(message, today).unwrap_or_default();
+    let mut days: Vec<NaiveDate> = named
+        .split(|c: char| !c.is_ascii_digit() && c != '-')
+        .filter_map(|word| word.parse().ok())
+        .collect();
+    let low = message.to_lowercase();
+    let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
+    if days.is_empty() {
+        if let Some(at) = low
+            .split(|c: char| !c.is_alphanumeric())
+            .find_map(|word| WEEKDAYS.iter().position(|names| names.contains(&word)))
+        {
+            let ahead = (at as i64 - (today - monday).num_days()).rem_euclid(7);
+            days.push(today + Duration::days(ahead));
+            if ahead == 0 {
+                days.push(today + Duration::days(7));
+            }
+        } else if ["week-end", "weekend", "week end"]
+            .iter()
+            .any(|w| low.contains(w))
+        {
+            days.extend([monday + Duration::days(5), monday + Duration::days(6)]);
+        } else if low.contains("semaine") || low.contains("week") {
+            days.extend([today, monday + Duration::days(6)]);
+        }
+    }
+    let on_the_day = [
+        "matin",
+        "midi",
+        "soir",
+        "journée",
+        "tonight",
+        "morning",
+        "afternoon",
+        "evening",
+    ];
+    let named_today = ["aujourd", "today"].iter().any(|word| low.contains(word));
+    if named_today || (days.is_empty() && on_the_day.iter().any(|word| low.contains(word))) {
+        days.push(today);
+    }
+    match (days.iter().min(), days.iter().max()) {
+        (Some(&from), Some(&to)) => (from, to),
+        _ => (today, today + Duration::days(30)),
+    }
+}
+
 /// The coming weekday a follow-up asks about ("Et vendredi ?"), for a chat that already read
 /// the calendar: a 4B model then answers "nothing planned" from what it read for another day.
 /// Only there: with any other message the note sends it to the calendar for the weather.
