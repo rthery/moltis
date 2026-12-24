@@ -220,9 +220,14 @@ fn values_to_chat_messages_inner(
                             .filter_map(|tc| {
                                 let id = tc["id"].as_str()?.to_string();
                                 let name = tc["function"]["name"].as_str()?.to_string();
-                                let decoded = decode_tool_call_arguments_with_diagnostic(
+                                let mut decoded = decode_tool_call_arguments_with_diagnostic(
                                     tc["function"].get("arguments"),
                                 );
+                                // The runner's own keys (`_session_key`, ...) are stored with
+                                // the call; the model never wrote them.
+                                if let Some(arguments) = decoded.arguments.as_object_mut() {
+                                    arguments.retain(|key, _| !key.starts_with('_'));
+                                }
                                 let metadata = extract_tool_call_metadata(tc);
                                 Some(ToolCall {
                                     id,

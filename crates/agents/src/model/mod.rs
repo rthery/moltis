@@ -171,6 +171,21 @@ mod tests {
     }
 
     #[test]
+    fn earlier_tool_calls_lose_the_runner_s_own_keys() {
+        let history = [
+            serde_json::json!({"role": "assistant", "content": "", "tool_calls": [{
+                "id": "1",
+                "function": {"name": "search", "arguments": {"query": "x", "_session_key": "main"}},
+            }]}),
+        ];
+        let messages = values_to_chat_messages(&history);
+        let ChatMessage::Assistant { tool_calls, .. } = &messages[0] else {
+            panic!("expected an assistant message");
+        };
+        assert_eq!(tool_calls[0].arguments, serde_json::json!({"query": "x"}));
+    }
+
+    #[test]
     fn decode_tool_call_arguments_parses_json_string() {
         let arguments = serde_json::json!("{\"cmd\":\"ls\"}");
 
