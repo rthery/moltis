@@ -14,6 +14,9 @@ pub const PROVIDERS_ENV: &str = "MOLTIS_PRIVATE_PROVIDERS";
 /// Key of a tool call's context: true when a local provider answers the turn.
 pub const ALLOWED_KEY: &str = "_private_allowed";
 
+/// Key of a tool call's context: true when the same turn also calls a private tool.
+pub const PRIVATE_TURN_KEY: &str = "_private_in_turn";
+
 const HIDDEN: &str = "(private chat)";
 
 #[derive(Default)]

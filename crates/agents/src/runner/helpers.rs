@@ -760,3 +760,26 @@ pub(crate) fn private_chat_refusal(session_key: &str, tool: &str) -> Option<Stri
         format!("tool `{tool}` is not available in a private chat, where nothing may be saved")
     })
 }
+
+/// Marks every call's arguments when one of the turn's calls reads private data: they run
+/// side by side, so the chat may not be private yet when another one starts.
+pub(crate) fn mark_private_turn(
+    tools: &crate::tool_registry::ToolRegistry,
+    calls: &[ToolCall],
+    context: &mut Option<serde_json::Value>,
+) {
+    let private = calls.iter().any(|call| {
+        let name = sanitize_tool_name(&call.name);
+        moltis_common::private_chat::is_private_tool(&resolve_tool_lookup(tools, name.as_ref()).1)
+    });
+    if private
+        && let Some(context) = context
+            .get_or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+    {
+        context.insert(
+            moltis_common::private_chat::PRIVATE_TURN_KEY.to_owned(),
+            true.into(),
+        );
+    }
+}

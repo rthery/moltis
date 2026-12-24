@@ -181,6 +181,11 @@ impl McpToolDef {
             })
     }
 
+    /// True only when the server says the tool stays inside (`openWorldHint: false`).
+    pub fn is_closed_world(&self) -> bool {
+        self.annotations.as_ref().and_then(|a| a.open_world_hint) == Some(false)
+    }
+
     /// True only when the server declares the tool open-world (mail, invitations).
     pub fn is_open_world(&self) -> bool {
         self.annotations

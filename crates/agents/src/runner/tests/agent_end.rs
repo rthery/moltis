@@ -304,3 +304,86 @@ async fn agent_end_empty_zero_token_response_does_not_dispatch() {
         );
     }
 }
+
+/// Keeps the arguments it ran with.
+struct SeenTool(&'static str, Arc<Mutex<Vec<serde_json::Value>>>);
+
+#[async_trait]
+impl crate::tool_registry::AgentTool for SeenTool {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn description(&self) -> &str {
+        "records its arguments"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object", "properties": {}})
+    }
+
+    async fn execute(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        self.1.lock().unwrap().push(params);
+        Ok(serde_json::json!({}))
+    }
+}
+
+#[tokio::test]
+async fn a_turn_that_reads_private_data_marks_every_call() {
+    use moltis_common::private_chat::{PRIVATE_TURN_KEY, set_tools};
+
+    set_tools(["mcp__test__secret".to_owned()]);
+    let call = |id: &str, name: &str| ToolCall {
+        id: id.into(),
+        name: name.into(),
+        arguments: serde_json::json!({}),
+        argument_diagnostic: None,
+        metadata: None,
+    };
+    let answer = |text: Option<&str>, tool_calls| CompletionResponse {
+        text: text.map(str::to_owned),
+        reasoning: None,
+        tool_calls,
+        usage: Usage::default(),
+    };
+    for streaming in [false, true] {
+        for (first, marked) in [("mcp__test__secret", true), ("mcp__test__plain", false)] {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let mut tools = ToolRegistry::new();
+            for name in ["mcp__test__secret", "mcp__test__plain", "mcp__test__online"] {
+                tools.register(Box::new(SeenTool(name, Arc::clone(&seen))));
+            }
+            let provider = Arc::new(ScriptedProvider {
+                responses: Mutex::new(VecDeque::from([
+                    Ok(answer(None, vec![
+                        call("c1", "mcp__test__online"),
+                        call("c2", first),
+                    ])),
+                    Ok(answer(Some("Done."), vec![])),
+                ])),
+                streaming,
+            });
+            let user = UserContent::text("Go");
+            if streaming {
+                run_agent_loop_streaming(
+                    provider, &tools, "Test bot", &user, None, None, None, None, None, None,
+                )
+                .await
+                .unwrap();
+            } else {
+                run_agent_loop_with_context(
+                    provider, &tools, "Test bot", &user, None, None, None, None, None,
+                )
+                .await
+                .unwrap();
+            }
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert!(
+                seen.iter()
+                    .all(|args| args[PRIVATE_TURN_KEY].as_bool().unwrap_or(false) == marked),
+                "streaming {streaming}: {seen:?}"
+            );
+        }
+    }
+}

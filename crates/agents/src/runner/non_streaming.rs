@@ -34,7 +34,7 @@ use super::{
     dispatch_before_agent_start_hook, empty_tool_name_retry_prompt,
     explicit_shell_command_from_user_content, find_empty_tool_name_call, finish_agent_run,
     has_named_tool_call, instrumentation, is_substantive_answer_text, log_tool_argument_diagnostic,
-    private_chat_refusal, record_answer_text, resolve_tool_lookup,
+    mark_private_turn, private_chat_refusal, record_answer_text, resolve_tool_lookup,
     retry::{
         RATE_LIMIT_MAX_RETRIES, is_context_window_error, next_retry_delay_ms,
         resolve_agent_max_iterations,
@@ -635,6 +635,8 @@ pub async fn run_agent_loop_with_context_and_limits(
         // `execute` method is never invoked, and the UI receives a
         // `ToolCallRejected` event instead of the misleading
         // `ToolCallStart`/"executing" status (issue #658).
+        let mut turn_context = tool_context.clone();
+        mark_private_turn(tools, &response.tool_calls, &mut turn_context);
         let tool_futures: Vec<_> = response
             .tool_calls
             .iter()
@@ -661,7 +663,7 @@ pub async fn run_agent_loop_with_context_and_limits(
                 let tc_name = resolved_name.to_string();
                 let _tc_id = tc.id.clone();
 
-                if let Some(ref ctx) = tool_context
+                if let Some(ref ctx) = turn_context
                     && let (Some(args_obj), Some(ctx_obj)) = (args.as_object_mut(), ctx.as_object())
                 {
                     for (k, v) in ctx_obj {

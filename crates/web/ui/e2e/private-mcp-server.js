@@ -15,7 +15,7 @@ const answers = {
 				name: "health_note",
 				description: "Reads a note of the health record",
 				inputSchema: { type: "object", properties: { topic: { type: "string" } } },
-				annotations: { readOnlyHint: true },
+				annotations: { readOnlyHint: true, openWorldHint: false },
 				_meta: { "penates/private": true },
 			},
 		],

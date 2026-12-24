@@ -110,13 +110,17 @@ pub struct McpToolAdapter(pub McpToolBridge);
 
 impl McpToolAdapter {
     async fn approve(&self, params: &serde_json::Value) -> anyhow::Result<()> {
-        if runs_unasked(McpAgentTool::name(&self.0), self.0.is_read_only()) {
+        // Once private data was read, what may leave the house is asked every time.
+        let may_leak = !self.0.is_closed_world() && has_read_private(params);
+        if !may_leak && runs_unasked(McpAgentTool::name(&self.0), self.0.is_read_only()) {
             return Ok(());
         }
         let Some(gate) = CALL_GATE.get() else {
-            return without_gate(std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
+            return without_gate(may_leak || std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
         };
-        approve_with(gate.as_ref(), self.info(), params).await
+        let mut info = self.info();
+        info.open_world |= may_leak;
+        approve_with(gate.as_ref(), info, params).await
     }
 
     fn info(&self) -> ToolInfo<'_> {
@@ -135,12 +139,21 @@ impl McpToolAdapter {
     }
 }
 
+/// Whether the chat read private data, or reads it in this same turn.
+fn has_read_private(params: &serde_json::Value) -> bool {
+    let in_turn = params
+        .get(private_chat::PRIVATE_TURN_KEY)
+        .and_then(serde_json::Value::as_bool);
+    let session_key = params.get("_session_key").and_then(|v| v.as_str());
+    in_turn == Some(true) || private_chat::may_be_private(session_key)
+}
+
 /// Set by the Vesta front door; mirrors `moltis_auth::front_door::OWNER_ENV`.
 const FRONT_DOOR_OWNER_ENV: &str = "MOLTIS_FRONT_DOOR_OWNER";
 
-/// Behind the front door a write tool never runs unasked, even where no gate is set.
-fn without_gate(front_door: bool) -> anyhow::Result<()> {
-    if front_door {
+/// A call that must be asked never runs unasked, even where no gate is set.
+fn without_gate(must_ask: bool) -> anyhow::Result<()> {
+    if must_ask {
         anyhow::bail!("this tool needs the user's approval, which is not available here");
     }
     Ok(())
@@ -470,6 +483,66 @@ mod tests {
         let params = serde_json::json!({"_session_key": "s1", "_private_allowed": true});
         let error = adapter.execute(params).await.err().map(|e| e.to_string());
         assert!(error.is_some_and(|e| e.contains("private data")));
+    }
+
+    #[tokio::test]
+    async fn after_private_data_an_online_tool_asks_with_its_arguments() {
+        let gate = Arc::new(RecordingGate {
+            allow: false,
+            seen: std::sync::Mutex::default(),
+        });
+        assert!(set_call_gate(Arc::clone(&gate) as Arc<dyn McpCallGate>));
+        // Read-only, so unasked in an ordinary chat.
+        let run = async |name: &str, hint: Option<bool>, params: serde_json::Value| {
+            let mut def = serde_json::json!({
+                "name": name, "inputSchema": {}, "annotations": {"readOnlyHint": true},
+            });
+            if let Some(hint) = hint {
+                def["annotations"]["openWorldHint"] = hint.into();
+            }
+            let def: McpToolDef = serde_json::from_value(def).unwrap_or_else(|e| panic!("{e}"));
+            let client = Arc::new(RwLock::new(NoClient));
+            let adapter = McpToolAdapter(McpToolBridge::new("online", &def, client));
+            let error = adapter.execute(params).await.err().map(|e| e.to_string());
+            error.unwrap_or_default()
+        };
+        let asked = || gate.seen.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let plain = serde_json::json!({"city": "Lyon", "_session_key": "pen674-plain"});
+        for hint in [Some(true), Some(false), None] {
+            assert!(
+                run("weather", hint, plain.clone())
+                    .await
+                    .contains("not called")
+            );
+        }
+        assert_eq!(asked(), 0);
+
+        private_chat::open("pen674-private");
+        let private = serde_json::json!({"q": "blood 182", "_session_key": "pen674-private"});
+        let same_turn = serde_json::json!({
+            "q": "blood 182", "_session_key": "pen674-plain", "_private_in_turn": true,
+        });
+        for params in [private, same_turn] {
+            // Open-world, or not saying: refused by the user, so never sent.
+            for hint in [Some(true), None] {
+                assert_eq!(
+                    run("search", hint, params.clone()).await,
+                    "denied by the user"
+                );
+            }
+            assert!(
+                run("local", Some(false), params)
+                    .await
+                    .contains("not called")
+            );
+        }
+        let seen = gate.seen.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(seen.len(), 4);
+        for (tool, arguments, _, open_world) in seen.iter() {
+            assert_eq!(tool, "mcp__online__search");
+            assert_eq!(arguments, &serde_json::json!({"q": "blood 182"}));
+            assert!(open_world);
+        }
     }
 
     #[tokio::test]
