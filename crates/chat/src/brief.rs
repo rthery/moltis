@@ -355,7 +355,8 @@ fn holds_address(text: &str) -> bool {
 
 struct Planned {
     day: NaiveDate,
-    /// `None` when the title is not to be given.
+    /// `None` when the title is not to be given: Diarium names an `organizer` from outside the
+    /// household, or it holds an address.
     line: Option<String>,
 }
 
@@ -391,7 +392,7 @@ fn planned(event: &Value, now: DateTime<chrono_tz::Tz>) -> Option<Planned> {
     // An event that began earlier is on today.
     Some(Planned {
         day: day.max(today),
-        line: (!holds_address(whole)).then_some(line),
+        line: (event["organizer"].is_null() && !holds_address(whole)).then_some(line),
     })
 }
 
