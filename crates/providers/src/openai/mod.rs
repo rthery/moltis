@@ -124,6 +124,8 @@ pub struct OpenAiProvider {
     cache_retention: moltis_config::CacheRetention,
     /// Explicit override for strict tool schema mode. `None` = auto-detect.
     strict_tools_override: Option<bool>,
+    /// Sampling temperature of each chat completion. `None` = the server's own.
+    temperature: Option<f32>,
     /// Send `none` when no reasoning effort is set.
     reasoning_switch: bool,
     /// Explicit override for reasoning_content requirement. `None` = auto-detect.

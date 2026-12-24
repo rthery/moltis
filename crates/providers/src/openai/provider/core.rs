@@ -52,6 +52,7 @@ impl OpenAiProvider {
             reasoning_effort: None,
             cache_retention: moltis_config::CacheRetention::Short,
             strict_tools_override: None,
+            temperature: None,
             reasoning_switch: false,
             reasoning_content_override: None,
             capabilities,
@@ -105,6 +106,12 @@ impl OpenAiProvider {
     }
 
     #[must_use]
+    pub fn with_temperature(mut self, temperature: Option<f32>) -> Self {
+        self.temperature = temperature;
+        self
+    }
+
+    #[must_use]
     pub fn with_reasoning_switch(mut self, on: bool) -> Self {
         self.reasoning_switch = on;
         self
@@ -141,6 +148,7 @@ impl OpenAiProvider {
             reasoning_effort: self.reasoning_effort,
             cache_retention: self.cache_retention,
             strict_tools_override: self.strict_tools_override,
+            temperature: self.temperature,
             reasoning_switch: self.reasoning_switch,
             reasoning_content_override: self.reasoning_content_override,
             capabilities: self.capabilities,
@@ -312,6 +320,12 @@ impl OpenAiProvider {
             ) {
                 body["thinking"] = serde_json::json!({ "type": "enabled" });
             }
+        }
+    }
+
+    pub(crate) fn apply_temperature_chat(&self, body: &mut serde_json::Value) {
+        if let Some(temperature) = self.temperature {
+            body["temperature"] = serde_json::json!(temperature);
         }
     }
 
@@ -649,16 +663,28 @@ pub(crate) fn apply_openai_chat_tool_choice(
 mod tests {
     use {super::*, moltis_agents::model::ReasoningEffort, std::sync::Arc};
 
+    fn provider() -> OpenAiProvider {
+        OpenAiProvider::new_with_name(
+            secrecy::Secret::new("k".to_string()),
+            "big".to_string(),
+            "http://127.0.0.1:1/v1".to_string(),
+            "custom-macbook".to_string(),
+        )
+    }
+
+    #[test]
+    fn temperature_is_sent_only_when_set() {
+        let mut body = serde_json::json!({});
+        provider().apply_temperature_chat(&mut body);
+        assert_eq!(body, serde_json::json!({}));
+        provider()
+            .with_temperature(Some(0.5))
+            .apply_temperature_chat(&mut body);
+        assert_eq!(body["temperature"], 0.5);
+    }
+
     #[test]
     fn a_reasoning_switch_says_none_when_off() {
-        let provider = || {
-            OpenAiProvider::new_with_name(
-                secrecy::Secret::new("k".to_string()),
-                "big".to_string(),
-                "http://127.0.0.1:1/v1".to_string(),
-                "custom-macbook".to_string(),
-            )
-        };
         let mut switch = provider().with_reasoning_switch(true);
         let mut body = serde_json::json!({});
         switch.apply_reasoning_effort_chat(&mut body);

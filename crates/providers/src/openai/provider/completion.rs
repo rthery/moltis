@@ -339,6 +339,7 @@ impl OpenAiProvider {
         super::core::apply_openai_chat_tool_choice(&mut body, options)?;
 
         self.apply_reasoning_effort_chat(&mut body);
+        self.apply_temperature_chat(&mut body);
 
         debug!(
             model = %self.model,

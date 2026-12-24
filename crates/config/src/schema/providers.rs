@@ -261,6 +261,10 @@ pub struct ProviderEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strict_tools: Option<bool>,
 
+    /// Sampling temperature sent with each chat completion. Unset: the server's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+
     /// The server thinks unless told not to, and takes `reasoning_effort` on each
     /// request (Splash). Its models then offer reasoning levels, and a request
     /// without one sends `none`.
@@ -321,6 +325,7 @@ impl std::fmt::Debug for ProviderEntry {
             .field("tool_mode", &self.tool_mode)
             .field("cache_retention", &self.cache_retention)
             .field("strict_tools", &self.strict_tools)
+            .field("temperature", &self.temperature)
             .field("reasoning_switch", &self.reasoning_switch)
             .field("policy", &self.policy)
             .field("model_overrides", &self.model_overrides)
@@ -343,6 +348,7 @@ impl Default for ProviderEntry {
             tool_mode: ToolMode::Auto,
             cache_retention: CacheRetention::Short,
             strict_tools: None,
+            temperature: None,
             reasoning_switch: false,
             policy: None,
             model_overrides: HashMap::new(),

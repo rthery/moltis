@@ -139,6 +139,7 @@ loopback_http = true                # Plain HTTP on loopback binds: http://local
 #   stream_transport - Streaming transport: "sse", "websocket", or "auto" (default: "sse")
 #   alias     - Custom name for metrics labels (useful for multiple instances)
 #   strict_tools - Force strict/non-strict tool schemas (default: auto-detect per provider)
+#   temperature - Sampling temperature sent with each chat completion (default: the server's own)
 #   policy    - Per-provider tool policy override (allow/deny lists)
 #   model_overrides.<model_id>.context_window - Override context window for a specific model
 #   probe_timeout_secs - Timeout for completion-based model probes (default: 30s).

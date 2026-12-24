@@ -409,6 +409,7 @@ impl ProviderRegistry {
                 if let Some(strict) = entry.strict_tools {
                     oai = oai.with_strict_tools(strict);
                 }
+                oai = oai.with_temperature(entry.temperature);
                 oai = oai.with_probe_timeout_secs(entry.probe_timeout_secs);
                 self.register(
                     ModelInfo {
@@ -1198,6 +1199,7 @@ impl ProviderRegistry {
                 if let Some(strict) = entry.strict_tools {
                     oai = oai.with_strict_tools(strict);
                 }
+                oai = oai.with_temperature(entry.temperature);
                 oai = oai.with_reasoning_switch(entry.reasoning_switch);
                 oai = oai.with_probe_timeout_secs(entry.probe_timeout_secs);
                 let provider = Arc::new(oai);

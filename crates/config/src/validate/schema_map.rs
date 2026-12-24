@@ -46,6 +46,7 @@ pub(super) fn build_schema_map() -> KnownKeys {
             ("tool_mode", Leaf),
             ("cache_retention", Leaf),
             ("strict_tools", Leaf),
+            ("temperature", Leaf),
             ("reasoning_switch", Leaf),
             ("policy", tool_policy_entry()),
             ("model_overrides", Map(Box::new(model_override()))),
