@@ -110,8 +110,7 @@ pub struct McpToolAdapter(pub McpToolBridge);
 
 impl McpToolAdapter {
     async fn approve(&self, params: &serde_json::Value) -> anyhow::Result<()> {
-        // Once private data was read, what may leave the house is asked every time.
-        let may_leak = !self.0.is_closed_world() && has_read_private(params);
+        let may_leak = self.may_leave() && has_read_private(params);
         if !may_leak && runs_unasked(McpAgentTool::name(&self.0), self.0.is_read_only()) {
             return Ok(());
         }
@@ -127,9 +126,15 @@ impl McpToolAdapter {
         approve_with(gate.as_ref(), info, params).await
     }
 
+    /// Once private data was read, what may leave the house is asked every time: open-world
+    /// tools, and those asked per recipient, such as a draft kept at the mail provider.
+    fn may_leave(&self) -> bool {
+        !self.0.is_closed_world() || matches!(self.0.ask_rule(), AskRule::Same(_))
+    }
+
     /// Whether the server marked this call as harmless and easy to undo. Ignored with a
     /// pinned list, for a tool that may act outside the house, and once the chat read
-    /// private data: a draft goes to the mail provider.
+    /// private data.
     fn is_harmless(&self, pinned: bool, params: &serde_json::Value) -> bool {
         !pinned
             && self.0.is_closed_world()
@@ -474,6 +479,19 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_asked_per_recipient_may_leave_the_house() {
+        let def = serde_json::json!({
+            "name": "mail_draft", "inputSchema": {}, "annotations": {"openWorldHint": false},
+            "_meta": {"penates/ask": {"same": ["to", "cc"], "without": "attachments"}},
+        });
+        let def: McpToolDef = serde_json::from_value(def).unwrap_or_else(|e| panic!("{e}"));
+        let client = Arc::new(RwLock::new(NoClient));
+        let draft = McpToolAdapter(McpToolBridge::new("nuntium", &def, client));
+        assert!(draft.may_leave());
+        assert!(!draft.is_harmless(false, &serde_json::json!({"to": ["a@b"]})));
+    }
+
+    #[test]
     fn a_harmless_mark_counts_only_inside_the_house_and_before_private_data() {
         let adapter = |annotations: serde_json::Value| {
             let def = serde_json::json!({
@@ -497,6 +515,7 @@ mod tests {
         ] {
             assert!(!adapter(open).is_harmless(false, &plain));
         }
+        assert!(!closed.may_leave());
         private_chat::open("pen702-private");
         for params in [
             serde_json::json!({"_session_key": "pen702-private"}),

@@ -29,7 +29,7 @@ pub mod transport;
 pub mod types;
 
 pub use {
-    ask_rule::{AreaRule, AskRule, WithRule},
+    ask_rule::{AreaRule, AskRule, SameRule},
     auth::{McpAuthProvider, McpAuthState, McpOAuthOverride, McpOAuthProvider, SharedAuthProvider},
     client::{McpClient, McpClientState},
     config_parsing::{merge_env_overrides, parse_server_config},

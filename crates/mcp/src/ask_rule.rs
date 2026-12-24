@@ -19,17 +19,19 @@ pub enum AskRule {
     Always,
     /// `"never"`: harmless and easy to undo, no call asks.
     Never,
-    /// Calls with a value in the argument ask every time, the others never.
-    With(WithRule),
+    /// Later calls with the same values in some arguments only.
+    Same(SameRule),
     /// Later calls in the same area only.
     Area(AreaRule),
 }
 
-/// `{"with": "attachments"}`
+/// `{"same": ["to", "cc"], "without": "attachments"}`: a call with a value in `without` asks
+/// every time.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct WithRule {
-    pub with: String,
+pub struct SameRule {
+    pub same: Vec<String>,
+    pub without: String,
 }
 
 /// `{"area_of": "path", "remember": ["my"], "unasked": []}`: the area is the first segment
@@ -58,8 +60,11 @@ impl AskRule {
                 Self::Always
             };
         };
-        if fields.contains_key("with") {
-            return WithRule::deserialize(mark).map_or(Self::Always, Self::With);
+        if fields.contains_key("same") {
+            return SameRule::deserialize(mark)
+                .ok()
+                .filter(|rule| !rule.same.is_empty())
+                .map_or(Self::Always, Self::Same);
         }
         AreaRule::deserialize(mark).map_or(Self::Always, Self::Area)
     }
@@ -67,12 +72,8 @@ impl AskRule {
     /// Whether this call needs no approval at all.
     pub fn unasked(&self, arguments: &Value) -> bool {
         match self {
-            Self::Tool | Self::Always => false,
+            Self::Tool | Self::Always | Self::Same(_) => false,
             Self::Never => true,
-            Self::With(rule) => match arguments.get(&rule.with) {
-                None | Some(Value::Null) => true,
-                Some(value) => value.as_array().is_some_and(Vec::is_empty),
-            },
             Self::Area(rule) => arguments
                 .get(&rule.area_of)
                 .and_then(Value::as_str)
@@ -85,7 +86,16 @@ impl AskRule {
     pub fn grant<'a>(&self, tool: &'a str, arguments: &Value) -> Option<Cow<'a, str>> {
         match self {
             Self::Tool => Some(Cow::Borrowed(tool)),
-            Self::Always | Self::Never | Self::With(_) => None,
+            Self::Always | Self::Never => None,
+            Self::Same(rule) => {
+                let empty = match arguments.get(&rule.without) {
+                    None | Some(Value::Null) => true,
+                    Some(value) => value.as_array().is_some_and(Vec::is_empty),
+                };
+                let values: Vec<_> = rule.same.iter().map(|a| arguments.get(a)).collect();
+                let values = serde_json::to_string(&values).ok()?;
+                empty.then(|| Cow::Owned(format!("{tool} {values}")))
+            },
             Self::Area(rule) => {
                 let area = area(arguments.get(&rule.area_of)?.as_str()?)?;
                 rule.remember
@@ -147,14 +157,30 @@ mod tests {
     }
 
     #[test]
-    fn with_asks_as_soon_as_the_argument_holds_something() {
-        let rule = rule(json!({"with": "attachments"}));
-        for arguments in [
-            json!({"subject": "a"}),
-            json!({"attachments": null}),
-            json!({"attachments": []}),
+    fn same_covers_the_same_values_only() {
+        const DRAFT: &str = "mcp__nuntium__mail_draft";
+        let rule = rule(json!({"same": ["to", "cc"], "without": "attachments"}));
+        let grant = |arguments: Value| {
+            assert!(!rule.unasked(&arguments), "{arguments}");
+            rule.grant(DRAFT, &arguments).map(Cow::into_owned)
+        };
+        let first = grant(json!({"to": ["a@b"], "subject": "x", "body": "x"}));
+        assert!(first.is_some());
+        for same in [
+            json!({"to": ["a@b"], "subject": "y", "body": "y"}),
+            json!({"to": ["a@b"], "cc": null, "attachments": []}),
         ] {
-            assert!(rule.unasked(&arguments), "{arguments}");
+            assert_eq!(grant(same.clone()), first, "{same}");
+        }
+        for other in [
+            json!({}),
+            json!({"to": "a@b"}),
+            json!({"to": ["c@d"]}),
+            json!({"to": ["a@b", "c@d"]}),
+            json!({"to": ["a@b"], "cc": ["c@d"]}),
+            json!({"cc": ["a@b"]}),
+        ] {
+            assert_ne!(grant(other.clone()), first, "{other}");
         }
         for value in [
             json!([{"path": "my/a.pdf"}]),
@@ -164,14 +190,17 @@ mod tests {
             json!({}),
             json!(false),
         ] {
-            let arguments = json!({ "attachments": value });
-            assert!(!rule.unasked(&arguments), "{arguments}");
-            assert_eq!(rule.grant(WRITE, &arguments), None);
+            assert_eq!(grant(json!({"to": ["a@b"], "attachments": value})), None);
         }
-        let odd = AskRule::from_meta(Some(
-            &json!({ ASK_META_KEY: {"with": "attachments", "area_of": "path", "remember": []} }),
-        ));
-        assert_eq!(odd, AskRule::Always);
+        for mark in [
+            json!({"same": ["to"]}),
+            json!({"same": [], "without": "attachments"}),
+            json!({"same": "to", "without": "attachments"}),
+            json!({"same": ["to"], "without": "attachments", "area_of": "path"}),
+        ] {
+            let read = AskRule::from_meta(Some(&json!({ ASK_META_KEY: mark })));
+            assert_eq!(read, AskRule::Always, "{mark}");
+        }
     }
 
     #[test]

@@ -546,8 +546,12 @@ mod tests {
         let area = AskRule::from_meta(Some(&serde_json::json!({
             "penates/ask": {"area_of": "path", "remember": ["my"]}
         })));
+        let same = AskRule::from_meta(Some(&serde_json::json!({
+            "penates/ask": {"same": ["path"], "without": "attachments"}
+        })));
         let write = "mcp__tablinum__file_write";
         let moving = "mcp__tablinum__file_move";
+        let draft = "mcp__nuntium__mail_draft";
         // Every prompt is answered "Allow in this chat".
         for (tool, ask, path, prompts, can_remember) in [
             (write, &area, "family/a.txt", true, false),
@@ -557,6 +561,9 @@ mod tests {
             (write, &area, "my/../family/a.txt", true, false),
             (moving, &AskRule::Always, "my/a.txt", true, false),
             (moving, &AskRule::Always, "my/a.txt", true, false),
+            (draft, &same, "ann", true, true),
+            (draft, &same, "ann", false, true),
+            (draft, &same, "bob", true, true),
         ] {
             let args = serde_json::json!({"path": path});
             let mut call = mcp_call(tool, &args, "session:a", false);
