@@ -8,13 +8,17 @@ use {
         prompt::{PromptBuildOutput, PromptRuntimeContext, calendar_opening},
         tool_registry::ToolRegistry,
     },
-    moltis_config::ToolRegistryMode,
+    moltis_config::{AnswerLanguage, ToolRegistryMode},
 };
 
 use {
     super::*,
     crate::{
-        brief, memory_tools::install_agent_scoped_memory_tools, prompt::move_user_to_first_message,
+        brief,
+        language::written_language,
+        memory_tools::{install_agent_scoped_memory_tools, memory_save_tool},
+        offer,
+        prompt::move_user_to_first_message,
     },
 };
 
@@ -247,6 +251,57 @@ impl LiveChatService {
         let now = brief::local_now(timezone.as_deref());
         let today = self.home_brief.fields(&session_key, &tools, now).await;
         serde_json::to_value(today).map_err(ServiceError::message)
+    }
+
+    /// Saves the fact offered with a reply. The text is the one kept here, never the caller's.
+    pub(super) async fn remember_impl(&self, params: Value) -> ServiceResult {
+        if !moltis_auth::front_door::enabled() {
+            return Err(ServiceError::message("not available"));
+        }
+        let run_id = params
+            .get("runId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServiceError::message("missing 'runId' parameter"))?;
+        let session_key = self.resolve_session_key_from_params(&params).await;
+        let store = self
+            .session_state_store
+            .as_deref()
+            .ok_or_else(|| ServiceError::message("not available"))?;
+        let entry = self.session_metadata.get(&session_key).await;
+        let persona = load_prompt_persona_for_session(&session_key, entry.as_ref(), None).await;
+        let memory = &persona.config.memory;
+        let save = self
+            .state
+            .memory_manager()
+            .and_then(|manager| {
+                memory_save_tool(
+                    manager,
+                    &resolve_prompt_agent_id(entry.as_ref()),
+                    memory.style,
+                    memory.agent_write_mode,
+                )
+            })
+            .ok_or_else(|| ServiceError::message("memory is off"))?;
+        let Some(fact) = offer::take(store, &session_key, run_id)
+            .await
+            .map_err(ServiceError::message)?
+        else {
+            return Err(ServiceError::message("nothing to remember"));
+        };
+        let timezone = normalized_iana_timezone(params.get("_timezone").and_then(Value::as_str))
+            .or_else(default_user_prompt_timezone);
+        let today = prompt_today_for_timezone_at(chrono::Utc::now(), timezone.as_deref());
+        let noted = match written_language(&fact) {
+            Some(AnswerLanguage::Fr) => "noté le",
+            _ => "noted",
+        };
+        let content = format!("{fact} ({noted} {today})");
+        let arguments = serde_json::json!({ "content": content, "_session_key": session_key });
+        if let Err(error) = save.execute(arguments).await {
+            offer::put_back(store, &session_key, run_id, &fact).await;
+            return Err(ServiceError::message(error));
+        }
+        Ok(serde_json::json!({ "content": content }))
     }
 
     /// Has the model read the system prompt, tools and calendar, so a local server answers the next turn from its cache.

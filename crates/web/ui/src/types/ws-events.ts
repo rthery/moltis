@@ -163,6 +163,8 @@ export interface ChatPayload {
 	seq?: number;
 	retryAfterMs?: number;
 	partialMessage?: PartialMessage;
+	/** Fact the reply offers to remember. */
+	rememberOffer?: string;
 	canContinue?: boolean;
 }
 

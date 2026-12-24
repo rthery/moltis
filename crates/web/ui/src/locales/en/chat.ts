@@ -398,6 +398,7 @@ export default {
 	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {
+		offer: "Remember: \u201c{{fact}}\u201d",
 		saving: "Saving to your memories\u2026",
 		saved: "Saved to your memories",
 		failed: "Couldn't save to your memories",

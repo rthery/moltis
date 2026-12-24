@@ -1010,6 +1010,10 @@ impl ChatService for LiveChatService {
         self.today_impl(params).await
     }
 
+    async fn remember(&self, params: Value) -> ServiceResult {
+        self.remember_impl(params).await
+    }
+
     async fn refresh_prompt_memory(&self, params: Value) -> ServiceResult {
         let session_key = self.resolve_session_key_from_params(&params).await;
         let session_entry = self.session_metadata.get(&session_key).await;

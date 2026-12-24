@@ -996,6 +996,7 @@ impl LiveChatService {
         }
         let model_store = Arc::clone(&self.model_store);
         let session_store = Arc::clone(&self.session_store);
+        let session_state_store = self.session_state_store.clone();
         let session_metadata = Arc::clone(&self.session_metadata);
         let session_agent_id_clone = session_agent_id.clone();
         let session_key_clone = session_key.clone();
@@ -1350,7 +1351,16 @@ impl LiveChatService {
             // Claim terminal ownership before persistence so abort cannot turn
             // a committed assistant message into an aborted run.
             if let Some(mut assistant_output) = assistant_text {
-                let final_payload = assistant_output.final_broadcast.take();
+                let mut final_payload = assistant_output.final_broadcast.take();
+                if let Some(payload) = final_payload.as_mut() {
+                    crate::offer::keep(
+                        payload,
+                        session_state_store.as_deref().filter(|_| !ephemeral),
+                        &session_key_clone,
+                        &run_id_clone,
+                    )
+                    .await;
+                }
                 let sent_content = assistant_output.text.clone();
                 let assistant_msg = (!ephemeral).then(|| {
                     build_persisted_assistant_message(

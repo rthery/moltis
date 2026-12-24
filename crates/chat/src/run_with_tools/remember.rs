@@ -232,10 +232,19 @@ fn claim(reply: &str) -> Option<bool> {
     })
 }
 
+/// Whether the tool records what the user said somewhere: her memory, a calendar, a list.
+fn writes(tool: &str) -> bool {
+    tool == SAVE_TOOL
+        || ["create", "update", "respond", "send"]
+            .iter()
+            .any(|verb| tool.ends_with(verb))
+}
+
 /// Watches one run for a successful save, then settles what the user asked for.
 pub(super) struct SaveCheck {
     message: String,
     saved: Arc<AtomicBool>,
+    wrote: Arc<AtomicBool>,
 }
 
 impl SaveCheck {
@@ -245,20 +254,49 @@ impl SaveCheck {
             .unwrap_or_default()
             .to_string();
         let saved = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&saved);
+        let wrote = Arc::new(AtomicBool::new(false));
+        let (seen, written) = (Arc::clone(&saved), Arc::clone(&wrote));
         let watched: OnRunnerEvent = Box::new(move |event| {
             if let RunnerEvent::ToolCallEnd {
                 name,
                 success: true,
                 ..
             } = &event
-                && name == SAVE_TOOL
+                && writes(name)
             {
-                seen.store(true, Ordering::Release);
+                written.store(true, Ordering::Release);
+                if name == SAVE_TOOL {
+                    seen.store(true, Ordering::Release);
+                }
             }
             on_event(event);
         });
-        (Self { message, saved }, watched)
+        (
+            Self {
+                message,
+                saved,
+                wrote,
+            },
+            watched,
+        )
+    }
+
+    /// The lasting fact to offer to remember, when nothing recorded it. `memory` is what she
+    /// already knows.
+    pub(super) fn offer(
+        &self,
+        tools: &ToolRegistry,
+        context: &Value,
+        memory: &str,
+    ) -> Option<String> {
+        if self.wrote.load(Ordering::Acquire)
+            || detect(&self.message).is_some()
+            || in_private_chat(context)
+            || tools.get(SAVE_TOOL).is_none()
+        {
+            return None;
+        }
+        crate::offer::lasting_fact(&self.message).filter(|fact| !crate::offer::known(fact, memory))
     }
 
     /// Saves the fact the model left out, or adds to `reply` that nothing was kept.

@@ -399,6 +399,7 @@ export default {
 	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {
+		offer: "Retenir : « {{fact}} »",
 		saving: "Enregistrement dans tes mémoires\u2026",
 		saved: "Enregistré dans tes mémoires",
 		failed: "Impossible d'enregistrer dans tes mémoires",

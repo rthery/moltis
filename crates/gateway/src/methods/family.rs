@@ -1,8 +1,11 @@
 use std::time::Duration;
 
-use {moltis_config::schema::MoltisConfig, moltis_protocol::ErrorShape};
+use {
+    moltis_config::schema::MoltisConfig,
+    moltis_protocol::{ErrorShape, error_codes},
+};
 
-use super::MethodRegistry;
+use super::{MethodContext, MethodRegistry};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -34,12 +37,8 @@ pub(super) fn register(reg: &mut MethodRegistry) {
                 if let Some(key) = ctx.params.get("sessionKey").and_then(|key| key.as_str()) {
                     params["sessionKey"] = key.into();
                 }
-                {
-                    let registry = ctx.state.client_registry.read().await;
-                    let client = registry.clients.get(&ctx.client_conn_id);
-                    if let Some(timezone) = client.and_then(|c| c.timezone.as_deref()) {
-                        params["_timezone"] = timezone.into();
-                    }
+                if let Some(timezone) = timezone(&ctx).await {
+                    params["_timezone"] = timezone.into();
                 }
                 ctx.state
                     .chat()
@@ -49,6 +48,44 @@ pub(super) fn register(reg: &mut MethodRegistry) {
             })
         }),
     );
+
+    // Names an offer the server made: the text to save never comes from the client.
+    reg.register(
+        "family.remember",
+        Box::new(|ctx| {
+            Box::pin(async move {
+                let text = |name: &str| ctx.params.get(name).and_then(|value| value.as_str());
+                let (Some(session_key), Some(run_id)) = (text("sessionKey"), text("runId")) else {
+                    return Err(ErrorShape::new(
+                        error_codes::INVALID_REQUEST,
+                        "missing sessionKey or runId",
+                    ));
+                };
+                let mut params = serde_json::json!({
+                    "_conn_id": ctx.client_conn_id,
+                    "sessionKey": session_key,
+                    "runId": run_id,
+                });
+                if let Some(timezone) = timezone(&ctx).await {
+                    params["_timezone"] = timezone.into();
+                }
+                ctx.state
+                    .chat()
+                    .remember(params)
+                    .await
+                    .map_err(ErrorShape::from)
+            })
+        }),
+    );
+}
+
+/// The caller's time zone, as its page gave it.
+async fn timezone(ctx: &MethodContext) -> Option<String> {
+    let registry = ctx.state.client_registry.read().await;
+    registry
+        .clients
+        .get(&ctx.client_conn_id)
+        .and_then(|client| client.timezone.clone())
 }
 
 /// The models URL of the second `[[family.providers]]` entry, http(s) only.

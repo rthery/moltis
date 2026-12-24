@@ -1273,12 +1273,8 @@ pub(crate) fn install_agent_scoped_memory_tools(
             agent_id_owned.clone(),
         )));
     }
-    if had_save && memory_write_mode_allows_save(write_mode) {
-        registry.register(Box::new(AgentScopedMemorySaveTool::new(
-            Arc::clone(manager),
-            agent_id_owned.clone(),
-            write_mode,
-        )));
+    if had_save && let Some(save) = memory_save_tool(manager, agent_id, style, write_mode) {
+        registry.register(save);
     }
     if had_delete && memory_write_mode_allows_save(write_mode) {
         registry.register(Box::new(AgentScopedMemoryDeleteTool::new(
@@ -1295,6 +1291,22 @@ pub(crate) fn install_agent_scoped_memory_tools(
             write_mode,
         )));
     }
+}
+
+/// `memory_save` for one agent, `None` when its settings do not let it write.
+pub(crate) fn memory_save_tool(
+    manager: &moltis_memory::runtime::DynMemoryRuntime,
+    agent_id: &str,
+    style: MemoryStyle,
+    write_mode: AgentMemoryWriteMode,
+) -> Option<Box<dyn AgentTool>> {
+    (memory_style_allows_tools(style) && memory_write_mode_allows_save(write_mode)).then(|| {
+        Box::new(AgentScopedMemorySaveTool::new(
+            Arc::clone(manager),
+            agent_id.to_string(),
+            write_mode,
+        )) as Box<dyn AgentTool>
+    })
 }
 
 /// Resolve the effective tool mode for a provider.

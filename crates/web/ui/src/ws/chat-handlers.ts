@@ -12,6 +12,7 @@ import {
 } from "../chat-ui";
 import { highlightCodeBlocks } from "../code-highlight";
 import { familyAsleepError } from "../family";
+import { familyRememberOffer } from "../family-remember";
 import { localizeStructuredError, renderAudioPlayer, renderMarkdown } from "../helpers";
 import { t } from "../i18n";
 import { maybeRefreshFullContext, renderCompactCard } from "../pages/ChatPage";
@@ -399,6 +400,11 @@ function handleChatFinal(p: ChatPayload, isActive: boolean, isChatPage: boolean,
 	// Syntax-highlight any code blocks in the completed message.
 	if (S.chatMsgBox?.lastElementChild) {
 		highlightCodeBlocks(S.chatMsgBox.lastElementChild as HTMLElement);
+	}
+	const offer = familyRememberOffer(p.rememberOffer, p.sessionKey || eventSession, p.runId);
+	if (offer) {
+		S.chatMsgBox?.appendChild(offer);
+		smartScrollToBottom();
 	}
 	// Move the next queued message from the tray AFTER the response is
 	// fully rendered. This ensures correct ordering: user-msg -> response ->

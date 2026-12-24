@@ -267,3 +267,60 @@ fn an_offer_to_note_is_no_claim() {
     );
     assert_eq!(claim("C'est noté. Autre chose ?"), Some(true));
 }
+
+fn offer_after(message: &str, tool: Option<(&str, bool)>, memory: &str) -> Option<String> {
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::default(),
+        fails: false,
+    }));
+    let (check, on_event) = SaveCheck::watch(&UserContent::Text(message.into()), Box::new(|_| {}));
+    if let Some((name, success)) = tool {
+        on_event(RunnerEvent::ToolCallEnd {
+            id: "1".into(),
+            name: name.into(),
+            success,
+            error: None,
+            result: None,
+        });
+    }
+    check.offer(&tools, &serde_json::json!({}), memory)
+}
+
+#[test]
+fn a_fact_nothing_recorded_is_offered() {
+    let fact = "Tom a son brevet blanc le 14 janvier";
+    for tool in [
+        None,
+        Some(("mcp__diarium__events_list", true)),
+        Some((SAVE_TOOL, false)),
+    ] {
+        assert_eq!(offer_after(fact, tool, "").as_deref(), Some(fact));
+    }
+    for tool in [SAVE_TOOL, "mcp__diarium__events_create"] {
+        assert_eq!(offer_after(fact, Some((tool, true)), ""), None);
+    }
+    assert_eq!(offer_after(fact, None, &format!("- {fact}")), None);
+    assert_eq!(offer_after(&format!("Retiens que {fact}"), None, ""), None);
+    assert_eq!(offer_after("Bonjour !", None, ""), None);
+}
+
+#[test]
+fn a_private_chat_or_one_without_the_tool_offers_nothing() {
+    let (check, _) = SaveCheck::watch(
+        &UserContent::Text("Je suis allergique aux noix.".into()),
+        Box::new(|_| {}),
+    );
+    let context = serde_json::json!({});
+    assert_eq!(check.offer(&ToolRegistry::new(), &context, ""), None);
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::default(),
+        fails: false,
+    }));
+    assert!(check.offer(&tools, &context, "").is_some());
+    let key = "session:offer-private";
+    moltis_common::private_chat::open(key);
+    let context = serde_json::json!({ "_session_key": key });
+    assert_eq!(check.offer(&tools, &context, ""), None);
+}

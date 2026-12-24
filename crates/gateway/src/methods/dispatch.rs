@@ -286,6 +286,7 @@ const WRITE_METHODS: &[&str] = &[
     "memory.config.update",
     "memory.delete",
     "memory.restore",
+    "family.remember",
     "user.preferences.update",
     "location.result",
     "openclaw.import",
@@ -998,6 +999,21 @@ mod tests {
     }
 
     #[test]
+    fn family_remember_is_for_a_signed_in_writer_only() {
+        let method = "family.remember";
+        for allowed in ["operator.write", "operator.admin"] {
+            assert!(authorize_method(method, "operator", &scopes(&[allowed])).is_none());
+        }
+        for (role, held) in [
+            ("operator", vec![]),
+            ("operator", vec!["operator.read"]),
+            ("node", vec!["operator.write"]),
+        ] {
+            assert!(authorize_method(method, role, &scopes(&held)).is_some());
+        }
+    }
+
+    #[test]
     fn unknown_method_returns_unknown_code() {
         use crate::{
             auth::{AuthMode, ResolvedAuth},
@@ -1211,6 +1227,7 @@ mod tests {
             "user.preferences.update",
             "family.helper.status",
             "family.today",
+            "family.remember",
             "sessions.clear_all",
             "exec.approval.request",
             "exec.approval.resolve",

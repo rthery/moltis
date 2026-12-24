@@ -17,6 +17,7 @@ mod memory_tools;
 mod message;
 mod message_lifecycle;
 mod models;
+mod offer;
 pub mod params;
 mod prompt;
 mod run_with_tools;

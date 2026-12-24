@@ -1288,6 +1288,16 @@ pub(crate) async fn run_with_tools(
             )
             .await;
     }
+    let remember_offer = moltis_auth::front_door::enabled()
+        .then(|| {
+            let memory = runtime_context.and_then(|context| context.host.about_user.as_deref());
+            save_check.offer(
+                &filtered_registry,
+                &tool_context,
+                memory.unwrap_or_default(),
+            )
+        })
+        .flatten();
 
     // Ensure all runner events (including deltas) are broadcast in order before
     // emitting terminal final/error frames.
@@ -1422,7 +1432,10 @@ pub(crate) async fn run_with_tools(
                 client_seq,
             );
             #[allow(clippy::unwrap_used)] // serializing known-valid struct
-            let payload_val = serde_json::to_value(&final_payload).unwrap();
+            let mut payload_val = serde_json::to_value(&final_payload).unwrap();
+            if let Some(fact) = remember_offer.filter(|_| !is_silent) {
+                payload_val[crate::offer::FIELD] = fact.into();
+            }
 
             // From this point abort must lose: Done or a fallback reply can be
             // accepted by a channel immediately and cannot be rolled back.

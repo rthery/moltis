@@ -1,0 +1,649 @@
+//! Offers to remember a lasting fact the user mentions in passing: an exam date, an allergy, a
+//! taste (PEN-683). A rule on the message, no model call: in the same turn a 4B model either
+//! forgets to offer or says that it has saved. Nothing is kept unless the user taps the offer.
+
+use {
+    moltis_sessions::{Result, state_store::SessionStateStore},
+    serde_json::Value,
+    tracing::warn,
+};
+
+/// Field of the final `chat` event that carries the offer.
+pub(crate) const FIELD: &str = "rememberOffer";
+/// Where a chat's offers wait for a tap, each under its run id.
+const NAMESPACE: &str = "remember_offer";
+/// Offers a chat keeps waiting.
+const MAX_WAITING: usize = 20;
+
+/// In a sentence longer than this, the fact is not the point.
+const MAX_WORDS: usize = 30;
+const MAX_CHARS: usize = 240;
+
+/// Never offered: memory is a plain file.
+const SECRETS: &[&str] = &[
+    "mot de passe",
+    "password",
+    "passcode",
+    "code pin",
+    "digicode",
+    "iban",
+    "carte bancaire",
+    "credit card",
+    "numéro de sécu",
+    "wi-fi",
+];
+const SECRET_WORDS: &[&str] = &["code", "codes", "mdp", "wifi", "pin"];
+/// Asked, supposed, or about her or her answer.
+const NOT_TOLD: &[&str] = &[
+    "peux-tu",
+    "tu peux",
+    "pourrais-tu",
+    "tu pourrais",
+    "est-ce que",
+    "est ce que",
+    "il faut que tu",
+    "je veux que tu",
+    "dis-moi",
+    "can you",
+    "could you",
+    "would you",
+    "will you",
+    "i want you to",
+    "peut-être",
+    "peut être",
+    "maybe",
+    "perhaps",
+    "j'ai l'impression",
+    "on dirait",
+    "imagine",
+    "comme si",
+    "as if",
+    "blague",
+    "joke",
+];
+/// A sentence that starts with one asks for something or supposes it.
+const ASKING: &[&str] = &[
+    "ajoute", "ajouter", "mets", "met", "note", "crée", "cree", "envoie", "écris", "ecris",
+    "rappelle", "cherche", "trouve", "retrouve", "montre", "donne", "propose", "dis", "lis",
+    "ouvre", "supprime", "annule", "déplace", "décale", "prépare", "regarde", "explique",
+    "raconte", "fais", "inscris", "réserve", "reserve", "planifie", "si", "quand", "qui", "que",
+    "quoi", "quel", "quelle", "où", "comment", "pourquoi", "combien", "add", "put", "create",
+    "send", "write", "remind", "find", "show", "give", "tell", "look", "open", "delete", "cancel",
+    "move", "make", "suggest", "play", "read", "if", "when", "who", "what", "which", "where",
+    "how", "why", "is", "are", "does", "do", "did", "search", "book", "schedule", "please",
+];
+
+const HEALTH: &[&str] = &[
+    "allergique",
+    "allergiques",
+    "allergie",
+    "allergies",
+    "intolérant",
+    "intolérante",
+    "intolerant",
+    "intolerante",
+    "végétarien",
+    "végétarienne",
+    "vegetarien",
+    "vegetarienne",
+    "végétalien",
+    "végétalienne",
+    "végane",
+    "vegan",
+    "diabétique",
+    "diabetique",
+    "asthmatique",
+    "épileptique",
+    "cœliaque",
+    "coeliaque",
+    "enceinte",
+    "allergic",
+    "allergy",
+    "vegetarian",
+    "diabetic",
+    "asthmatic",
+    "epileptic",
+    "coeliac",
+    "celiac",
+    "pregnant",
+    "halal",
+    "casher",
+    "kosher",
+    "daltonien",
+    "daltonienne",
+    "dyslexique",
+    "dyslexic",
+    "colorblind",
+];
+/// Said with whose they are: "l'asthme du petit", "Noah's epilepsy", "my asthma".
+const CONDITIONS: &[&str] = &[
+    "asthme",
+    "asthma",
+    "épilepsie",
+    "epilepsie",
+    "epilepsy",
+    "diabète",
+    "diabete",
+    "diabetes",
+    "migraines",
+    "dyslexie",
+    "dyslexia",
+    "arthrose",
+    "arthritis",
+];
+/// Worth remembering with a date.
+const EVENTS: &[&str] = &[
+    "examen",
+    "examens",
+    "exam",
+    "exams",
+    "partiel",
+    "partiels",
+    "brevet",
+    "bac",
+    "concours",
+    "permis",
+    "oral",
+    "soutenance",
+    "audition",
+    "spectacle",
+    "tournoi",
+    "compétition",
+    "competition",
+    "marathon",
+    "opération",
+    "operation",
+    "opéré",
+    "opérée",
+    "opere",
+    "operee",
+    "opérer",
+    "opère",
+    "surgery",
+    "accouchement",
+    "terme",
+    "mariage",
+    "marie",
+    "marient",
+    "wedding",
+    "married",
+    "déménage",
+    "déménagent",
+    "déménageons",
+    "demenage",
+    "moving",
+    "rentrée",
+    "commence",
+    "commencent",
+    "starts",
+    "recital",
+    "tournament",
+    "audition",
+    "due",
+    "retraite",
+    "retires",
+    "retirement",
+    "finals",
+    "gala",
+];
+const BIRTHDAYS: &[&str] = &["anniversaire", "anniv", "birthday", "né", "née", "born"];
+const MONTHS: &[&str] = &[
+    "janvier",
+    "février",
+    "fevrier",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "aout",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+    "decembre",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "jan",
+    "feb",
+    "aug",
+    "sept",
+    "oct",
+    "nov",
+    "dec",
+];
+const DAYS: &[&str] = &[
+    "lundi",
+    "lundis",
+    "mardi",
+    "mardis",
+    "mercredi",
+    "mercredis",
+    "jeudi",
+    "jeudis",
+    "vendredi",
+    "vendredis",
+    "samedi",
+    "samedis",
+    "dimanche",
+    "dimanches",
+    "monday",
+    "mondays",
+    "tuesday",
+    "tuesdays",
+    "wednesday",
+    "wednesdays",
+    "thursday",
+    "thursdays",
+    "friday",
+    "fridays",
+    "saturday",
+    "saturdays",
+    "sunday",
+    "sundays",
+];
+/// Third or first person of a taste, and what may stand between it and its object.
+const TASTES: &[&str] = &[
+    "aime",
+    "aiment",
+    "adore",
+    "adorent",
+    "déteste",
+    "détestent",
+    "deteste",
+    "detestent",
+    "préfère",
+    "préfèrent",
+    "prefere",
+    "preferent",
+    "supporte",
+    "supportent",
+    "mange",
+    "mangent",
+    "love",
+    "loves",
+    "hate",
+    "hates",
+    "prefer",
+    "prefers",
+    "like",
+    "likes",
+    "stand",
+    "eat",
+    "eats",
+];
+/// These say a taste only when denied: "ne mange pas de viande", "can't stand".
+const DENIED_TASTES: &[&str] = &[
+    "supporte",
+    "supportent",
+    "mange",
+    "mangent",
+    "like",
+    "likes",
+    "stand",
+    "eat",
+    "eats",
+];
+const DENIALS: &[&str] = &[
+    "pas", "plus", "jamais", "aucun", "aucune", "t", "never", "not", "cannot",
+];
+const FILLERS: &[&str] = &[
+    "pas",
+    "plus",
+    "jamais",
+    "du",
+    "tout",
+    "vraiment",
+    "trop",
+    "beaucoup",
+    "bien",
+    "que",
+    "mieux",
+    "really",
+    "absolutely",
+    "to",
+    "eating",
+    "any",
+    "manger",
+    "faire",
+    "jouer",
+    "trop",
+];
+const ARTICLES: &[&str] = &["le", "la", "les", "l", "de", "d", "des", "au", "aux", "à"];
+/// An object that points at what is on screen or was just said.
+const POINTING: &[&str] = &[
+    "ce",
+    "cet",
+    "cette",
+    "ces",
+    "ça",
+    "ca",
+    "cela",
+    "celui",
+    "celle",
+    "ceux",
+    "celles",
+    "ton",
+    "ta",
+    "tes",
+    "te",
+    "vous",
+    "toi",
+    "autre",
+    "autres",
+    "premier",
+    "première",
+    "premiere",
+    "deuxième",
+    "deuxieme",
+    "second",
+    "seconde",
+    "dernier",
+    "dernière",
+    "derniere",
+    "idée",
+    "idee",
+    "recette",
+    "photo",
+    "photos",
+    "réponse",
+    "version",
+    "façon",
+    "quand",
+    "comment",
+    "film",
+    "fin",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "them",
+    "you",
+    "your",
+    "the",
+    "how",
+    "when",
+    "what",
+    "one",
+    "first",
+    "last",
+    "other",
+    "idea",
+    "him",
+    "her",
+    "me",
+    "us",
+    "so",
+    "much",
+    "a",
+    "an",
+    "today",
+    "tonight",
+    "aujourd",
+    "soir",
+    "midi",
+    "monde",
+];
+
+/// Lowercase with plain apostrophes, for matching only.
+fn plain(text: &str) -> String {
+    text.to_lowercase().replace(['’', 'ʼ'], "'")
+}
+
+fn words(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// The sentence of `message` that states a lasting fact, as the user wrote it.
+pub(crate) fn lasting_fact(message: &str) -> Option<String> {
+    message
+        .split_inclusive(['.', '!', '?', '\n', ';'])
+        .filter(|sentence| !sentence.trim_end().ends_with('?'))
+        .map(|sentence| sentence.trim().trim_end_matches(['.', '!', ';']).trim())
+        .find(|sentence| states_a_fact(sentence))
+        .map(|sentence| sentence.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+fn states_a_fact(sentence: &str) -> bool {
+    if sentence.chars().count() > MAX_CHARS {
+        return false;
+    }
+    let low = plain(sentence);
+    let words = words(&low);
+    if words.len() < 3
+        || words.len() > MAX_WORDS
+        || ASKING.contains(&words[0])
+        || SECRETS.iter().chain(NOT_TOLD).any(|p| low.contains(p))
+        || words.iter().any(|w| SECRET_WORDS.contains(w))
+    {
+        return false;
+    }
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    health(&words)
+        || (has(EVENTS) && dated(&words))
+        || (has(BIRTHDAYS) && dated(&words))
+        || named(&low)
+        || every_week(&words)
+        || [
+            "refuse de manger",
+            "refuse toujours de manger",
+            "refuses to eat",
+        ]
+        .iter()
+        .any(|p| low.contains(p))
+        || words.iter().enumerate().any(|(at, _)| taste(&words, at))
+}
+
+/// "Allergique" with someone it is said of: "je suis", "Tom est", "she's".
+fn health(words: &[&str]) -> bool {
+    const SAID_OF: &[&str] = &[
+        "suis", "est", "sont", "am", "m", "is", "are", "s", "re", "ai", "a", "ont", "have", "has",
+        "devenu", "devenue", "became", "been", "mange", "mangent", "eats", "fait",
+    ];
+    const WHOSE: &[&str] = &[
+        "mon", "ma", "mes", "son", "sa", "ses", "my", "his", "her", "s",
+    ];
+    words.iter().enumerate().any(|(at, word)| {
+        HEALTH.contains(word)
+            && words[at.saturating_sub(4)..at]
+                .iter()
+                .any(|w| SAID_OF.contains(w))
+            || CONDITIONS.contains(word)
+                && (at > 0 && WHOSE.contains(&words[at - 1])
+                    || words.get(at + 1).is_some_and(|w| ["de", "du"].contains(w)))
+    })
+}
+
+/// A day and its month, a month alone after "en" or "in", or "14/01".
+fn dated(words: &[&str]) -> bool {
+    let day = |word: Option<&&str>| {
+        word.is_some_and(|w| {
+            let digits = w.trim_end_matches(|c: char| c.is_alphabetic());
+            digits.parse::<u32>().is_ok_and(|n| (1..=31).contains(&n))
+        })
+    };
+    words.iter().enumerate().any(|(at, word)| {
+        let before = at.checked_sub(1).and_then(|at| words.get(at));
+        MONTHS.contains(word)
+            && (day(before)
+                || day(words.get(at + 1))
+                || before
+                    .is_some_and(|w| ["en", "in", "de", "of", "début", "fin", "mi"].contains(w)))
+    }) || words
+        .windows(3)
+        .any(|w| w[0] == "le" && day(Some(&w[1])) && w[2].parse::<u32>().is_ok_and(|m| m <= 12))
+}
+
+/// "Mon chat s'appelle Moka", "his teacher is called", "ma couleur préférée est le vert".
+fn named(low: &str) -> bool {
+    [
+        " s'appelle ",
+        " s'appellent ",
+        " is called ",
+        " is named ",
+        "'s name is ",
+        " name is ",
+    ]
+    .iter()
+    .any(|p| low.contains(p))
+        || (["préféré", "favori", "favourite", "favorite"]
+            .iter()
+            .any(|p| low.contains(p))
+            && [" est ", " c'est ", " sont ", " is ", " are "]
+                .iter()
+                .any(|p| low.contains(p)))
+        || [
+            " fait du ",
+            " porte du ",
+            " chausse du ",
+            " taille ",
+            " pointure ",
+            " size ",
+        ]
+        .iter()
+        .any(|p| low.contains(p) && low.chars().any(|c| c.is_ascii_digit()))
+}
+
+/// "Tous les mardis", "every Tuesday", "on Tuesdays".
+fn every_week(words: &[&str]) -> bool {
+    words.iter().enumerate().any(|(at, word)| {
+        let before = |n: usize| at.checked_sub(n).and_then(|at| words.get(at)).copied();
+        DAYS.contains(word)
+            && (before(1).is_some_and(|w| ["chaque", "every"].contains(&w))
+                || (before(1) == Some("les")
+                    && word.ends_with('s')
+                    && before(2).is_some_and(|w| !TASTES.contains(&w)))
+                || (before(1) == Some("on") && word.ends_with("days")))
+    })
+}
+
+/// The verb at `at` states a taste: someone else than "tu" does it, and its object is a kind of
+/// thing, not what is on screen.
+fn taste(words: &[&str], at: usize) -> bool {
+    if !TASTES.contains(&words[at]) || at == 0 {
+        return false;
+    }
+    let english = words[at].starts_with(['l', 'h'])
+        || ["prefer", "prefers", "stand", "eat", "eats"].contains(&words[at]);
+    // "I'd love", "would hate".
+    if ["d", "would", "tu", "you", "to", "me", "te"].contains(&words[at - 1]) {
+        return false;
+    }
+    let denied = if english {
+        DENIALS.contains(&words[at - 1])
+    } else {
+        words.get(at + 1).is_some_and(|w| DENIALS.contains(w))
+    };
+    if DENIED_TASTES.contains(&words[at]) && !denied {
+        return false;
+    }
+    let mut object = words[at + 1..].iter().skip_while(|w| FILLERS.contains(w));
+    let Some(first) = object.next() else {
+        return false;
+    };
+    if POINTING.contains(first) {
+        return false;
+    }
+    if !ARTICLES.contains(first) {
+        return english;
+    }
+    object
+        .next()
+        .is_some_and(|w| !POINTING.contains(w) && !DAYS.contains(w))
+}
+
+/// Keeps the offer of `payload` for a later tap, or takes it out when it cannot be kept.
+pub(crate) async fn keep(
+    payload: &mut Value,
+    store: Option<&SessionStateStore>,
+    session_key: &str,
+    run_id: &str,
+) {
+    let Some(fact) = payload.get(FIELD).and_then(Value::as_str) else {
+        return;
+    };
+    let kept = match store {
+        Some(store) => store_offer(store, session_key, run_id, fact).await,
+        None => Ok(()),
+    };
+    if let Err(error) = &kept {
+        warn!(%error, "an offer to remember was not kept");
+    }
+    if (store.is_none() || kept.is_err())
+        && let Some(payload) = payload.as_object_mut()
+    {
+        payload.remove(FIELD);
+    }
+}
+
+async fn store_offer(
+    store: &SessionStateStore,
+    session_key: &str,
+    run_id: &str,
+    fact: &str,
+) -> Result<()> {
+    let mut waiting = store.list(session_key, NAMESPACE).await?;
+    if waiting.len() >= MAX_WAITING {
+        waiting.sort_by_key(|entry| entry.updated_at);
+        for old in &waiting[..=waiting.len() - MAX_WAITING] {
+            store.delete(session_key, NAMESPACE, &old.key).await?;
+        }
+    }
+    store.set(session_key, NAMESPACE, run_id, fact).await
+}
+
+/// Takes the fact offered with a reply. Only the first of two taps gets it.
+pub(crate) async fn take(
+    store: &SessionStateStore,
+    session_key: &str,
+    run_id: &str,
+) -> Result<Option<String>> {
+    let fact = store.get(session_key, NAMESPACE, run_id).await?;
+    let taken = store.delete(session_key, NAMESPACE, run_id).await?;
+    Ok(fact.filter(|_| taken))
+}
+
+/// Puts back a fact that could not be saved, so that the user can tap again.
+pub(crate) async fn put_back(
+    store: &SessionStateStore,
+    session_key: &str,
+    run_id: &str,
+    fact: &str,
+) {
+    if let Err(error) = store.set(session_key, NAMESPACE, run_id, fact).await {
+        warn!(%error, "an offer to remember was lost");
+    }
+}
+
+/// Whether `memory` already says it: every telling word is on one of its lines.
+pub(crate) fn known(fact: &str, memory: &str) -> bool {
+    let fact = plain(fact);
+    let telling: Vec<&str> = words(&fact)
+        .into_iter()
+        .filter(|w| w.chars().count() > 3 || w.parse::<u32>().is_ok())
+        .collect();
+    !telling.is_empty()
+        && memory.lines().any(|line| {
+            let line = plain(line);
+            let line = words(&line);
+            telling.iter().all(|w| line.contains(w))
+        })
+}
+
+#[cfg(test)]
+#[path = "offer_tests.rs"]
+mod tests;
