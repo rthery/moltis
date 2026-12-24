@@ -126,7 +126,7 @@ test.describe("Family voice conversation", () => {
 		expect(said.join(" ")).not.toMatch(/https?:|\*|`|rm -rf/);
 		const turn = server.log.chats.find((chat) => chat.user.includes(FIRST));
 		expect(turn.user).toContain("talking with you out loud");
-		expect(turn.user).toContain("The user just spoke French. Reply in French.");
+		expect(turn.user).toContain("(Reply in French");
 		// Opening the page had the model read this same prompt already.
 		const [warm] = warmUps(server);
 		expect(turn.user.startsWith(warmed(warm))).toBe(true);

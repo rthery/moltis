@@ -187,7 +187,7 @@ const defaultProjectIgnore = [
 	/openai-live\.spec/,
 	/ollama-qwen-live\.spec/,
 	/oauth\.spec/,
-	/family-(?:mode|voice|photos|private|session|provider|today)\.spec/,
+	/family-(?:mode|voice|photos|private|session|provider|today|remember)\.spec/,
 	/remote-sandbox-live\.spec/,
 ];
 const defaultProjects = (() => {
@@ -267,7 +267,7 @@ const projects = defaultProjects.concat(
 		includeProject("family")
 			? {
 					name: "family",
-					testMatch: /family-(mode|photos|private|session|provider|today)\.spec/,
+					testMatch: /family-(mode|photos|private|session|provider|today|remember)\.spec/,
 					fullyParallel: familyWorkers > 1,
 					metadata: {
 						helperPort: familyGateway.helperPort,
