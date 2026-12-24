@@ -1293,11 +1293,10 @@ pub(crate) async fn run_with_tools(
     }
     let remember_offer = moltis_auth::front_door::enabled()
         .then(|| {
-            let memory = runtime_context.and_then(|context| context.host.about_user.as_deref());
             save_check.offer(
                 &filtered_registry,
                 &tool_context,
-                memory.unwrap_or_default(),
+                effective_memory_text.unwrap_or_default(),
             )
         })
         .flatten();
