@@ -43,6 +43,8 @@ const NAMESPACE: &str = "__home_brief";
 const KEY: &str = "today";
 
 /// A message of nothing but these is a greeting, when one of the first ten is there.
+/// "Ça va ?" and "how are you?" are left out: they ask about her, and she then repeats the
+/// events of her first answer through the small talk.
 const GREETING: &[&str] = &[
     "bonjour",
     "bonsoir",
@@ -62,20 +64,7 @@ const GREETING: &[&str] = &[
     "tous",
     "ma",
     "belle",
-    "comment",
-    "ça",
-    "ca",
-    "va",
-    "vas",
-    "tu",
-    "bien",
-    "how",
-    "are",
-    "you",
     "there",
-    "is",
-    "it",
-    "going",
     "today",
     "aujourd",
     "hui",
