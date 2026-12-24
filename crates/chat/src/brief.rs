@@ -37,6 +37,8 @@ const EVENING: u32 = 18;
 /// No hour here: the model takes "read at 08:10" for an appointment.
 const HEAD: &str = "Today and tomorrow at home. When the user greets you, asks what is new or what they forget today, answer from it in one or two sentences, and do not ask how you can help. To a plain hello, give only the one thing that matters most. Then leave it out unless they ask:\n";
 const ELSEWHERE: &str = "- any other day or event is not here: look it up with the calendar tools before you say anything about it\n";
+/// Instead of [`ELSEWHERE`] when the calendar was not read: she makes lessons and appointments up.
+const UNSEEN: &str = "- the calendar cannot be seen: you know nothing of what anyone does or has planned today or any other day, so never tell it, and never say that nothing is planned. Asked what is new or what they forget, give the weather, then say that you cannot see the calendar\n";
 const MAX_TITLE: usize = 60;
 
 const NAMESPACE: &str = "__home_brief";
@@ -258,7 +260,9 @@ async fn ask_all(
 /// The text, empty when there is nothing to say.
 fn say(answers: &Answers, now: DateTime<chrono_tz::Tz>) -> String {
     let mut text = String::new();
-    if let Some(events) = answers.events.as_ref().and_then(|e| e["events"].as_array()) {
+    let events = answers.events.as_ref().and_then(|e| e["events"].as_array());
+    let seen = events.is_some();
+    if let Some(events) = events {
         say_events(&mut text, events, now);
     }
     for (name, sky) in [("today", &answers.sky), ("tomorrow", &answers.next_sky)] {
@@ -272,7 +276,11 @@ fn say(answers: &Answers, now: DateTime<chrono_tz::Tz>) -> String {
         }
     }
     if !text.is_empty() {
-        text.push_str(ELSEWHERE);
+        text.push_str(if seen {
+            ELSEWHERE
+        } else {
+            UNSEEN
+        });
         text.insert_str(0, HEAD);
     }
     text

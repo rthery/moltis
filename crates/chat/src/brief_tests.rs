@@ -118,6 +118,21 @@ async fn leaves_out_what_does_not_answer_and_asks_again_soon() {
 }
 
 #[tokio::test]
+async fn says_that_the_calendar_was_not_read() {
+    for there in [&[(WEATHER, Some(weather()))][..], &[
+        (WEATHER, Some(weather())),
+        (EVENTS, None),
+    ]] {
+        let (tools, _) = home(there);
+        let (text, _) = read("chat", &tools, at("2026-12-21T13:05:00Z"))
+            .await
+            .unwrap();
+        assert!(text.contains("- weather in Lyon today") && text.ends_with(UNSEEN));
+        assert!(!text.contains(ELSEWHERE));
+    }
+}
+
+#[tokio::test]
 async fn chats_share_one_read_until_the_day_or_the_tools_change() {
     let brief = HomeBrief::default();
     let (tools, calls) = home(&[(EVENTS, Some(events()))]);
