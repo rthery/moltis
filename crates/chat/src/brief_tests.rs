@@ -80,7 +80,7 @@ async fn says_the_days_and_the_weather() {
     assert!(complete);
     assert_eq!(
         text,
-        "Today and tomorrow at home. When the user greets you, asks what is new or what they forget today, answer from it in one or two sentences, and do not ask how you can help:\n\
+        "Today and tomorrow at home. When the user greets you, asks what is new or what they forget today, answer from it in one or two sentences, and do not ask how you can help. To a plain hello, give only the one thing that matters most. Then leave it out unless they ask:\n\
          - today: 17:00 Piscine, Rue Haute\n\
          - tomorrow: nothing planned\n\
          - weather in Lyon today: rain, 3 to 8 °C, wet around 15:00\n\

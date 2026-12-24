@@ -31,7 +31,7 @@ const RETRY: Duration = Duration::from_secs(60);
 const MAX_EVENTS: usize = 8;
 const EVENING: u32 = 18;
 /// No hour here: the model takes "read at 08:10" for an appointment.
-const HEAD: &str = "Today and tomorrow at home. When the user greets you, asks what is new or what they forget today, answer from it in one or two sentences, and do not ask how you can help:\n";
+const HEAD: &str = "Today and tomorrow at home. When the user greets you, asks what is new or what they forget today, answer from it in one or two sentences, and do not ask how you can help. To a plain hello, give only the one thing that matters most. Then leave it out unless they ask:\n";
 const ELSEWHERE: &str = "- any other day or event is not here: look it up with the calendar tools before you say anything about it\n";
 const MAX_TITLE: usize = 60;
 
