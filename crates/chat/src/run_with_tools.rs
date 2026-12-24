@@ -1023,7 +1023,16 @@ pub(crate) async fn run_with_tools(
         .filter(|host| host.calendar.is_some())
         .and_then(|host| {
             let today = today_in(chrono::Utc::now(), host.timezone.as_deref());
-            crate::calendar::named_dates(user_text(user_content)?, today)
+            let text = user_text(user_content)?;
+            let not_read = || {
+                let read = history_raw.iter().any(|message| {
+                    message["tool_name"]
+                        .as_str()
+                        .is_some_and(|name| name.starts_with("mcp__diarium__events_"))
+                });
+                read.then(|| crate::calendar::day_not_read(text, today))?
+            };
+            crate::calendar::named_dates(text, today).or_else(not_read)
         });
 
     // Fold datetime into the user message content so the message array before

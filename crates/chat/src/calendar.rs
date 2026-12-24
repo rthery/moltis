@@ -12,6 +12,17 @@ const SEASONS: [(&str, (u32, u32), (u32, u32)); 4] = [
     ("winter", (12, 21), (3, 19)),
 ];
 
+/// French, English.
+const WEEKDAYS: [[&str; 2]; 7] = [
+    ["lundi", "monday"],
+    ["mardi", "tuesday"],
+    ["mercredi", "wednesday"],
+    ["jeudi", "thursday"],
+    ["vendredi", "friday"],
+    ["samedi", "saturday"],
+    ["dimanche", "sunday"],
+];
+
 /// Reaches the same weekday next week.
 const COMING_DAYS: usize = 7;
 
@@ -118,6 +129,49 @@ pub fn named_dates(message: &str, today: NaiveDate) -> Option<String> {
     (!named.is_empty()).then(|| named.join("\n"))
 }
 
+/// The coming weekday a follow-up asks about ("Et vendredi ?"), for a chat that already read
+/// the calendar: a 4B model then answers "nothing planned" from what it read for another day.
+/// Only there: with any other message the note sends it to the calendar for the weather.
+#[must_use]
+pub(crate) fn day_not_read(message: &str, today: NaiveDate) -> Option<String> {
+    let message = message.to_lowercase();
+    let words: Vec<&str> = message
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let follows = matches!(
+        words.as_slice(),
+        ["et" | "and", ..] | ["what" | "how", "about", ..]
+    );
+    let elsewhere = ["dernier", "passé", "last", "prochain", "next"];
+    if !follows || words.iter().any(|word| elsewhere.contains(word)) {
+        return None;
+    }
+    let (at, day) = words.iter().enumerate().find_map(|(at, word)| {
+        let day = WEEKDAYS.iter().position(|names| names.contains(word))?;
+        Some((at, i64::try_from(day).ok()?))
+    })?;
+    // "vendredi 8 janvier" is its own date.
+    if words
+        .get(at + 1)
+        .is_some_and(|word| word.parse::<u32>().is_ok())
+    {
+        return None;
+    }
+    let ahead = (day - i64::from(today.weekday().num_days_from_monday())).rem_euclid(7);
+    let date = today
+        + Duration::days(if ahead == 0 {
+            7
+        } else {
+            ahead
+        });
+    Some(format!(
+        "[{}: {} {date}. Not looked up yet: read the calendar for it before you say what is planned.]",
+        words[at],
+        date.format("%A")
+    ))
+}
+
 /// Tomorrow, the day after, next week and next month.
 fn named_days(message: &str, today: NaiveDate) -> Option<String> {
     let mut message = message.to_lowercase().replace('’', "'");
@@ -168,15 +222,6 @@ fn named_month_day(message: &str, today: NaiveDate) -> Option<String> {
         ["octobre", "octobre", "october"],
         ["novembre", "novembre", "november"],
         ["décembre", "decembre", "december"],
-    ];
-    const WEEKDAYS: [[&str; 2]; 7] = [
-        ["lundi", "monday"],
-        ["mardi", "tuesday"],
-        ["mercredi", "wednesday"],
-        ["jeudi", "thursday"],
-        ["vendredi", "friday"],
-        ["samedi", "saturday"],
-        ["dimanche", "sunday"],
     ];
     let month = |word: &str| -> Option<u32> {
         (1..)
@@ -472,6 +517,36 @@ mod tests {
         }
         assert_eq!(named("Bonjour"), None);
         assert_eq!(next_week(ymd(2026, 12, 27)).0, ymd(2026, 12, 28));
+    }
+
+    #[test]
+    fn a_follow_up_about_a_weekday_says_it_was_not_read() {
+        let asked = |message| day_not_read(message, ymd(2026, 12, 21));
+        for (message, day) in [
+            (
+                "Et vendredi, c'est chez qui déjà ?",
+                "[vendredi: Friday 2026-12-25. ",
+            ),
+            ("And on Wednesday?", "[wednesday: Wednesday 2026-12-23. "),
+            ("What about Monday?", "[monday: Monday 2026-12-28. "),
+            ("Et vendredi à 15h ?", "[vendredi: Friday 2026-12-25. "),
+        ] {
+            assert!(
+                asked(message).is_some_and(|note| note.starts_with(day)),
+                "{message}"
+            );
+        }
+        for message in [
+            "Il pleut samedi ?",
+            "Et lundi dernier, j'ai couru",
+            "And last Friday?",
+            "Et vendredi prochain ?",
+            "Et vendredi 8 janvier ?",
+            "Et demain ?",
+            "",
+        ] {
+            assert_eq!(asked(message), None, "{message}");
+        }
     }
 
     #[test]
