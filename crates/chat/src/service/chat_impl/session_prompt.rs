@@ -103,7 +103,7 @@ impl LiveChatService {
 
         if !mcp_disabled {
             // Read ahead for a chat that starts with a greeting. Not warmed: most do not.
-            self.add_home_brief(&mut runtime_context, &persona.config, session_key, false)
+            self.add_home_brief(&mut runtime_context, &persona.config, session_key, None)
                 .await;
             runtime_context.host.at_home = None;
         }
@@ -199,14 +199,14 @@ impl LiveChatService {
         })
     }
 
-    /// Tells the model what is going on at home, in the family's instances only. `keep` when
-    /// the chat's first message is being sent.
+    /// Tells the model what is going on at home, in the family's instances only. `opening` is
+    /// how the chat's first message starts it, `None` to read ahead.
     pub(super) async fn add_home_brief(
         &self,
         context: &mut PromptRuntimeContext,
         config: &moltis_config::MoltisConfig,
         session_key: &str,
-        keep: bool,
+        opening: Option<brief::Opening>,
     ) {
         let family = moltis_auth::front_door::enabled() && config.chat.compact_prompt;
         if !family || context.host.calendar.is_none() {
@@ -217,10 +217,11 @@ impl LiveChatService {
             .read()
             .await
             .clone_allowed_by(|name| brief::TOOLS.contains(&name));
-        let keep = keep && !moltis_common::private_chat::is_private(session_key);
+        let keep = opening.is_some() && !moltis_common::private_chat::is_private(session_key);
         context.host.at_home = self
             .home_brief
             .of(
+                opening.unwrap_or(brief::Opening::Hello),
                 session_key,
                 self.session_state_store.as_deref(),
                 keep,

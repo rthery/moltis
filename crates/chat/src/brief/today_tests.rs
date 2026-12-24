@@ -98,7 +98,9 @@ async fn shares_the_read_of_the_chat_and_only_counts_the_mail() {
     let brief = HomeBrief::default();
     let (tools, calls) = home(&[(EVENTS, Some(agenda())), (MAIL, Some(mail(2)))]);
     let now = at("2026-12-21T07:10:00Z");
-    brief.of("chat", None, false, &tools, now).await;
+    brief
+        .of(Opening::Hello, "chat", None, false, &tools, now)
+        .await;
     for _ in 0..3 {
         let today = brief.fields("chat", &tools, now).await;
         assert!(!serde_json::to_string(&today).unwrap().contains("Secret"));

@@ -20,7 +20,7 @@ use crate::{
     agent_loop::run_explicit_shell_command,
     brief,
     channels::deliver_channel_error,
-    dates::opening_text,
+    dates::{opening_text, user_text},
     message::{
         apply_message_received_rewrite, to_user_content, user_audio_path_from_params,
         user_documents_for_persistence, user_documents_from_params,
@@ -900,9 +900,19 @@ impl LiveChatService {
             .as_ref()
             .map(|directory| directory.display().to_string());
         apply_request_runtime_context(&mut runtime_context.host, &params);
-        if !mcp_disabled && opening_text(&history, &user_content).is_some_and(brief::wanted) {
-            self.add_home_brief(&mut runtime_context, &persona.config, &session_key, true)
-                .await;
+        if runtime_context.host.calendar.is_some() {
+            brief::leave_hello_out(&mut history, user_text(&user_content));
+        }
+        if !mcp_disabled
+            && let Some(opening) = opening_text(&history, &user_content).and_then(brief::opening)
+        {
+            self.add_home_brief(
+                &mut runtime_context,
+                &persona.config,
+                &session_key,
+                Some(opening),
+            )
+            .await;
         }
         info!(
             session = %session_key,

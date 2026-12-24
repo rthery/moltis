@@ -19,9 +19,10 @@ use {
     tracing::debug,
 };
 
+mod hello;
 mod today;
 
-pub(crate) use today::MAIL;
+pub(crate) use {hello::leave_hello_out, today::MAIL};
 
 const EVENTS: &str = "mcp__diarium__events_list";
 const WEATHER: &str = "mcp__online__weather";
@@ -35,7 +36,12 @@ const RETRY: Duration = Duration::from_secs(60);
 const MAX_EVENTS: usize = 8;
 const EVENING: u32 = 18;
 /// No hour here: the model takes "read at 08:10" for an appointment.
-const HEAD: &str = "Today and tomorrow at home. When the user greets you, asks what is new or what they forget today, answer from it in one or two sentences, and do not ask how you can help. To a plain hello, give only the one thing that matters most. Then leave it out unless they ask:\n";
+const HEAD: &str = "Today and tomorrow at home. ";
+const HELLO: &str = "The user greets you: answer from it in one or two sentences with the one thing that matters most, and do not ask how you can help. Then leave it out unless they ask:\n";
+const NEWS_ASKED: &str = "The user asks what is going on: name every event of today in one or two sentences, and do not ask how you can help. Then leave it out unless they ask:\n";
+/// Without it she guesses the weather in one first answer of fifteen.
+const NOT_READ: &str =
+    "You have read neither the weather nor the calendar yet: say nothing about them.\n";
 const ELSEWHERE: &str = "- any other day or event is not here: look it up with the calendar tools before you say anything about it\n";
 /// Instead of [`ELSEWHERE`] when the calendar was not read: she makes lessons and appointments up.
 const UNSEEN: &str = "- the calendar cannot be seen: you know nothing of what anyone does or has planned today or any other day, so never tell it, and never say that nothing is planned. Asked what is new or what they forget, give the weather, then say that you cannot see the calendar\n";
@@ -45,8 +51,6 @@ const NAMESPACE: &str = "__home_brief";
 const KEY: &str = "today";
 
 /// A message of nothing but these is a greeting, when one of the first ten is there.
-/// "Ça va ?" and "how are you?" are left out: they ask about her, and she then repeats the
-/// events of her first answer through the small talk.
 const GREETING: &[&str] = &[
     "bonjour",
     "bonsoir",
@@ -74,6 +78,11 @@ const GREETING: &[&str] = &[
     "and",
     "everyone",
 ];
+/// With these too, it asks about her. No brief then: she repeats its events through the small
+/// talk that follows.
+const HOW: &[&str] = &[
+    "comment", "ça", "ca", "va", "vas", "tu", "bien", "how", "are", "you", "is", "it", "going",
+];
 /// Ways to ask what is going on.
 const NEWS: &[&str] = &[
     "quoi de neuf",
@@ -96,24 +105,58 @@ const NEWS: &[&str] = &[
 ];
 const NEWS_WORDS: usize = 9;
 
-/// Whether the brief goes with a chat that starts with `text`: a greeting, or "what's new?".
-/// With any other request the model keeps to the days of the brief: it looks for the school
-/// meeting in this week only, or says that nothing is planned next week.
-pub(crate) fn wanted(text: &str) -> bool {
-    let text = text.to_lowercase().replace(['’', 'ʼ'], "'");
-    let mut words = 0;
-    let (mut greets, mut only_greets) = (false, true);
-    for word in text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-    {
-        words += 1;
-        match GREETING.iter().position(|w| *w == word) {
-            Some(at) => greets |= at < 10,
-            None => only_greets = false,
+/// How a chat starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Opening {
+    /// Nothing but a greeting.
+    Hello,
+    /// "Ça va ?", with or without a greeting.
+    HowAreYou,
+    News,
+}
+
+impl Opening {
+    const fn head(self) -> &'static str {
+        match self {
+            Self::News => NEWS_ASKED,
+            Self::Hello | Self::HowAreYou => HELLO,
         }
     }
-    (greets && only_greets) || (words <= NEWS_WORDS && NEWS.iter().any(|ask| text.contains(ask)))
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+}
+
+fn plain(text: &str) -> String {
+    text.to_lowercase().replace(['’', 'ʼ'], "'")
+}
+
+/// `None` for any other request: with the brief, the model keeps to its days. It looks for the
+/// school meeting in this week only, or says that nothing is planned next week.
+pub(crate) fn opening(text: &str) -> Option<Opening> {
+    let text = plain(text);
+    if asks_news(&text) {
+        return Some(Opening::News);
+    }
+    let (mut greets, mut how) = (false, false);
+    for word in words(&text) {
+        match GREETING.iter().position(|w| *w == word) {
+            Some(at) => greets |= at < 10,
+            None if HOW.contains(&word) => how = true,
+            None => return None,
+        }
+    }
+    match (greets, how) {
+        (true, false) => Some(Opening::Hello),
+        (_, true) => Some(Opening::HowAreYou),
+        (false, false) => None,
+    }
+}
+
+fn asks_news(text: &str) -> bool {
+    words(text).count() <= NEWS_WORDS && NEWS.iter().any(|ask| text.contains(ask))
 }
 
 /// A brief and the day it was made for.
@@ -163,12 +206,16 @@ impl HomeBrief {
     /// server only reuses what it reads again word for word. `keep` when a message is sent.
     pub(crate) async fn of(
         &self,
+        opening: Opening,
         session_key: &str,
         store: Option<&SessionStateStore>,
         keep: bool,
         tools: &ToolRegistry,
         now: DateTime<chrono_tz::Tz>,
     ) -> Option<String> {
+        if opening == Opening::HowAreYou {
+            return Some(NOT_READ.to_owned());
+        }
         let day = now.date_naive();
         if let Some(store) = store
             && let Ok(Some(raw)) = store.get(session_key, NAMESPACE, KEY).await
@@ -177,7 +224,11 @@ impl HomeBrief {
         {
             return brief.text;
         }
-        let brief = self.last(session_key, tools, now).await.brief;
+        let mut brief = self.last(session_key, tools, now).await.brief;
+        if let Some(text) = &mut brief.text {
+            text.insert_str(0, opening.head());
+            text.insert_str(0, HEAD);
+        }
         if keep
             && brief.text.is_some()
             && let Some(store) = store
@@ -281,7 +332,6 @@ fn say(answers: &Answers, now: DateTime<chrono_tz::Tz>) -> String {
         } else {
             UNSEEN
         });
-        text.insert_str(0, HEAD);
     }
     text
 }
