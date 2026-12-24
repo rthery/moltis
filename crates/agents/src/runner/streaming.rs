@@ -51,6 +51,12 @@ use super::{
 
 use crate::tool_loop_detector::ToolLoopDetector;
 
+/// Iterations past the last one when it said nothing, see [`AgentLoopLimits::answer_on_last`].
+const LAST_TRIES: usize = 2;
+
+const ANSWER_NOW_PROMPT: &str = "You have no tools left for this question. Answer the user now, \
+     in their language, with what you found, and say what you could not find.";
+
 /// Streaming variant of the agent loop.
 ///
 /// Unlike `run_agent_loop_with_context`, this function uses streaming to send
@@ -204,7 +210,7 @@ pub async fn run_agent_loop_streaming_with_limits(
 
     loop {
         iterations += 1;
-        if iterations > max_iterations {
+        if iterations > max_iterations + if limits.answer_on_last { LAST_TRIES } else { 0 } {
             warn!(
                 "streaming agent loop exceeded max iterations ({})",
                 max_iterations
@@ -219,7 +225,12 @@ pub async fn run_agent_loop_streaming_with_limits(
         // When the loop detector has escalated to stage 2, pass an empty tool
         // list for this single turn so the model is forced to respond in text
         // (issue #658).
-        let schemas_for_api = if native_tools && !strip_tools_next_iter {
+        let answer_now = limits.answer_on_last && iterations > 1 && iterations >= max_iterations;
+        if answer_now {
+            info!(iterations, "last iteration, without tools");
+            messages.push(ChatMessage::user(ANSWER_NOW_PROMPT));
+        }
+        let schemas_for_api = if native_tools && !strip_tools_next_iter && !answer_now {
             let schemas = if let Some(active) = active_tool_names.as_ref() {
                 tools.list_schemas_allowed_by(|name| active.contains(name))
             } else {
@@ -622,6 +633,20 @@ pub async fn run_agent_loop_streaming_with_limits(
             }
         }
 
+        // Without tools left, a call written as text is no answer: it is dropped, and what was
+        // said beside it is the answer.
+        if answer_now {
+            tool_calls.clear();
+            if looks_like_failed_tool_call(&Some(accumulated_text.clone())) {
+                accumulated_text.clear();
+            }
+            if accumulated_text.trim().is_empty()
+                && (iterations < max_iterations + LAST_TRIES || last_answer_text.is_empty())
+            {
+                continue;
+            }
+        }
+
         // One-shot retry for malformed tool calls in streaming mode.
         if tool_calls.is_empty()
             && looks_like_failed_tool_call(&Some(accumulated_text.clone()))
@@ -714,7 +739,8 @@ pub async fn run_agent_loop_streaming_with_limits(
             // and we haven't exhausted nudges, ask it to keep going. Suppress
             // the nudge when the model already produced a substantive final
             // answer — nudging in that case risks losing the answer (GH #628).
-            if !is_substantive_answer_text(&accumulated_text)
+            if !answer_now
+                && !is_substantive_answer_text(&accumulated_text)
                 && total_tool_calls > 0
                 && total_tool_calls >= auto_continue_min_tool_calls
                 && auto_continue_count < max_auto_continues

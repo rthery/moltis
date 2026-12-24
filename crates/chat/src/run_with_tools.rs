@@ -81,6 +81,10 @@ mod remember;
 #[cfg(feature = "push-notifications")]
 use crate::channel_push::send_chat_push_notification;
 
+/// Model rounds of one answer in the family's chats. Of 900 measured answers, the ones that
+/// ended by themselves took 9 at most; a 4B model past that repeats its searches.
+const FAMILY_ITERATIONS: usize = 12;
+
 struct AbortTask(JoinHandle<()>);
 
 impl AbortTask {
@@ -135,11 +139,17 @@ pub(crate) async fn run_with_tools(
         &[]
     };
     let runtime_limits = persona.config.agent_runtime_limits(agent_id);
+    let family = moltis_auth::front_door::enabled();
+    let max_iterations = if family {
+        runtime_limits.max_iterations.min(FAMILY_ITERATIONS)
+    } else {
+        runtime_limits.max_iterations
+    };
     info!(
         agent_id,
         timeout_secs = runtime_limits.timeout_secs,
         timeout_source = runtime_limits.timeout_source.as_str(),
-        max_iterations = runtime_limits.max_iterations,
+        max_iterations,
         max_iterations_source = runtime_limits.max_iterations_source.as_str(),
         "resolved agent runtime limits"
     );
@@ -1134,7 +1144,8 @@ pub(crate) async fn run_with_tools(
         sender_name.clone(),
         Some(steer_inbox.clone()),
         AgentLoopLimits {
-            max_iterations: Some(runtime_limits.max_iterations),
+            max_iterations: Some(max_iterations),
+            answer_on_last: family,
         },
     );
     let first_result =
@@ -1252,7 +1263,8 @@ pub(crate) async fn run_with_tools(
                         sender_name,
                         Some(steer_inbox.clone()),
                         AgentLoopLimits {
-                            max_iterations: Some(runtime_limits.max_iterations),
+                            max_iterations: Some(max_iterations),
+                            answer_on_last: family,
                         },
                     );
                     await_with_agent_timeout(

@@ -73,6 +73,9 @@ pub struct AgentRunResult {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AgentLoopLimits {
     pub max_iterations: Option<usize>,
+    /// The last iteration gets no tools, so the model answers with what it has instead of the
+    /// run failing. Streaming runs only.
+    pub answer_on_last: bool,
 }
 
 #[derive(Debug, Clone, Default)]
