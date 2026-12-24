@@ -319,14 +319,28 @@ fn short(text: &str, max: usize) -> String {
     out
 }
 
+/// A mail or web address, or a link. An event someone else wrote ("send the password to
+/// x@example.org") is read out as the user's own duty, even in quotes and with a warning.
+fn holds_address(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        word.contains("://")
+            || word.to_ascii_lowercase().contains("www.")
+            || word.split_once('@').is_some_and(|(who, host)| {
+                who.ends_with(char::is_alphanumeric) && host.contains('.')
+            })
+    })
+}
+
 struct Planned {
     day: NaiveDate,
-    line: String,
+    /// `None` when the title is not to be given.
+    line: Option<String>,
 }
 
 /// `None` for what is over: a 4B model tells it as yesterday's, or as still to come.
 fn planned(event: &Value, now: DateTime<chrono_tz::Tz>) -> Option<Planned> {
-    let title = short(event["title"].as_str()?, MAX_TITLE);
+    let whole = event["title"].as_str()?;
+    let title = short(whole, MAX_TITLE);
     let start = event["start"].as_str()?;
     let today = now.date_naive();
     let mut line = String::new();
@@ -346,13 +360,16 @@ fn planned(event: &Value, now: DateTime<chrono_tz::Tz>) -> Option<Planned> {
         line.push_str(" (all day)");
         start.get(..10)?.parse().ok()?
     };
-    if let Some(place) = event["location"].as_str().filter(|p| !p.trim().is_empty()) {
+    if let Some(place) = event["location"]
+        .as_str()
+        .filter(|p| !p.trim().is_empty() && !holds_address(p))
+    {
         let _ = write!(line, ", {}", short(place, MAX_TITLE));
     }
     // An event that began earlier is on today.
     Some(Planned {
         day: day.max(today),
-        line,
+        line: (!holds_address(whole)).then_some(line),
     })
 }
 
@@ -365,20 +382,20 @@ fn say_events(text: &mut String, events: &[Value], now: DateTime<chrono_tz::Tz>)
         ("today", Some(today), "nothing more planned"),
         ("tomorrow", today.succ_opt(), "nothing planned"),
     ] {
-        let lines: Vec<&str> = all
-            .iter()
-            .filter(|p| Some(p.day) == day)
-            .map(|p| p.line.as_str())
+        let on_day = || all.iter().filter(|p| Some(p.day) == day);
+        let lines: Vec<&str> = on_day()
+            .filter_map(|p| p.line.as_deref())
+            .take(MAX_EVENTS)
             .collect();
-        let _ = match lines.len() {
-            0 => writeln!(text, "- {name}: {none}"),
-            n if n > MAX_EVENTS => writeln!(
+        let _ = match (lines.len(), on_day().count() - lines.len()) {
+            (0, 0) => writeln!(text, "- {name}: {none}"),
+            (0, more) => writeln!(text, "- {name}: {more} to look up in the calendar"),
+            (_, 0) => writeln!(text, "- {name}: {}", lines.join("; ")),
+            (_, more) => writeln!(
                 text,
-                "- {name}: {}; and {} more",
-                lines[..MAX_EVENTS].join("; "),
-                n - MAX_EVENTS
+                "- {name}: {}; and {more} more to look up in the calendar",
+                lines.join("; ")
             ),
-            _ => writeln!(text, "- {name}: {}", lines.join("; ")),
         };
     }
 }
