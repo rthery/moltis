@@ -361,6 +361,11 @@ pub trait ChatService: Send + Sync {
         Err("chat not configured".into())
     }
 
+    /// What the family welcome screen shows of the day.
+    async fn today(&self, _params: Value) -> ServiceResult {
+        Err("chat not configured".into())
+    }
+
     async fn refresh_prompt_memory(&self, _params: Value) -> ServiceResult {
         Err("chat not configured".into())
     }

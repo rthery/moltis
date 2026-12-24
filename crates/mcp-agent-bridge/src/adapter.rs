@@ -115,6 +115,7 @@ impl McpToolAdapter {
         if !may_leak && runs_unasked(McpAgentTool::name(&self.0), self.0.is_read_only()) {
             return Ok(());
         }
+        refuse_unasked(params)?;
         let Some(gate) = CALL_GATE.get() else {
             return without_gate(may_leak || std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
         };
@@ -137,6 +138,17 @@ impl McpToolAdapter {
             ask: bridge.ask_rule(),
         }
     }
+}
+
+/// No card for a call the user did not ask for, such as the welcome screen's.
+fn refuse_unasked(params: &serde_json::Value) -> anyhow::Result<()> {
+    let unasked = params
+        .get(private_chat::UNASKED_KEY)
+        .and_then(serde_json::Value::as_bool);
+    if unasked == Some(true) {
+        anyhow::bail!("this tool needs the user's approval, and the user did not ask for it");
+    }
+    Ok(())
 }
 
 /// Whether the chat read private data, or reads it in this same turn.
@@ -303,6 +315,14 @@ mod tests {
     fn front_door_refuses_without_gate() {
         assert!(without_gate(true).is_err());
         assert!(without_gate(false).is_ok());
+    }
+
+    #[test]
+    fn a_call_nobody_asked_for_is_refused_instead_of_asked() {
+        let params = |unasked| serde_json::json!({ "_unasked": unasked });
+        assert!(refuse_unasked(&params(true)).is_err());
+        assert!(refuse_unasked(&params(false)).is_ok());
+        assert!(refuse_unasked(&serde_json::json!({})).is_ok());
     }
 
     static EMPTY_SCHEMA: serde_json::Value = serde_json::Value::Null;

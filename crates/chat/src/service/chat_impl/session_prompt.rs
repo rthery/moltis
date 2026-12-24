@@ -230,6 +230,24 @@ impl LiveChatService {
             .await;
     }
 
+    /// The brief as fields, for the welcome screen. No model call.
+    pub(super) async fn today_impl(&self, params: Value) -> ServiceResult {
+        if !moltis_auth::front_door::enabled() {
+            return Err(ServiceError::message("not available"));
+        }
+        let session_key = self.resolve_session_key_from_params(&params).await;
+        let tools = self
+            .tool_registry
+            .read()
+            .await
+            .clone_allowed_by(|name| brief::TOOLS.contains(&name) || name == brief::MAIL);
+        let timezone = normalized_iana_timezone(params.get("_timezone").and_then(Value::as_str))
+            .or_else(default_user_prompt_timezone);
+        let now = brief::local_now(timezone.as_deref());
+        let today = self.home_brief.fields(&session_key, &tools, now).await;
+        serde_json::to_value(today).map_err(ServiceError::message)
+    }
+
     /// Has the model read the system prompt, tools and calendar, so a local server answers the next turn from its cache.
     pub(super) async fn warm_impl(&self, params: Value) -> ServiceResult {
         let session_key = self.resolve_session_key_from_params(&params).await;

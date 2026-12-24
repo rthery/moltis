@@ -17,6 +17,10 @@ pub const ALLOWED_KEY: &str = "_private_allowed";
 /// Key of a tool call's context: true when the same turn also calls a private tool.
 pub const PRIVATE_TURN_KEY: &str = "_private_in_turn";
 
+/// Key of a tool call's context: true when no one asked for the call. One that needs an
+/// approval is refused then, without a card.
+pub const UNASKED_KEY: &str = "_unasked";
+
 const HIDDEN: &str = "(private chat)";
 
 #[derive(Default)]

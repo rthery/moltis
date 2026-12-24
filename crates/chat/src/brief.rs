@@ -11,13 +11,17 @@ use std::{fmt::Write as _, sync::Arc, time::Duration};
 use {
     chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc},
     moltis_agents::tool_registry::{AgentTool, ToolRegistry},
-    moltis_common::private_chat::{is_private, is_private_tool},
+    moltis_common::private_chat::{UNASKED_KEY, is_private, is_private_tool},
     moltis_sessions::state_store::SessionStateStore,
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
     tokio::{sync::Mutex, time::Instant},
     tracing::debug,
 };
+
+mod today;
+
+pub(crate) use today::MAIL;
 
 const EVENTS: &str = "mcp__diarium__events_list";
 const WEATHER: &str = "mcp__online__weather";
@@ -135,6 +139,16 @@ struct Read {
     tools: [bool; 2],
     complete: bool,
     brief: Brief,
+    answers: Arc<Answers>,
+}
+
+/// What the services answered, for the brief and the welcome screen.
+#[derive(Debug, Default)]
+struct Answers {
+    events: Option<Value>,
+    sky: Option<Value>,
+    next_sky: Option<Value>,
+    complete: bool,
 }
 
 impl Read {
@@ -151,7 +165,7 @@ impl Read {
 
 /// The last brief, shared by the chats opened within [`FRESH`].
 #[derive(Debug, Default)]
-pub(crate) struct HomeBrief(Mutex<Option<Read>>);
+pub(crate) struct HomeBrief(Mutex<Option<Read>>, today::Unread);
 
 impl HomeBrief {
     /// The brief of `session_key`. A chat keeps the one it started with for the day: a local
@@ -172,7 +186,7 @@ impl HomeBrief {
         {
             return brief.text;
         }
-        let brief = self.today(session_key, tools, now).await;
+        let brief = self.last(session_key, tools, now).await.brief;
         if keep
             && brief.text.is_some()
             && let Some(store) = store
@@ -185,39 +199,40 @@ impl HomeBrief {
     }
 
     /// Chats opening together wait for one read.
-    async fn today(
+    async fn last(
         &self,
         session_key: &str,
         tools: &ToolRegistry,
         now: DateTime<chrono_tz::Tz>,
-    ) -> Brief {
+    ) -> Read {
         let mut last = self.0.lock().await;
         let there = TOOLS.map(|name| tools.get(name).is_some());
         let day = now.date_naive();
         if let Some(read) = last.as_ref().filter(|read| read.serves(day, there)) {
-            return read.brief.clone();
+            return read.clone();
         }
-        let (text, complete) = match read(session_key, tools, now).await {
-            Some((text, complete)) => ((!text.is_empty()).then_some(text), complete),
-            None => (None, false),
-        };
-        let brief = Brief { day, text };
-        *last = Some(Read {
+        let answers = ask_all(session_key, tools, now).await.unwrap_or_default();
+        let text = say(&answers, now);
+        let read = Read {
             at: Instant::now(),
             tools: there,
-            complete,
-            brief: brief.clone(),
-        });
-        brief
+            complete: answers.complete,
+            brief: Brief {
+                day,
+                text: (!text.is_empty()).then_some(text),
+            },
+            answers: Arc::new(answers),
+        };
+        *last = Some(read.clone());
+        read
     }
 }
 
-/// The text, empty when there is nothing to say, and whether every tool there answered.
-async fn read(
+async fn ask_all(
     session_key: &str,
     tools: &ToolRegistry,
     now: DateTime<chrono_tz::Tz>,
-) -> Option<(String, bool)> {
+) -> Option<Answers> {
     let today = now.date_naive();
     let tomorrow = today.succ_opt()?;
     let end = today.checked_add_days(chrono::Days::new(2))?;
@@ -243,12 +258,21 @@ async fn read(
 
     let answered = [&events, &sky].map(Option::is_some);
     let complete = TOOLS.map(|name| tools.get(name).is_some()) == answered;
+    Some(Answers {
+        events,
+        sky,
+        next_sky,
+        complete,
+    })
+}
 
+/// The text, empty when there is nothing to say.
+fn say(answers: &Answers, now: DateTime<chrono_tz::Tz>) -> String {
     let mut text = String::new();
-    if let Some(events) = events.as_ref().and_then(|e| e["events"].as_array()) {
+    if let Some(events) = answers.events.as_ref().and_then(|e| e["events"].as_array()) {
         say_events(&mut text, events, now);
     }
-    for (name, sky) in [("today", sky), ("tomorrow", next_sky)] {
+    for (name, sky) in [("today", &answers.sky), ("tomorrow", &answers.next_sky)] {
         let from = if name == "today" {
             now.hour()
         } else {
@@ -262,13 +286,14 @@ async fn read(
         text.push_str(ELSEWHERE);
         text.insert_str(0, HEAD);
     }
-    Some((text, complete))
+    text
 }
 
 /// A read tool's answer as JSON. `None` when the user has no such tool, or it fails.
-async fn ask(tool: Option<Arc<dyn AgentTool>>, arguments: Value) -> Option<Value> {
+async fn ask(tool: Option<Arc<dyn AgentTool>>, mut arguments: Value) -> Option<Value> {
     // Private data would make the chat private; a brief must not bring it in unseen.
     let tool = tool.filter(|tool| !is_private_tool(tool.name()))?;
+    arguments[UNASKED_KEY] = true.into();
     match tokio::time::timeout(PATIENCE, tool.execute(arguments)).await {
         Ok(Ok(answer)) => as_json(answer),
         Ok(Err(error)) => {
@@ -408,7 +433,20 @@ fn say_weather(answer: &Value, from: u32) -> Option<(String, String)> {
     if let (Some(low), Some(high)) = (day["min_c"].as_f64(), day["max_c"].as_f64()) {
         let _ = write!(line, ", {low:.0} to {high:.0} °C");
     }
-    let wet: Vec<String> = answer["hours"]
+    let wet = wet_hours(answer, from);
+    if wet.is_empty() && from >= EVENING {
+        return None;
+    }
+    if !wet.is_empty() {
+        let _ = write!(line, ", wet around {}", wet.join(", "));
+    }
+    let town = town(answer).map_or_else(String::new, |town| format!(" in {town}"));
+    Some((town, line))
+}
+
+/// The hours with rain or snow, from the hour `from`.
+fn wet_hours(answer: &Value, from: u32) -> Vec<String> {
+    answer["hours"]
         .as_array()
         .into_iter()
         .flatten()
@@ -418,18 +456,14 @@ fn say_weather(answer: &Value, from: u32) -> Option<(String, String)> {
             let hour: u32 = clock.split(':').next()?.parse().ok()?;
             (hour >= from).then(|| short(clock, 5))
         })
-        .collect();
-    if wet.is_empty() && from >= EVENING {
-        return None;
-    }
-    if !wet.is_empty() {
-        let _ = write!(line, ", wet around {}", wet.join(", "));
-    }
-    let town = answer["place"]["name"]
+        .collect()
+}
+
+fn town(answer: &Value) -> Option<String> {
+    answer["place"]["name"]
         .as_str()
-        .or_else(|| answer["name_town"].as_str());
-    let town = town.map_or_else(String::new, |town| format!(" in {}", short(town, 40)));
-    Some((town, line))
+        .or_else(|| answer["name_town"].as_str())
+        .map(|town| short(town, 40))
 }
 
 /// `now` where the user is; UTC when the zone is unknown.

@@ -396,7 +396,9 @@ export function scrollChatToBottom(force = false): void {
 
 	requestAnimationFrame(() => {
 		if (S.chatMsgBox) {
-			S.chatMsgBox.scrollTop = S.chatMsgBox.scrollHeight;
+			// The family first screen is read from its top.
+			const welcome = S.chatMsgBox.querySelector(":scope > .family-welcome");
+			if (!welcome) S.chatMsgBox.scrollTop = S.chatMsgBox.scrollHeight;
 			hideNewContentIndicator();
 		}
 		isAutoScrolling = false;

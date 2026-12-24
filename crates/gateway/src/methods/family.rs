@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use moltis_config::schema::MoltisConfig;
+use {moltis_config::schema::MoltisConfig, moltis_protocol::ErrorShape};
 
 use super::MethodRegistry;
 
@@ -21,6 +21,31 @@ pub(super) fn register(reg: &mut MethodRegistry) {
             Box::pin(async move {
                 let state = helper_state(&ctx.state.config, PROBE_TIMEOUT).await;
                 Ok(serde_json::json!({ "state": state }))
+            })
+        }),
+    );
+
+    // One gateway per member: the tools are signed in as its owner, whatever the params say.
+    reg.register(
+        "family.today",
+        Box::new(|ctx| {
+            Box::pin(async move {
+                let mut params = serde_json::json!({ "_conn_id": ctx.client_conn_id });
+                if let Some(key) = ctx.params.get("sessionKey").and_then(|key| key.as_str()) {
+                    params["sessionKey"] = key.into();
+                }
+                {
+                    let registry = ctx.state.client_registry.read().await;
+                    let client = registry.clients.get(&ctx.client_conn_id);
+                    if let Some(timezone) = client.and_then(|c| c.timezone.as_deref()) {
+                        params["_timezone"] = timezone.into();
+                    }
+                }
+                ctx.state
+                    .chat()
+                    .today(params)
+                    .await
+                    .map_err(ErrorShape::from)
             })
         }),
     );

@@ -425,6 +425,7 @@ pub struct MoltisConfig {
 #[serde(default)]
 pub struct FamilyConfig {
     pub intro: Option<String>,
+    /// Accepted, not shown: the UI picks its own by hour and service.
     pub suggestions: Vec<String>,
     pub services: Vec<FamilyService>,
     /// The first is the default; replies from the others name their provider.

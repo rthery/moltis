@@ -2,6 +2,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
+/// The text and whether every tool there answered.
+async fn read(
+    session_key: &str,
+    tools: &ToolRegistry,
+    now: DateTime<chrono_tz::Tz>,
+) -> Option<(String, bool)> {
+    let answers = ask_all(session_key, tools, now).await?;
+    Some((say(&answers, now), answers.complete))
+}
+
 /// Answers the same thing each time, and counts.
 struct Service {
     name: &'static str,
@@ -23,7 +33,8 @@ impl AgentTool for Service {
         json!({"type": "object"})
     }
 
-    async fn execute(&self, _: Value) -> anyhow::Result<Value> {
+    async fn execute(&self, arguments: Value) -> anyhow::Result<Value> {
+        assert_eq!(arguments[UNASKED_KEY], true);
         self.calls.fetch_add(1, Ordering::Relaxed);
         self.answer
             .clone()
@@ -31,7 +42,7 @@ impl AgentTool for Service {
     }
 }
 
-fn home(services: &[(&'static str, Option<Value>)]) -> (ToolRegistry, Arc<AtomicUsize>) {
+pub(super) fn home(services: &[(&'static str, Option<Value>)]) -> (ToolRegistry, Arc<AtomicUsize>) {
     let mut tools = ToolRegistry::new();
     let calls = Arc::new(AtomicUsize::new(0));
     for (name, answer) in services {
@@ -44,12 +55,12 @@ fn home(services: &[(&'static str, Option<Value>)]) -> (ToolRegistry, Arc<Atomic
     (tools, calls)
 }
 
-fn at(time: &str) -> DateTime<chrono_tz::Tz> {
+pub(super) fn at(time: &str) -> DateTime<chrono_tz::Tz> {
     let time: DateTime<Utc> = time.parse().unwrap();
     time.with_timezone(&chrono_tz::Europe::Paris)
 }
 
-fn event(title: &str, start: &str, end: &str, place: Option<&str>) -> Value {
+pub(super) fn event(title: &str, start: &str, end: &str, place: Option<&str>) -> Value {
     json!({"title": title, "start": start, "end": end, "location": place})
 }
 
@@ -61,7 +72,7 @@ fn events() -> Value {
     ]})
 }
 
-fn weather() -> Value {
+pub(super) fn weather() -> Value {
     json!({
         "days": [{"date": "Monday 2026-12-21", "sky": "rain", "min_c": 3.2, "max_c": 8.0}],
         "hours": [{"time": "Monday 12:00", "rain_mm": 0.0}, {"time": "Monday 15:00", "rain_mm": 2.0}],

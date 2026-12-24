@@ -133,6 +133,7 @@ const READ_METHODS: &[&str] = &[
     "memory.list",
     "user.preferences.get",
     "family.helper.status",
+    "family.today",
     "memory.qmd.status",
     "hooks.list",
     "network.audit.list",
@@ -986,6 +987,17 @@ mod tests {
     }
 
     #[test]
+    fn family_today_is_for_a_signed_in_reader_only() {
+        let method = "family.today";
+        for allowed in ["operator.read", "operator.admin"] {
+            assert!(authorize_method(method, "operator", &scopes(&[allowed])).is_none());
+        }
+        for (role, held) in [("operator", vec![]), ("node", vec!["operator.read"])] {
+            assert!(authorize_method(method, role, &scopes(&held)).is_some());
+        }
+    }
+
+    #[test]
     fn unknown_method_returns_unknown_code() {
         use crate::{
             auth::{AuthMode, ResolvedAuth},
@@ -1198,6 +1210,7 @@ mod tests {
             "user.preferences.get",
             "user.preferences.update",
             "family.helper.status",
+            "family.today",
             "sessions.clear_all",
             "exec.approval.request",
             "exec.approval.resolve",

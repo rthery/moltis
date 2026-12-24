@@ -141,7 +141,10 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(rows.nth(0).locator("use")).toHaveAttribute("href", "#fg-bookmark");
 		await expect(rows.nth(1)).toHaveClass(/is-off/);
 		await expect(rows.nth(1)).toContainText("Coming with Odeum.");
-		await expect(card.locator(".family-chip")).toHaveCount(3);
+		await expect(card.locator(".family-today")).toHaveCount(0);
+		const chips = await card.locator(".family-chip").allTextContents();
+		expect(chips.length).toBeGreaterThan(0);
+		expect(chips.join()).not.toMatch(/photos|playlists|mail/i);
 		await expect(card).not.toContainText("Hatch a new agent");
 		await expect(card).not.toContainText("sandbox");
 		await expect(page.locator("[data-welcome-agents]")).toHaveCount(0);
@@ -149,8 +152,9 @@ test.describe("Family mode (Vesta front door)", () => {
 
 	test("a suggestion chip fills the composer", async ({ page }) => {
 		await page.goto("/chats/main");
-		await page.locator(".family-chip", { hasText: "Photos from last Christmas" }).click();
-		await expect(page.locator("#chatInput")).toHaveValue("Photos from last Christmas");
+		const chip = page.locator(".family-chip", { hasText: "Remember something for me" });
+		await chip.click();
+		await expect(page.locator("#chatInput")).toHaveValue("Remember something for me");
 		await expect(page.locator("#chatInput")).toBeFocused();
 	});
 

@@ -111,8 +111,9 @@ pub(crate) struct GonData {
 #[derive(serde::Serialize)]
 struct FamilyGon {
     intro: Option<String>,
-    suggestions: Vec<String>,
     services: Vec<FamilyServiceGon>,
+    /// MCP servers that are on, with or without a row in `services`.
+    servers: Vec<String>,
     providers: Vec<FamilyProviderGon>,
     /// Front-door user name, shown when `[user] name` is unset.
     user: Option<String>,
@@ -180,8 +181,6 @@ struct FamilyServiceGon {
     connected: bool,
 }
 
-const FAMILY_SUGGESTIONS_MAX: usize = 3;
-
 /// Explicit providers only: auto-selected ones can be unreachable defaults or cloud services.
 fn family_voice(voice: &moltis_config::schema::VoiceConfig) -> bool {
     cfg!(feature = "voice")
@@ -223,15 +222,17 @@ async fn build_family_gon(gw: &GatewayState) -> FamilyGon {
             }
         })
         .collect();
+    let servers = statuses
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s.get("enabled").and_then(|e| e.as_bool()) == Some(true))
+        .filter_map(|s| s.get("name")?.as_str().map(str::to_owned))
+        .collect();
     FamilyGon {
         intro: family.intro.clone(),
-        suggestions: family
-            .suggestions
-            .iter()
-            .take(FAMILY_SUGGESTIONS_MAX)
-            .cloned()
-            .collect(),
         services,
+        servers,
         providers: family
             .providers
             .iter()

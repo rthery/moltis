@@ -267,7 +267,7 @@ export interface GonData {
 export type GonKey = keyof GonData;
 
 export interface FamilyService {
-	/** MCP server name; not sent by the server yet. */
+	/** MCP server name. */
 	mcp?: string | null;
 	label: string;
 	glyph: string | null;
@@ -285,8 +285,9 @@ export interface FamilyProvider {
 
 export interface FamilyGon {
 	intro: string | null;
-	suggestions: string[];
 	services: FamilyService[];
+	/** MCP servers that are on, with or without a row in `services`. */
+	servers: string[];
 	providers: FamilyProvider[];
 	/** Front-door user name. */
 	user?: string | null;

@@ -172,7 +172,13 @@ html[data-family] :is(a, button, [role="button"], input[type="checkbox"]):focus-
 }
 
 /* Family welcome (PEN-221), board "First run". */
+/* Centered by its margins: a card taller than the screen stays reachable. */
+html[data-family] #messages.chat-messages-empty {
+	justify-content: flex-start;
+}
+
 html[data-family] .chat-messages-empty > .family-welcome {
+	flex: none;
 	align-self: center;
 	margin: auto 0;
 }
@@ -262,6 +268,10 @@ html[data-family] .chat-messages-empty > .family-welcome {
 	font-weight: 500;
 }
 
+.family-today .family-service-text {
+	overflow-wrap: anywhere;
+}
+
 .family-service.is-off .family-service-label {
 	color: var(--muted);
 }
@@ -277,6 +287,10 @@ html[data-family] .chat-messages-empty > .family-welcome {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px;
+	margin-top: 24px;
+}
+
+.family-suggestions + .family-services {
 	margin-top: 24px;
 }
 
@@ -307,6 +321,11 @@ html[data-family] .chat-messages-empty > .family-welcome {
 
 	.family-welcome-intro {
 		margin-bottom: 24px;
+	}
+
+	.family-today .family-service {
+		min-height: 56px;
+		padding: 10px 16px;
 	}
 
 	.family-chip {
