@@ -11,7 +11,7 @@ use std::{fmt::Write as _, sync::Arc, time::Duration};
 use {
     chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc},
     moltis_agents::tool_registry::{AgentTool, ToolRegistry},
-    moltis_common::private_chat::is_private_tool,
+    moltis_common::private_chat::{is_private, is_private_tool},
     moltis_sessions::state_store::SessionStateStore,
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
@@ -172,7 +172,7 @@ impl HomeBrief {
         {
             return brief.text;
         }
-        let brief = self.today(tools, now).await;
+        let brief = self.today(session_key, tools, now).await;
         if keep
             && brief.text.is_some()
             && let Some(store) = store
@@ -185,14 +185,19 @@ impl HomeBrief {
     }
 
     /// Chats opening together wait for one read.
-    async fn today(&self, tools: &ToolRegistry, now: DateTime<chrono_tz::Tz>) -> Brief {
+    async fn today(
+        &self,
+        session_key: &str,
+        tools: &ToolRegistry,
+        now: DateTime<chrono_tz::Tz>,
+    ) -> Brief {
         let mut last = self.0.lock().await;
         let there = TOOLS.map(|name| tools.get(name).is_some());
         let day = now.date_naive();
         if let Some(read) = last.as_ref().filter(|read| read.serves(day, there)) {
             return read.brief.clone();
         }
-        let (text, complete) = match read(tools, now).await {
+        let (text, complete) = match read(session_key, tools, now).await {
             Some((text, complete)) => ((!text.is_empty()).then_some(text), complete),
             None => (None, false),
         };
@@ -208,7 +213,11 @@ impl HomeBrief {
 }
 
 /// The text, empty when there is nothing to say, and whether every tool there answered.
-async fn read(tools: &ToolRegistry, now: DateTime<chrono_tz::Tz>) -> Option<(String, bool)> {
+async fn read(
+    session_key: &str,
+    tools: &ToolRegistry,
+    now: DateTime<chrono_tz::Tz>,
+) -> Option<(String, bool)> {
     let today = now.date_naive();
     let tomorrow = today.succ_opt()?;
     let end = today.checked_add_days(chrono::Days::new(2))?;
@@ -220,9 +229,16 @@ async fn read(tools: &ToolRegistry, now: DateTime<chrono_tz::Tz>) -> Option<(Str
     };
     let events = ask(
         tools.get(EVENTS),
-        json!({"start": midnight(today)?, "end": midnight(end)?, "limit": 30}),
+        json!({"start": midnight(today)?, "end": midnight(end)?, "limit": 30, "_session_key": session_key}),
     );
-    let weather = |day: NaiveDate| ask(tools.get(WEATHER), json!({"start": day.to_string()}));
+    // With the chat's key: without one, a private chat open elsewhere makes this call ask first.
+    let sky = tools.get(WEATHER).filter(|_| !is_private(session_key));
+    let weather = |day: NaiveDate| {
+        ask(
+            sky.clone(),
+            json!({"start": day.to_string(), "_session_key": session_key}),
+        )
+    };
     let (events, sky, next_sky) = tokio::join!(events, weather(today), weather(tomorrow));
 
     let answered = [&events, &sky].map(Option::is_some);
