@@ -136,6 +136,7 @@ async fn run(message: &str, reply: &str, model_saved: Option<bool>, fails: bool)
     let log = Arc::clone(&events);
     let (check, on_event) = SaveCheck::watch(
         &UserContent::Text(message.to_string()),
+        None,
         Box::new(move |event| {
             log.lock().unwrap().push(match event {
                 RunnerEvent::ToolCallStart { .. } => "start",
@@ -245,6 +246,7 @@ async fn a_private_chat_saves_nothing_and_says_so() {
     }));
     let (check, on_event) = SaveCheck::watch(
         &UserContent::Text("Retiens que le code est 12.".into()),
+        None,
         Box::new(|_| {}),
     );
     let key = "session:remember-private";
@@ -274,7 +276,8 @@ fn offer_after(message: &str, tool: Option<(&str, bool)>, memory: &str) -> Optio
         kept: Arc::default(),
         fails: false,
     }));
-    let (check, on_event) = SaveCheck::watch(&UserContent::Text(message.into()), Box::new(|_| {}));
+    let (check, on_event) =
+        SaveCheck::watch(&UserContent::Text(message.into()), None, Box::new(|_| {}));
     if let Some((name, success)) = tool {
         on_event(RunnerEvent::ToolCallEnd {
             id: "1".into(),
@@ -309,6 +312,7 @@ fn a_fact_nothing_recorded_is_offered() {
 fn a_private_chat_or_one_without_the_tool_offers_nothing() {
     let (check, _) = SaveCheck::watch(
         &UserContent::Text("Je suis allergique aux noix.".into()),
+        None,
         Box::new(|_| {}),
     );
     let context = serde_json::json!({});
@@ -323,4 +327,81 @@ fn a_private_chat_or_one_without_the_tool_offers_nothing() {
     moltis_common::private_chat::open(key);
     let context = serde_json::json!({ "_session_key": key });
     assert_eq!(check.offer(&tools, &context, ""), None);
+}
+
+/// One run where she calls `memory_save` by herself: what is kept, shown, offered, answered.
+async fn unasked(
+    message: &str,
+    content: &str,
+    other_tool: bool,
+) -> (bool, usize, Option<String>, String) {
+    let kept = Arc::default();
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::clone(&kept),
+        fails: false,
+    }));
+    let user = UserContent::Text(message.into());
+    let held = hold_unasked(&mut tools, &user);
+    let shown = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&shown);
+    let (check, on_event) =
+        SaveCheck::watch(&user, held, Box::new(move |_| *count.lock().unwrap() += 1));
+    let end = |name: &str, success| RunnerEvent::ToolCallEnd {
+        id: "1".into(),
+        name: name.into(),
+        success,
+        error: None,
+        result: None,
+    };
+    if other_tool {
+        on_event(end("mcp__nuntium__mail_get", true));
+    }
+    let result = tools
+        .get(SAVE_TOOL)
+        .unwrap()
+        .execute(serde_json::json!({ "content": content, "_session_key": "main" }))
+        .await
+        .unwrap();
+    on_event(end(SAVE_TOOL, tool_result_failure(&result).is_none()));
+    let context = serde_json::json!({});
+    let mut reply = "C'est noté.".to_owned();
+    check
+        .settle(&tools, &context, "2026-12-24", 1, &on_event, &mut reply)
+        .await;
+    let offer = check.offer(&tools, &context, "");
+    let kept = !kept.lock().unwrap().is_empty();
+    let shown = *shown.lock().unwrap();
+    (kept, shown, offer, reply)
+}
+
+#[tokio::test]
+async fn a_save_nobody_asked_for_waits_for_the_tap() {
+    let fact = "Tom a son brevet blanc le 14 janvier";
+    let (kept, shown, offer, reply) = unasked(fact, "Tom : brevet le 14 janvier 2027", false).await;
+    assert!(!kept);
+    assert_eq!((shown, offer.as_deref()), (0, Some(fact)));
+    assert!(reply.ends_with(FRENCH_NOTICE));
+
+    let (kept, _, offer, _) = unasked("oui vas-y", "Ann préfère le thé", false).await;
+    assert_eq!(
+        (kept, offer.as_deref()),
+        (false, Some("Ann préfère le thé"))
+    );
+    for (content, other_tool) in [
+        ("Ann préfère le thé", true),
+        ("Le mot de passe du wifi est chat", false),
+        ("Ligne une\nligne deux", false),
+    ] {
+        let (kept, _, offer, _) = unasked("oui vas-y", content, other_tool).await;
+        assert_eq!((kept, offer), (false, None), "{content}");
+    }
+}
+
+#[tokio::test]
+async fn a_save_the_user_asked_for_is_kept_at_once() {
+    let (kept, shown, offer, reply) =
+        unasked("Retiens que Tom part lundi", "Tom part lundi", false).await;
+    assert_eq!((kept, shown, offer), (true, 1, None));
+    assert_eq!(reply, "C'est noté.");
 }

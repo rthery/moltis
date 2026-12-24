@@ -418,6 +418,22 @@ pub(crate) fn lasting_fact(message: &str) -> Option<String> {
         .map(|sentence| sentence.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// What she tried to save by herself, when it is short and holds no secret.
+pub(crate) fn tried(content: &str) -> Option<String> {
+    let content = content.trim().trim_start_matches("- ");
+    let low = plain(content);
+    let words = words(&low);
+    (content.chars().count() <= MAX_CHARS
+        && !content.contains(char::is_control)
+        && (2..=MAX_WORDS).contains(&words.len())
+        && !secret(&low, &words))
+    .then(|| content.to_owned())
+}
+
+fn secret(low: &str, words: &[&str]) -> bool {
+    SECRETS.iter().any(|p| low.contains(p)) || words.iter().any(|w| SECRET_WORDS.contains(w))
+}
+
 fn states_a_fact(sentence: &str) -> bool {
     if sentence.chars().count() > MAX_CHARS {
         return false;
@@ -427,8 +443,8 @@ fn states_a_fact(sentence: &str) -> bool {
     if words.len() < 3
         || words.len() > MAX_WORDS
         || ASKING.contains(&words[0])
-        || SECRETS.iter().chain(NOT_TOLD).any(|p| low.contains(p))
-        || words.iter().any(|w| SECRET_WORDS.contains(w))
+        || NOT_TOLD.iter().any(|p| low.contains(p))
+        || secret(&low, &words)
     {
         return false;
     }

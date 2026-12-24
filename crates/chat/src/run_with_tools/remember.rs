@@ -2,15 +2,16 @@
 //! (PEN-520), and says so when nothing was kept.
 
 use std::sync::{
-    Arc,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 
 use {
+    async_trait::async_trait,
     moltis_agents::{
         UserContent,
         runner::{RunnerEvent, tool_result::tool_result_failure},
-        tool_registry::ToolRegistry,
+        tool_registry::{AgentTool, ToolRegistry},
     },
     serde_json::Value,
     tracing::warn,
@@ -240,23 +241,95 @@ fn writes(tool: &str) -> bool {
             .any(|verb| tool.ends_with(verb))
 }
 
+const NOT_KEPT: &str = "Nothing was saved: the user did not ask to remember this. They may get a button under your answer to keep it. Answer what they said, and do not say that it is noted or saved.";
+
+/// What she tried to save unasked in this run.
+type Tried = Arc<Mutex<Option<String>>>;
+
+/// `memory_save` when the user did not ask for it: writes nothing.
+struct HeldSave {
+    tool: Arc<dyn AgentTool>,
+    tried: Tried,
+}
+
+#[async_trait]
+impl AgentTool for HeldSave {
+    fn name(&self) -> &str {
+        self.tool.name()
+    }
+
+    fn description(&self) -> &str {
+        self.tool.description()
+    }
+
+    fn parameters_schema(&self) -> Value {
+        self.tool.parameters_schema()
+    }
+
+    fn display_title(&self) -> Option<&str> {
+        self.tool.display_title()
+    }
+
+    async fn execute(&self, params: Value) -> anyhow::Result<Value> {
+        if let Some(content) = params.get("content").and_then(Value::as_str) {
+            self.tried
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(|| content.to_owned());
+        }
+        Ok(serde_json::json!({ "error": NOT_KEPT }))
+    }
+}
+
+/// Holds back the saves of a run whose message does not ask for one: only the user's tap on
+/// the offer keeps something then. `None` when it asks, or there is no such tool.
+pub(super) fn hold_unasked(tools: &mut ToolRegistry, user: &UserContent) -> Option<Tried> {
+    if detect(crate::dates::user_text(user).unwrap_or_default()).is_some() {
+        return None;
+    }
+    let tool = tools.get(SAVE_TOOL)?;
+    let tried = Tried::default();
+    tools.replace(Box::new(HeldSave {
+        tool,
+        tried: Arc::clone(&tried),
+    }));
+    Some(tried)
+}
+
 /// Watches one run for a successful save, then settles what the user asked for.
 pub(super) struct SaveCheck {
     message: String,
+    held: Option<Tried>,
+    looked: Arc<AtomicBool>,
     saved: Arc<AtomicBool>,
     wrote: Arc<AtomicBool>,
 }
 
 impl SaveCheck {
-    /// Wraps the runner's callback to see its saves go by.
-    pub(super) fn watch(user: &UserContent, on_event: OnRunnerEvent) -> (Self, OnRunnerEvent) {
+    /// Wraps the runner's callback to see its saves go by. Those `held` back are not shown.
+    pub(super) fn watch(
+        user: &UserContent,
+        held: Option<Tried>,
+        on_event: OnRunnerEvent,
+    ) -> (Self, OnRunnerEvent) {
         let message = crate::dates::user_text(user)
             .unwrap_or_default()
             .to_string();
         let saved = Arc::new(AtomicBool::new(false));
         let wrote = Arc::new(AtomicBool::new(false));
+        let looked = Arc::new(AtomicBool::new(false));
         let (seen, written) = (Arc::clone(&saved), Arc::clone(&wrote));
+        let (holds, used) = (held.is_some(), Arc::clone(&looked));
         let watched: OnRunnerEvent = Box::new(move |event| {
+            if let RunnerEvent::ToolCallStart { name, .. } | RunnerEvent::ToolCallEnd { name, .. } =
+                &event
+            {
+                if name != SAVE_TOOL {
+                    used.store(true, Ordering::Release);
+                } else if holds {
+                    return;
+                }
+            }
             if let RunnerEvent::ToolCallEnd {
                 name,
                 success: true,
@@ -274,6 +347,8 @@ impl SaveCheck {
         (
             Self {
                 message,
+                held,
+                looked,
                 saved,
                 wrote,
             },
@@ -296,7 +371,23 @@ impl SaveCheck {
         {
             return None;
         }
-        crate::offer::lasting_fact(&self.message).filter(|fact| !crate::offer::known(fact, memory))
+        crate::offer::lasting_fact(&self.message)
+            .or_else(|| {
+                // After another tool, her words may be those of a mail or of a page.
+                (!self.looked.load(Ordering::Acquire))
+                    .then(|| self.tried())
+                    .flatten()
+                    .and_then(|content| crate::offer::tried(&content))
+            })
+            .filter(|fact| !crate::offer::known(fact, memory))
+    }
+
+    fn tried(&self) -> Option<String> {
+        self.held
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Saves the fact the model left out, or adds to `reply` that nothing was kept.
@@ -333,6 +424,7 @@ impl SaveCheck {
                 let question = message.trim_end().ends_with('?')
                     && !POLITE.iter().any(|form| message.contains(form));
                 match claim(reply) {
+                    Some(french) if self.tried().is_some() => (0, french),
                     Some(french) if tool_calls_made == 0 && !question => (0, french),
                     _ => return 0,
                 }

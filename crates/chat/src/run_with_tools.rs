@@ -179,6 +179,9 @@ pub(crate) async fn run_with_tools(
             persona.config.memory.agent_write_mode,
         );
     }
+    let held_saves = moltis_auth::front_door::enabled()
+        .then(|| remember::hold_unasked(&mut filtered_registry, user_content))
+        .flatten();
     let private_allowed = private_chat::is_local_provider(provider.name());
     if !private_allowed {
         filtered_registry =
@@ -354,7 +357,7 @@ pub(crate) async fn run_with_tools(
     let provider_name_for_events = provider_name.to_string();
     let active_partial_for_events = active_partial_assistant.as_ref().map(Arc::clone);
     let (on_event, mut event_rx) = ordered_runner_event_callback();
-    let (save_check, on_event) = remember::SaveCheck::watch(user_content, on_event);
+    let (save_check, on_event) = remember::SaveCheck::watch(user_content, held_saves, on_event);
     let buffer_text = crate::message_lifecycle::buffers_text(hook_registry.as_deref());
     let channel_stream_dispatcher = if buffer_text {
         None
