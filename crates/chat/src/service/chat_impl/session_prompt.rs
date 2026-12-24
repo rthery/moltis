@@ -5,7 +5,7 @@ use {
     moltis_agents::{
         ChatMessage,
         model::{LlmProvider, StreamEvent},
-        prompt::{PromptBuildOutput, calendar_opening},
+        prompt::{PromptBuildOutput, PromptRuntimeContext, calendar_opening},
         tool_registry::ToolRegistry,
     },
     moltis_config::ToolRegistryMode,
@@ -13,7 +13,9 @@ use {
 
 use {
     super::*,
-    crate::{memory_tools::install_agent_scoped_memory_tools, prompt::move_user_to_first_message},
+    crate::{
+        brief, memory_tools::install_agent_scoped_memory_tools, prompt::move_user_to_first_message,
+    },
 };
 
 /// Past this, the user has long asked their question.
@@ -98,6 +100,13 @@ impl LiveChatService {
             .as_ref()
             .and_then(|entry| entry.mcp_disabled)
             .unwrap_or(false);
+
+        if !mcp_disabled {
+            // Read ahead for a chat that starts with a greeting. Not warmed: most do not.
+            self.add_home_brief(&mut runtime_context, &persona.config, session_key, false)
+                .await;
+            runtime_context.host.at_home = None;
+        }
 
         // Build filtered tool registry.
         let agent_id = resolve_prompt_agent_id(session_entry.as_ref());
@@ -188,6 +197,37 @@ impl LiveChatService {
             prompt_build,
             opening: calendar_opening(Some(&runtime_context)),
         })
+    }
+
+    /// Tells the model what is going on at home, in the family's instances only. `keep` when
+    /// the chat's first message is being sent.
+    pub(super) async fn add_home_brief(
+        &self,
+        context: &mut PromptRuntimeContext,
+        config: &moltis_config::MoltisConfig,
+        session_key: &str,
+        keep: bool,
+    ) {
+        let family = moltis_auth::front_door::enabled() && config.chat.compact_prompt;
+        if !family || context.host.calendar.is_none() {
+            return;
+        }
+        let tools = self
+            .tool_registry
+            .read()
+            .await
+            .clone_allowed_by(|name| brief::TOOLS.contains(&name));
+        let keep = keep && !moltis_common::private_chat::is_private(session_key);
+        context.host.at_home = self
+            .home_brief
+            .of(
+                session_key,
+                self.session_state_store.as_deref(),
+                keep,
+                &tools,
+                brief::local_now(context.host.timezone.as_deref()),
+            )
+            .await;
     }
 
     /// Has the model read the system prompt, tools and calendar, so a local server answers the next turn from its cache.

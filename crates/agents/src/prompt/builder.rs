@@ -60,7 +60,7 @@ const TOOL_GUIDELINES: &str = concat!(
 );
 const COMPACT_TOOL_GUIDELINES: &str = concat!(
     "## Guidelines\n\n",
-    "- Greetings, small talk and what you know yourself need no tool. A message, a card or a poem to write needs none either: write it at once, do not look anyone up first.\n",
+    "- Greetings, small talk and what you know yourself (a recipe, a dinner idea, a gift, a joke, a fact) need no tool: answer at once. A message, a card or a poem to write needs none either: write it at once, do not look anyone up first.\n",
     "- Noting, sending or changing something always takes its tool: never say it is done without the call.\n",
     "- For several steps, take one at a time and check its result before the next.\n",
     "- The app already shows raw tool results: say in words what matters.\n",
@@ -241,11 +241,16 @@ pub fn prepend_datetime_to_user_content(
     runtime_context: Option<&PromptRuntimeContext>,
 ) -> Option<UserContent> {
     let datetime_text = runtime_datetime_message(runtime_context)?;
+    let note = reply_language_note(runtime_context);
     Some(match user_content {
-        UserContent::Text(text) => UserContent::Text(format!("[{datetime_text}]\n\n{text}")),
+        UserContent::Text(text) => UserContent::Text(match note {
+            Some(note) => format!("[{datetime_text}]\n\n{text}\n\n{note}"),
+            None => format!("[{datetime_text}]\n\n{text}"),
+        }),
         UserContent::Multimodal(parts) => {
             let mut new_parts = vec![ContentPart::Text(format!("[{datetime_text}]"))];
             new_parts.extend(parts.iter().cloned());
+            new_parts.extend(note.map(|note| ContentPart::Text(note.to_string())));
             UserContent::Multimodal(new_parts)
         },
     })
@@ -261,7 +266,10 @@ pub fn calendar_opening(runtime_context: Option<&PromptRuntimeContext>) -> Optio
 
 fn opening_text(host: &PromptHostRuntimeContext) -> String {
     let mut text = String::new();
-    for part in [&host.about_user, &host.calendar].into_iter().flatten() {
+    for part in [&host.about_user, &host.calendar, &host.at_home]
+        .into_iter()
+        .flatten()
+    {
         if !part.is_empty() {
             text.push_str(part);
             text.push('\n');
@@ -328,14 +336,9 @@ pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) 
             .map(|today| format!("The current user date is {today}."))?
     };
     let mut message = format!("{}{message}", opening_text(&runtime.host));
-    if runtime.host.follow_message_language {
+    if runtime.host.follow_message_language && reply_language_note(runtime_context).is_none() {
         message.push('\n');
-        match runtime.host.spoken_language.map(|l| l.english_name()) {
-            Some(name) => {
-                message.push_str(&format!("The user just spoke {name}. Reply in {name}."));
-            },
-            None => message.push_str(FOLLOW_MESSAGE_LANGUAGE),
-        }
+        message.push_str(FOLLOW_MESSAGE_LANGUAGE);
     }
     if let Some(language) = runtime.host.answer_language {
         message.push('\n');
@@ -349,6 +352,25 @@ pub fn runtime_datetime_message(runtime_context: Option<&PromptRuntimeContext>) 
 }
 
 const FOLLOW_MESSAGE_LANGUAGE: &str = "Always reply in the same language as the user's latest message: an English message gets an English answer, a French message gets a French answer.";
+
+/// How to say "you" stands here because the same words in the system prompt made a 4B model
+/// answer English in French (PEN-471).
+const FRENCH_MESSAGE: &str = "(Reply in French, dates included, saying \"tu\" to the user, and in the feminine for yourself.)";
+const ENGLISH_MESSAGE: &str = "(Reply in English.)";
+
+/// The line that ends a user message whose language is known. After the text rather than
+/// before it: a 4B model follows it more often there.
+#[must_use]
+pub fn reply_language_note(runtime_context: Option<&PromptRuntimeContext>) -> Option<&'static str> {
+    let host = &runtime_context?.host;
+    if !host.follow_message_language {
+        return None;
+    }
+    Some(match host.spoken_language.or(host.written_language)? {
+        moltis_config::AnswerLanguage::Fr => FRENCH_MESSAGE,
+        moltis_config::AnswerLanguage::En => ENGLISH_MESSAGE,
+    })
+}
 
 /// A 4B model otherwise answers "you have six unread emails", above all when `MEMORY.md`
 /// says the user likes short answers.

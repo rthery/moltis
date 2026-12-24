@@ -996,7 +996,8 @@ mod tests {
             let preamble =
                 moltis_agents::prompt::runtime_datetime_message(Some(&spoken)).unwrap_or_default();
             assert_eq!(
-                preamble.contains("The user just spoke French. Reply in French."),
+                moltis_agents::prompt::reply_language_note(Some(&spoken))
+                    .is_some_and(|note| note.contains("Reply in French")),
                 !fixed
             );
             assert!(!preamble.contains("latest message"));

@@ -1,0 +1,177 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
+
+/// Answers the same thing each time, and counts.
+struct Service {
+    name: &'static str,
+    answer: Option<Value>,
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl AgentTool for Service {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn description(&self) -> &str {
+        ""
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({"type": "object"})
+    }
+
+    async fn execute(&self, _: Value) -> anyhow::Result<Value> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.answer
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("out of order"))
+    }
+}
+
+fn home(services: &[(&'static str, Option<Value>)]) -> (ToolRegistry, Arc<AtomicUsize>) {
+    let mut tools = ToolRegistry::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    for (name, answer) in services {
+        tools.register(Box::new(Service {
+            name,
+            answer: answer.clone(),
+            calls: Arc::clone(&calls),
+        }));
+    }
+    (tools, calls)
+}
+
+fn at(time: &str) -> DateTime<chrono_tz::Tz> {
+    let time: DateTime<Utc> = time.parse().unwrap();
+    time.with_timezone(&chrono_tz::Europe::Paris)
+}
+
+fn event(title: &str, start: &str, end: &str, place: Option<&str>) -> Value {
+    json!({"title": title, "start": start, "end": end, "location": place})
+}
+
+fn events() -> Value {
+    json!({"events": [
+        event("Banque", "2026-12-21T11:00:00+01:00", "2026-12-21T11:30:00+01:00", None),
+        event("Piscine", "2026-12-21T17:00:00+01:00", "2026-12-21T18:00:00+01:00", Some("Rue Haute")),
+        event("Noël", "2026-12-25", "2026-12-25", None),
+    ]})
+}
+
+fn weather() -> Value {
+    json!({
+        "days": [{"date": "Monday 2026-12-21", "sky": "rain", "min_c": 3.2, "max_c": 8.0}],
+        "hours": [{"time": "Monday 12:00", "rain_mm": 0.0}, {"time": "Monday 15:00", "rain_mm": 2.0}],
+        "place": {"name": "Lyon"},
+    })
+}
+
+#[tokio::test]
+async fn says_the_days_and_the_weather() {
+    // Text with a line after the JSON, as a service with a hint for the model answers.
+    let sky = json!({"result": format!("{}\nName the town.", weather())});
+    let (tools, _) = home(&[(EVENTS, Some(events())), (WEATHER, Some(sky))]);
+    let (text, complete) = read(&tools, at("2026-12-21T13:05:00Z")).await.unwrap();
+    assert!(complete);
+    assert_eq!(
+        text,
+        "Today and tomorrow at home. When the user greets you, asks what is new or what they forget today, answer from it in one or two sentences, and do not ask how you can help:\n\
+         - today: 17:00 Piscine, Rue Haute\n\
+         - tomorrow: nothing planned\n\
+         - weather in Lyon today: rain, 3 to 8 °C, wet around 15:00\n\
+         - weather in Lyon tomorrow: rain, 3 to 8 °C, wet around 15:00\n\
+         - any other day or event is not here: look it up with the calendar tools before you say anything about it\n"
+    );
+}
+
+#[tokio::test]
+async fn leaves_out_what_does_not_answer_and_asks_again_soon() {
+    let (tools, _) = home(&[(EVENTS, Some(json!({"events": []}))), (WEATHER, None)]);
+    let (text, complete) = read(&tools, at("2026-12-21T13:05:00Z")).await.unwrap();
+    assert!(
+        !complete && text.contains("today: nothing more planned") && !text.contains("- weather")
+    );
+
+    let (none, _) = home(&[]);
+    let (text, complete) = read(&none, at("2026-12-21T13:05:00Z")).await.unwrap();
+    assert!(complete && text.is_empty());
+}
+
+#[tokio::test]
+async fn chats_share_one_read_until_the_day_or_the_tools_change() {
+    let brief = HomeBrief::default();
+    let (tools, calls) = home(&[(EVENTS, Some(events()))]);
+    let monday = at("2026-12-21T13:05:00Z");
+    for chat in ["a", "b"] {
+        assert!(brief.of(chat, None, true, &tools, monday).await.is_some());
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    brief
+        .of("c", None, true, &tools, at("2026-12-22T07:00:00Z"))
+        .await;
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    let (more, calls) = home(&[(EVENTS, Some(events())), (WEATHER, Some(weather()))]);
+    brief
+        .of("d", None, true, &more, at("2026-12-22T07:00:00Z"))
+        .await;
+    // The calendar once, the weather for two days.
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn odd_answers_say_nothing_and_long_words_are_cut() {
+    let now = at("2026-12-21T13:05:00Z");
+    for odd in [
+        json!(null),
+        json!({"title": 3}),
+        json!({"title": "x", "start": "é"}),
+        json!({"title": "x", "start": "2026-13-45"}),
+    ] {
+        assert!(planned(&odd, now).is_none(), "{odd}");
+    }
+    assert!(say_weather(&json!({"days": [{"missing": true}]}), 0).is_none());
+    assert!(say_weather(&weather(), 15).is_some() && say_weather(&weather(), 19).is_none());
+    assert_eq!(short("a\n- [b]\u{7} c", 60), "a - b c");
+    let long = short(&"é".repeat(500), 60);
+    assert_eq!(long.chars().count(), 61);
+}
+
+#[test]
+fn goes_with_a_greeting_or_what_is_new_only() {
+    for text in [
+        "Bonjour Vesta",
+        "Hi Vesta!",
+        "Good evening Vesta",
+        "Salut, ça va ?",
+        "Quoi de neuf ?",
+        "What’s going on today?",
+        "C'est quoi le programme aujourd'hui ?",
+        "J'oublie quelque chose aujourd'hui ?",
+    ] {
+        assert!(wanted(text), "{text}");
+    }
+    for text in [
+        "",
+        "Vesta",
+        "Ça va pas",
+        "Bonjour, envoie le contrat à Paul",
+        "C'est quand la réunion de l'école ?",
+        "Je suis crevée ce soir",
+        "J'ai quoi demain ?",
+        "Good photos of today",
+    ] {
+        assert!(!wanted(text), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn never_reads_a_private_tool() {
+    const HEALTH: &str = "mcp__test__health";
+    let (tools, calls) = home(&[(HEALTH, Some(json!({})))]);
+    moltis_common::private_chat::set_tools([HEALTH.to_owned()]);
+    assert!(ask(tools.get(HEALTH), json!({})).await.is_none());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+}

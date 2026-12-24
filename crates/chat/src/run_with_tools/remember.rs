@@ -9,7 +9,6 @@ use std::sync::{
 use {
     moltis_agents::{
         UserContent,
-        model::ContentPart,
         runner::{RunnerEvent, tool_result::tool_result_failure},
         tool_registry::ToolRegistry,
     },
@@ -218,24 +217,19 @@ fn detect(message: &str) -> Option<Ask> {
     find_lead(&lower, VAGUE_LEADS).map(|(_, french)| Ask::Vague { french })
 }
 
-/// The language of a claim to have kept something, `true` for French.
+/// The language of a claim to have kept something, `true` for French. "Do you want me to
+/// note it?" ("veux-tu que je note") claims nothing.
 fn claim(reply: &str) -> Option<bool> {
     let reply = plain(reply);
-    CLAIMS
-        .iter()
-        .find(|(phrase, _)| reply.contains(phrase))
-        .map(|&(_, french)| french)
-}
-
-/// What the user typed or said, without the turn's notes.
-pub(super) fn user_text(content: &UserContent) -> Option<&str> {
-    match content {
-        UserContent::Text(text) => Some(text),
-        UserContent::Multimodal(parts) => parts.iter().find_map(|part| match part {
-            ContentPart::Text(text) => Some(text.as_str()),
-            _ => None,
-        }),
-    }
+    let mut told = reply
+        .split_inclusive(['.', '!', '?', '\n'])
+        .filter(|sentence| !sentence.trim_end().ends_with('?'));
+    told.find_map(|sentence| {
+        CLAIMS
+            .iter()
+            .find(|(phrase, _)| sentence.contains(phrase))
+            .map(|&(_, french)| french)
+    })
 }
 
 /// Watches one run for a successful save, then settles what the user asked for.
@@ -247,7 +241,9 @@ pub(super) struct SaveCheck {
 impl SaveCheck {
     /// Wraps the runner's callback to see its saves go by.
     pub(super) fn watch(user: &UserContent, on_event: OnRunnerEvent) -> (Self, OnRunnerEvent) {
-        let message = user_text(user).unwrap_or_default().to_string();
+        let message = crate::dates::user_text(user)
+            .unwrap_or_default()
+            .to_string();
         let saved = Arc::new(AtomicBool::new(false));
         let seen = Arc::clone(&saved);
         let watched: OnRunnerEvent = Box::new(move |event| {

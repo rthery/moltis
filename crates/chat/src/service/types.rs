@@ -347,6 +347,7 @@ pub struct LiveChatService {
     pub(in crate::service) session_store: Arc<SessionStore>,
     pub(in crate::service) session_metadata: Arc<SqliteSessionMetadata>,
     pub(in crate::service) session_state_store: Option<Arc<SessionStateStore>>,
+    pub(in crate::service) home_brief: Arc<crate::brief::HomeBrief>,
     pub(in crate::service) hook_registry: Option<Arc<moltis_common::hooks::HookRegistry>>,
     /// Per-session semaphore ensuring only one agent run executes per session at a time.
     pub(in crate::service) session_locks: Arc<RwLock<HashMap<String, Arc<Semaphore>>>>,
@@ -427,6 +428,7 @@ impl LiveChatService {
             session_store,
             session_metadata,
             session_state_store: None,
+            home_brief: Arc::default(),
             hook_registry: None,
             session_locks: Arc::new(RwLock::new(HashMap::new())),
             message_queue: Arc::new(RwLock::new(HashMap::new())),

@@ -50,6 +50,10 @@ pub struct PromptHostRuntimeContext {
     /// the calendar. The system prompt then leaves it out, so that a local server reads that
     /// prompt once for everyone with the same tools.
     pub about_user: Option<String>,
+    /// What is going on at home, given once after the calendar.
+    pub at_home: Option<String>,
+    /// Language of the message this context goes with, when its words tell.
+    pub written_language: Option<moltis_config::AnswerLanguage>,
     /// Asked for next to each message when `about_user` is set.
     pub answer_language: Option<moltis_config::AnswerLanguage>,
     /// Tells the model, with each message, to name every item of a list.

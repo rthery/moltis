@@ -7,14 +7,16 @@ use {
     chrono::{DateTime, Timelike, Utc},
     moltis_agents::{
         UserContent,
+        model::ContentPart,
         prompt::{
-            PromptRuntimeContext, prepend_datetime_to_user_content, runtime_datetime_message,
+            PromptRuntimeContext, prepend_datetime_to_user_content, reply_language_note,
+            runtime_datetime_message,
         },
     },
     serde_json::{Value, json},
 };
 
-use crate::types::prompt_now_for_timezone_at;
+use crate::{language::written_language, types::prompt_now_for_timezone_at};
 
 /// `history` with its dates. `None` without a calendar: the history then goes as it is.
 pub(crate) fn date_history(
@@ -30,14 +32,23 @@ pub(crate) fn date_history(
             .and_then(DateTime::from_timestamp_millis);
         let mut context = at_minute(context, sent.unwrap_or_else(Utc::now), first);
         context.host.spoken_language = None;
+        context.host.written_language = stored_text(&message["content"]).and_then(written_language);
         first = false;
         let Some(dates) = runtime_datetime_message(Some(&context)) else {
             continue;
         };
+        let note = reply_language_note(Some(&context));
         match &mut message["content"] {
-            Value::String(text) => text.insert_str(0, &format!("[{dates}]\n\n")),
+            Value::String(text) => {
+                text.insert_str(0, &format!("[{dates}]\n\n"));
+                if let Some(note) = note {
+                    text.push_str("\n\n");
+                    text.push_str(note);
+                }
+            },
             Value::Array(parts) => {
                 parts.insert(0, json!({"type": "text", "text": format!("[{dates}]")}));
+                parts.extend(note.map(|note| json!({"type": "text", "text": note})));
             },
             _ => {},
         }
@@ -46,15 +57,18 @@ pub(crate) fn date_history(
 }
 
 /// The new message with its dates, the calendar left out when `history` already has it.
+/// `typed` is what the user wrote, without the notes of the turn.
 pub(crate) fn date_message(
     content: UserContent,
     history: &[Value],
+    typed: Option<&str>,
     context: Option<&PromptRuntimeContext>,
     now: DateTime<Utc>,
 ) -> UserContent {
     let dated = match context {
         Some(context) if context.host.calendar.is_some() => {
-            let context = at_minute(context, now, !history.iter().any(is_user));
+            let mut context = at_minute(context, now, !history.iter().any(is_user));
+            context.host.written_language = typed.and_then(written_language);
             prepend_datetime_to_user_content(&content, Some(&context))
         },
         context => prepend_datetime_to_user_content(&content, context),
@@ -64,6 +78,33 @@ pub(crate) fn date_message(
 
 fn is_user(message: &Value) -> bool {
     message["role"] == "user"
+}
+
+/// What the user typed or said, without the turn's notes.
+pub(crate) fn user_text(content: &UserContent) -> Option<&str> {
+    match content {
+        UserContent::Text(text) => Some(text),
+        UserContent::Multimodal(parts) => parts.iter().find_map(|part| match part {
+            ContentPart::Text(text) => Some(text.as_str()),
+            _ => None,
+        }),
+    }
+}
+
+/// The message a chat starts with: `new` when `history` has none.
+pub(crate) fn opening_text<'a>(history: &'a [Value], new: &'a UserContent) -> Option<&'a str> {
+    match history.iter().find(|message| is_user(message)) {
+        Some(message) => stored_text(&message["content"]),
+        None => user_text(new),
+    }
+}
+
+/// The text of a stored message, the one that goes with a picture included.
+fn stored_text(content: &Value) -> Option<&str> {
+    match content {
+        Value::Array(parts) => parts.iter().find_map(|part| part["text"].as_str()),
+        content => content.as_str(),
+    }
 }
 
 /// To the minute: a message is stored a moment before it is sent.
@@ -81,6 +122,7 @@ fn at_minute(
     if !opening {
         context.host.calendar = None;
         context.host.about_user = None;
+        context.host.at_home = None;
     }
     context
 }
@@ -128,6 +170,7 @@ mod tests {
         let first = text(date_message(
             UserContent::text("Bonjour"),
             &history,
+            Some("Bonjour"),
             ctx,
             at("2026-12-23T08:00:31Z"),
         ));
@@ -138,11 +181,12 @@ mod tests {
         let second = text(date_message(
             UserContent::text("Et demain ?"),
             &history,
+            Some("Et demain ?"),
             ctx,
             at("2026-12-23T08:02:01Z"),
         ));
         assert!(second.starts_with("[The current user datetime is 2026-12-23 09:02:00 CET."));
-        assert!(second.ends_with("]\n\nEt demain ?"));
+        assert!(second.contains("]\n\nEt demain ?\n\n(Reply in French"));
 
         history.push(stored("Et demain ?", "2026-12-23T08:02:00Z"));
         let sent = date_history(&history, ctx).unwrap();
@@ -158,12 +202,24 @@ mod tests {
         context.host.whole_lists = true;
         let ctx = Some(&context);
         let now = at("2026-12-23T08:00:31Z");
-        let first = text(date_message(UserContent::text("Bonjour"), &[], ctx, now));
+        let first = text(date_message(
+            UserContent::text("Bonjour"),
+            &[],
+            Some("Bonjour"),
+            ctx,
+            now,
+        ));
         assert!(first.starts_with("[The user's name is Ann.\nCalendar.\nThe current user"));
 
         let history = [stored("Bonjour", "2026-12-23T08:00:30Z")];
         assert_eq!(date_history(&history, ctx).unwrap()[0]["content"], first);
-        let second = text(date_message(UserContent::text("Oui"), &history, ctx, now));
+        let second = text(date_message(
+            UserContent::text("Oui"),
+            &history,
+            Some("Oui"),
+            ctx,
+            now,
+        ));
         assert!(!second.contains("Ann") && second.contains("names every message"));
     }
 
@@ -179,6 +235,12 @@ mod tests {
                 .starts_with("[Calendar.\n")
         );
         assert_eq!(sent[0]["content"][1]["text"], "Qui ?");
+        assert!(
+            sent[0]["content"][2]["text"]
+                .as_str()
+                .unwrap()
+                .contains("French")
+        );
     }
 
     #[test]
@@ -188,6 +250,7 @@ mod tests {
         let sent = text(date_message(
             UserContent::text("Oui"),
             &history,
+            Some("Oui"),
             Some(&context),
             Utc::now(),
         ));
@@ -202,6 +265,7 @@ mod tests {
         let sent = text(date_message(
             UserContent::text("Oui"),
             &history,
+            Some("Oui"),
             Some(&context),
             Utc::now(),
         ));

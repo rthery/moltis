@@ -1,0 +1,413 @@
+//! What is going on at home when a chat opens: today, tomorrow and the weather, read from the
+//! services' own tools and given with the chat's first message (PEN-661).
+//! Without it the model only knows the date, and answers "what's new?" like a stranger.
+//!
+//! Read when a chat opens or starts, never on a timer. What the services answer may hold other
+//! people's words, so only event titles and places go in, cut short. No count of the unread mail:
+//! the model then answers with it instead of reading the mail.
+
+use std::{fmt::Write as _, sync::Arc, time::Duration};
+
+use {
+    chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc},
+    moltis_agents::tool_registry::{AgentTool, ToolRegistry},
+    moltis_common::private_chat::is_private_tool,
+    moltis_sessions::state_store::SessionStateStore,
+    serde::{Deserialize, Serialize},
+    serde_json::{Value, json},
+    tokio::{sync::Mutex, time::Instant},
+    tracing::debug,
+};
+
+const EVENTS: &str = "mcp__diarium__events_list";
+const WEATHER: &str = "mcp__online__weather";
+pub(crate) const TOOLS: [&str; 2] = [EVENTS, WEATHER];
+
+/// A service slower than this is left out.
+const PATIENCE: Duration = Duration::from_secs(3);
+const FRESH: Duration = Duration::from_secs(600);
+/// The same when a service did not answer.
+const RETRY: Duration = Duration::from_secs(60);
+const MAX_EVENTS: usize = 8;
+const EVENING: u32 = 18;
+/// No hour here: the model takes "read at 08:10" for an appointment.
+const HEAD: &str = "Today and tomorrow at home. When the user greets you, asks what is new or what they forget today, answer from it in one or two sentences, and do not ask how you can help:\n";
+const ELSEWHERE: &str = "- any other day or event is not here: look it up with the calendar tools before you say anything about it\n";
+const MAX_TITLE: usize = 60;
+
+const NAMESPACE: &str = "__home_brief";
+const KEY: &str = "today";
+
+/// A message of nothing but these is a greeting, when one of the first ten is there.
+const GREETING: &[&str] = &[
+    "bonjour",
+    "bonsoir",
+    "salut",
+    "coucou",
+    "hello",
+    "hi",
+    "hey",
+    "morning",
+    "evening",
+    "afternoon",
+    "good",
+    "vesta",
+    "a",
+    "à",
+    "toi",
+    "tous",
+    "ma",
+    "belle",
+    "comment",
+    "ça",
+    "ca",
+    "va",
+    "vas",
+    "tu",
+    "bien",
+    "how",
+    "are",
+    "you",
+    "there",
+    "is",
+    "it",
+    "going",
+    "today",
+    "aujourd",
+    "hui",
+    "et",
+    "and",
+    "everyone",
+];
+/// Ways to ask what is going on.
+const NEWS: &[&str] = &[
+    "quoi de neuf",
+    "quoi de beau",
+    "du nouveau",
+    "le programme",
+    "au programme",
+    "j'oublie",
+    "j'ai oublié",
+    "what's new",
+    "what is new",
+    "what's up",
+    "what's on",
+    "what is on",
+    "what's going on",
+    "what is going on",
+    "what's happening",
+    "am i forgetting",
+    "did i forget",
+];
+const NEWS_WORDS: usize = 9;
+
+/// Whether the brief goes with a chat that starts with `text`: a greeting, or "what's new?".
+/// With any other request the model keeps to the days of the brief: it looks for the school
+/// meeting in this week only, or says that nothing is planned next week.
+pub(crate) fn wanted(text: &str) -> bool {
+    let text = text.to_lowercase().replace(['’', 'ʼ'], "'");
+    let mut words = 0;
+    let (mut greets, mut only_greets) = (false, true);
+    for word in text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        words += 1;
+        match GREETING.iter().position(|w| *w == word) {
+            Some(at) => greets |= at < 10,
+            None => only_greets = false,
+        }
+    }
+    (greets && only_greets) || (words <= NEWS_WORDS && NEWS.iter().any(|ask| text.contains(ask)))
+}
+
+/// A brief and the day it was made for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Brief {
+    day: NaiveDate,
+    text: Option<String>,
+}
+
+/// A brief as it was read: which of the tools were there, and whether all of them answered.
+#[derive(Debug, Clone)]
+struct Read {
+    at: Instant,
+    tools: [bool; 2],
+    complete: bool,
+    brief: Brief,
+}
+
+impl Read {
+    /// Services sign in after the first page opens, so a new tool means reading again.
+    fn serves(&self, day: NaiveDate, tools: [bool; 2]) -> bool {
+        let fresh = if self.complete {
+            FRESH
+        } else {
+            RETRY
+        };
+        self.at.elapsed() < fresh && self.brief.day == day && self.tools == tools
+    }
+}
+
+/// The last brief, shared by the chats opened within [`FRESH`].
+#[derive(Debug, Default)]
+pub(crate) struct HomeBrief(Mutex<Option<Read>>);
+
+impl HomeBrief {
+    /// The brief of `session_key`. A chat keeps the one it started with for the day: a local
+    /// server only reuses what it reads again word for word. `keep` when a message is sent.
+    pub(crate) async fn of(
+        &self,
+        session_key: &str,
+        store: Option<&SessionStateStore>,
+        keep: bool,
+        tools: &ToolRegistry,
+        now: DateTime<chrono_tz::Tz>,
+    ) -> Option<String> {
+        let day = now.date_naive();
+        if let Some(store) = store
+            && let Ok(Some(raw)) = store.get(session_key, NAMESPACE, KEY).await
+            && let Ok(brief) = serde_json::from_str::<Brief>(&raw)
+            && brief.day == day
+        {
+            return brief.text;
+        }
+        let brief = self.today(tools, now).await;
+        if keep
+            && brief.text.is_some()
+            && let Some(store) = store
+            && let Ok(raw) = serde_json::to_string(&brief)
+            && let Err(error) = store.set(session_key, NAMESPACE, KEY, &raw).await
+        {
+            debug!(%error, "the brief of this chat was not kept");
+        }
+        brief.text
+    }
+
+    /// Chats opening together wait for one read.
+    async fn today(&self, tools: &ToolRegistry, now: DateTime<chrono_tz::Tz>) -> Brief {
+        let mut last = self.0.lock().await;
+        let there = TOOLS.map(|name| tools.get(name).is_some());
+        let day = now.date_naive();
+        if let Some(read) = last.as_ref().filter(|read| read.serves(day, there)) {
+            return read.brief.clone();
+        }
+        let (text, complete) = match read(tools, now).await {
+            Some((text, complete)) => ((!text.is_empty()).then_some(text), complete),
+            None => (None, false),
+        };
+        let brief = Brief { day, text };
+        *last = Some(Read {
+            at: Instant::now(),
+            tools: there,
+            complete,
+            brief: brief.clone(),
+        });
+        brief
+    }
+}
+
+/// The text, empty when there is nothing to say, and whether every tool there answered.
+async fn read(tools: &ToolRegistry, now: DateTime<chrono_tz::Tz>) -> Option<(String, bool)> {
+    let today = now.date_naive();
+    let tomorrow = today.succ_opt()?;
+    let end = today.checked_add_days(chrono::Days::new(2))?;
+    let midnight = |day: NaiveDate| {
+        let at = now
+            .timezone()
+            .from_local_datetime(&day.and_hms_opt(0, 0, 0)?);
+        Some(at.earliest()?.to_rfc3339_opts(SecondsFormat::Secs, false))
+    };
+    let events = ask(
+        tools.get(EVENTS),
+        json!({"start": midnight(today)?, "end": midnight(end)?, "limit": 30}),
+    );
+    let weather = |day: NaiveDate| ask(tools.get(WEATHER), json!({"start": day.to_string()}));
+    let (events, sky, next_sky) = tokio::join!(events, weather(today), weather(tomorrow));
+
+    let answered = [&events, &sky].map(Option::is_some);
+    let complete = TOOLS.map(|name| tools.get(name).is_some()) == answered;
+
+    let mut text = String::new();
+    if let Some(events) = events.as_ref().and_then(|e| e["events"].as_array()) {
+        say_events(&mut text, events, now);
+    }
+    for (name, sky) in [("today", sky), ("tomorrow", next_sky)] {
+        let from = if name == "today" {
+            now.hour()
+        } else {
+            0
+        };
+        if let Some((town, line)) = sky.as_ref().and_then(|sky| say_weather(sky, from)) {
+            let _ = writeln!(text, "- weather{town} {name}: {line}");
+        }
+    }
+    if !text.is_empty() {
+        text.push_str(ELSEWHERE);
+        text.insert_str(0, HEAD);
+    }
+    Some((text, complete))
+}
+
+/// A read tool's answer as JSON. `None` when the user has no such tool, or it fails.
+async fn ask(tool: Option<Arc<dyn AgentTool>>, arguments: Value) -> Option<Value> {
+    // Private data would make the chat private; a brief must not bring it in unseen.
+    let tool = tool.filter(|tool| !is_private_tool(tool.name()))?;
+    match tokio::time::timeout(PATIENCE, tool.execute(arguments)).await {
+        Ok(Ok(answer)) => as_json(answer),
+        Ok(Err(error)) => {
+            debug!(tool = tool.name(), %error, "left out of the brief");
+            None
+        },
+        Err(_) => {
+            debug!(
+                tool = tool.name(),
+                "left out of the brief: no answer in time"
+            );
+            None
+        },
+    }
+}
+
+/// Services answer JSON, alone or followed by a line for the model.
+fn as_json(answer: Value) -> Option<Value> {
+    let inner = ["structuredContent", "result"]
+        .iter()
+        .find_map(|key| answer.get(key).cloned())
+        .unwrap_or(answer);
+    match inner {
+        Value::String(text) => serde_json::Deserializer::from_str(&text)
+            .into_iter::<Value>()
+            .next()?
+            .ok(),
+        other => Some(other),
+    }
+}
+
+/// One line, cut to `max` characters: titles are other people's words.
+fn short(text: &str, max: usize) -> String {
+    let mut out = String::with_capacity(text.len().min(max * 2));
+    for (i, c) in text
+        .split_whitespace()
+        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
+        .skip(1)
+        .filter(|c| !c.is_control() && !matches!(c, '[' | ']'))
+        .enumerate()
+    {
+        if i == max {
+            out.push('…');
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
+struct Planned {
+    day: NaiveDate,
+    line: String,
+}
+
+/// `None` for what is over: a 4B model tells it as yesterday's, or as still to come.
+fn planned(event: &Value, now: DateTime<chrono_tz::Tz>) -> Option<Planned> {
+    let title = short(event["title"].as_str()?, MAX_TITLE);
+    let start = event["start"].as_str()?;
+    let today = now.date_naive();
+    let mut line = String::new();
+    let day = if let Ok(at) = DateTime::parse_from_rfc3339(start) {
+        let at = at.with_timezone(&now.timezone());
+        let _ = write!(line, "{:02}:{:02} {title}", at.hour(), at.minute());
+        let over = event["end"]
+            .as_str()
+            .and_then(|end| DateTime::parse_from_rfc3339(end).ok())
+            .is_some_and(|end| end < now);
+        if over {
+            return None;
+        }
+        at.date_naive()
+    } else {
+        line.push_str(&title);
+        line.push_str(" (all day)");
+        start.get(..10)?.parse().ok()?
+    };
+    if let Some(place) = event["location"].as_str().filter(|p| !p.trim().is_empty()) {
+        let _ = write!(line, ", {}", short(place, MAX_TITLE));
+    }
+    // An event that began earlier is on today.
+    Some(Planned {
+        day: day.max(today),
+        line,
+    })
+}
+
+/// [`ELSEWHERE`] follows because a 4B model takes a short list for the whole calendar, and
+/// answers "nothing planned" for a day that is not in it.
+fn say_events(text: &mut String, events: &[Value], now: DateTime<chrono_tz::Tz>) {
+    let today = now.date_naive();
+    let all: Vec<Planned> = events.iter().filter_map(|e| planned(e, now)).collect();
+    for (name, day, none) in [
+        ("today", Some(today), "nothing more planned"),
+        ("tomorrow", today.succ_opt(), "nothing planned"),
+    ] {
+        let lines: Vec<&str> = all
+            .iter()
+            .filter(|p| Some(p.day) == day)
+            .map(|p| p.line.as_str())
+            .collect();
+        let _ = match lines.len() {
+            0 => writeln!(text, "- {name}: {none}"),
+            n if n > MAX_EVENTS => writeln!(
+                text,
+                "- {name}: {}; and {} more",
+                lines[..MAX_EVENTS].join("; "),
+                n - MAX_EVENTS
+            ),
+            _ => writeln!(text, "- {name}: {}", lines.join("; ")),
+        };
+    }
+}
+
+/// " in" the town, and the day's weather from the hour `from`. In the evening, only rain
+/// still to come is worth a line.
+fn say_weather(answer: &Value, from: u32) -> Option<(String, String)> {
+    let day = answer["days"].as_array()?.first()?;
+    let mut line = short(day["sky"].as_str()?, 30);
+    if let (Some(low), Some(high)) = (day["min_c"].as_f64(), day["max_c"].as_f64()) {
+        let _ = write!(line, ", {low:.0} to {high:.0} °C");
+    }
+    let wet: Vec<String> = answer["hours"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|hour| hour["rain_mm"].as_f64().is_some_and(|mm| mm >= 0.1))
+        .filter_map(|hour| {
+            let clock = hour["time"].as_str()?.rsplit(' ').next()?;
+            let hour: u32 = clock.split(':').next()?.parse().ok()?;
+            (hour >= from).then(|| short(clock, 5))
+        })
+        .collect();
+    if wet.is_empty() && from >= EVENING {
+        return None;
+    }
+    if !wet.is_empty() {
+        let _ = write!(line, ", wet around {}", wet.join(", "));
+    }
+    let town = answer["place"]["name"]
+        .as_str()
+        .or_else(|| answer["name_town"].as_str());
+    let town = town.map_or_else(String::new, |town| format!(" in {}", short(town, 40)));
+    Some((town, line))
+}
+
+/// `now` where the user is; UTC when the zone is unknown.
+pub(crate) fn local_now(timezone: Option<&str>) -> DateTime<chrono_tz::Tz> {
+    let zone = timezone
+        .and_then(|name| name.trim().parse::<chrono_tz::Tz>().ok())
+        .unwrap_or(chrono_tz::UTC);
+    Utc::now().with_timezone(&zone)
+}
+
+#[allow(clippy::unwrap_used)]
+#[cfg(test)]
+#[path = "brief_tests.rs"]
+mod tests;

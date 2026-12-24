@@ -386,6 +386,8 @@ fn test_runtime_context_injected_when_provided() {
             today: Some("2026-02-17".into()),
             calendar: None,
             about_user: None,
+            at_home: None,
+            written_language: None,
             answer_language: None,
             whole_lists: false,
             provider: Some("openai".into()),

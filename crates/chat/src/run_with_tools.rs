@@ -49,7 +49,7 @@ use crate::{
         send_tool_result_to_channels, send_tool_status_to_channels,
     },
     chat_error::parse_chat_error,
-    dates::{date_history, date_message},
+    dates::{date_history, date_message, user_text},
     memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools, may_search_memory},
     message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
@@ -1023,7 +1023,7 @@ pub(crate) async fn run_with_tools(
         .filter(|host| host.calendar.is_some())
         .and_then(|host| {
             let today = today_in(chrono::Utc::now(), host.timezone.as_deref());
-            crate::calendar::named_dates(remember::user_text(user_content)?, today)
+            crate::calendar::named_dates(user_text(user_content)?, today)
         });
 
     // Fold datetime into the user message content so the message array before
@@ -1039,6 +1039,7 @@ pub(crate) async fn run_with_tools(
     let effective_user_content = date_message(
         noted_user_content.clone(),
         history_raw,
+        user_text(user_content),
         prompt_runtime_context,
         sent_at,
     );
@@ -1188,6 +1189,7 @@ pub(crate) async fn run_with_tools(
                     let retry_user_content = date_message(
                         noted_user_content,
                         &compacted_history_raw,
+                        user_text(user_content),
                         prompt_runtime_context,
                         sent_at,
                     );

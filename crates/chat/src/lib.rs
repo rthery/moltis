@@ -1,4 +1,5 @@
 mod agent_loop;
+mod brief;
 mod calendar;
 pub(crate) mod channel_acks;
 mod channel_compaction;
@@ -10,6 +11,7 @@ mod channels;
 mod compaction;
 mod compaction_run;
 mod dates;
+mod language;
 mod memory_tools;
 mod message;
 mod message_lifecycle;

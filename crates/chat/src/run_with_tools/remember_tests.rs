@@ -258,3 +258,12 @@ async fn a_private_chat_saves_nothing_and_says_so() {
     assert!(kept.lock().unwrap().is_empty());
     assert!(reply.ends_with(FRENCH_PRIVATE_NOTICE));
 }
+
+#[test]
+fn an_offer_to_note_is_no_claim() {
+    assert_eq!(
+        claim("Voici la recette.\n\nVeux-tu que je note tes goûts ?"),
+        None
+    );
+    assert_eq!(claim("C'est noté. Autre chose ?"), Some(true));
+}
