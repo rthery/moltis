@@ -41,7 +41,7 @@ const HELLO: &str = "The user greets you: answer from it in one or two sentences
 const NEWS_ASKED: &str = "The user asks what is going on: name every event of today in one or two sentences, and do not ask how you can help. Then leave it out unless they ask:\n";
 /// Without it she guesses the weather or an event in one first answer of six. Naming either
 /// here makes her bring it up.
-const HOW_ARE_YOU: &str = "Answer this greeting in one short sentence and ask how the user is, offering nothing. Later messages are answered as usual.\n";
+const HOW_ARE_YOU: &str = "Answer this greeting in one short sentence and ask how the user is, offering nothing. Whatever they ask after that, you know nothing about it yet: look it up with your tools before you answer.\n";
 const ELSEWHERE: &str = "- any other day or event is not here: look it up with the calendar tools before you say anything about it\n";
 /// Instead of [`ELSEWHERE`] when the calendar was not read: she makes lessons and appointments up.
 const UNSEEN: &str = "- the calendar cannot be seen: you know nothing of what anyone does or has planned today or any other day, so never tell it, and never say that nothing is planned. Asked what is new or what they forget, give the weather, then say that you cannot see the calendar\n";
