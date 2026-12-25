@@ -860,6 +860,7 @@ function startInitialChatSession(sessionKey: string): void {
 	if (!S.connected) {
 		// The box, its draft and what is sent already belong to this chat.
 		if (gon.familyMode()) {
+			if (sessionKey !== S.activeSessionKey) parkAttachments(S.activeSessionKey);
 			sessionStore.setActive(sessionKey);
 			S.setActiveSessionKey(sessionKey);
 		}

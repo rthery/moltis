@@ -32,6 +32,7 @@ use crate::{
     },
     run_with_tools::run_with_tools,
     streaming::run_streaming,
+    turn_notes::{TurnNotes, turn_notes},
     types::*,
 };
 
@@ -324,6 +325,7 @@ impl LiveChatService {
                 channel: channel_meta,
                 seq: client_seq,
                 run_id: Some(run_id.clone()),
+                turn_notes: None,
             };
 
             let history = match self.load_turn_history(&session_key, history_limits).await {
@@ -851,7 +853,7 @@ impl LiveChatService {
             })
             .map(|s| s.to_string());
         let user_audio = user_audio_path_from_params(&params, &session_key);
-        let user_msg = PersistedMessage::User {
+        let mut user_msg = PersistedMessage::User {
             content: message_content,
             created_at: Some(now_ms()),
             audio: user_audio,
@@ -859,6 +861,7 @@ impl LiveChatService {
             channel: channel_meta,
             seq: client_seq,
             run_id: Some(run_id.clone()),
+            turn_notes: None,
         };
 
         // Discover enabled skills/plugins for prompt injection (gated on
@@ -983,6 +986,7 @@ impl LiveChatService {
         } else {
             Arc::clone(&request_tool_registry)
         };
+        let limited = request_tool_policy.is_some() || !private_context;
         let hook_registry = self.hook_registry.clone();
 
         // Log if tool mode is active but the provider doesn't support tools.
@@ -1151,6 +1155,30 @@ impl LiveChatService {
             }
         }
 
+        let notes = if stream_only {
+            TurnNotes::default()
+        } else {
+            turn_notes(
+                &self.state,
+                &persona,
+                &user_content,
+                &history,
+                &session_key,
+                desired_reply_medium,
+                &runtime_context,
+                private_context,
+                emergency.is_some(),
+            )
+            .await
+        };
+        let sent_notes = notes.sent();
+        if let PersistedMessage::User {
+            turn_notes: stored, ..
+        } = &mut user_msg
+        {
+            stored.clone_from(&notes.stored);
+        }
+
         // Persist the user message now that we know it won't be queued.
         // (Queued messages skip this; they are persisted when replayed.)
         if !ephemeral
@@ -1312,6 +1340,7 @@ impl LiveChatService {
                         &model_id,
                         &tool_registry,
                         &user_content,
+                        sent_notes.as_deref(),
                         &provider_name,
                         &history,
                         &session_key_clone,
@@ -1337,6 +1366,7 @@ impl LiveChatService {
                         private_context,
                         accepted,
                         emergency,
+                        limited,
                     )
                     .await
                 }

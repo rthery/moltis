@@ -221,6 +221,7 @@ fn filter_ui_history(messages: Vec<serde_json::Value>) -> Vec<serde_json::Value>
             }
             if let Some(obj) = msg.as_object_mut() {
                 obj.insert("historyIndex".to_string(), serde_json::json!(idx));
+                obj.remove("turn_notes");
             }
             Some(msg)
         })
@@ -1373,5 +1374,19 @@ pub async fn api_restart_daemon_handler() -> impl IntoResponse {
             SANDBOX_DAEMON_RESTART_FAILED,
             e.to_string(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_notes_for_the_model_stay_on_the_server() {
+        let message =
+            serde_json::json!({"role": "user", "content": "Bonjour", "turn_notes": "[Spoken.]"});
+        assert_eq!(filter_ui_history(vec![message]), [
+            serde_json::json!({"role": "user", "content": "Bonjour", "historyIndex": 0})
+        ]);
     }
 }

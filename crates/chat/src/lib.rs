@@ -26,6 +26,7 @@ mod prompt;
 mod run_with_tools;
 mod service;
 mod streaming;
+mod turn_notes;
 mod types;
 
 pub mod chat_error;

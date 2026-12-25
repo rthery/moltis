@@ -390,7 +390,8 @@ export default {
 		deleteAll: "Supprimer toutes les conversations",
 		deleteAllHint: "Tes souvenirs restent.",
 		deleteAllButton: "Tout supprimer\u2026",
-		deleteAllConfirm: "Supprimer toutes tes conversations\u00a0? Impossible de revenir en arrière. Tes souvenirs restent.",
+		deleteAllConfirm:
+			"Supprimer toutes tes conversations\u00a0? Impossible de revenir en arrière. Tes souvenirs restent.",
 		saveFailed: "Impossible d'enregistrer ce réglage",
 		unarchiveFailed: "Impossible de désarchiver cette conversation",
 		deleteFailed: "Impossible de supprimer cette conversation",
@@ -414,7 +415,7 @@ export default {
 		reconnecting: "Reconnexion\u2026",
 		failed: "Impossible de modifier {{label}}. Réessaie.",
 		slow: "{{label}} prend du temps. Reviens dans une minute.",
-		footer: "{{name}} te demande toujours dans la conversation avant de modifier quoi que ce soit.",
+		footer: "{{name}} te demande toujours dans la conversation avant d'envoyer, de supprimer ou de partager quoi que ce soit, et avant les autres changements importants.",
 	},
 	familyAbout: {
 		title: "À propos",

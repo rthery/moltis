@@ -224,6 +224,7 @@ export default {
 			waiting: "連線恢復後立即傳送。",
 			lostFile: "附加的檔案未保留，請重新加入。",
 			lostFiles: "附加的 {{count}} 個檔案未保留，請重新加入。",
+			tooLong: "訊息太長，無法傳送。請縮短，或將文字作為檔案附加。",
 			filesWait: "連線恢復後才能傳送檔案。您的訊息已保留。",
 			commandsWait: "連線恢復後才能執行命令。您的命令已保留。",
 			cut: "{{name}} 在回答前重新啟動了。請再問一次。",

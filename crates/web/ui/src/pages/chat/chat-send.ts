@@ -5,6 +5,7 @@ import { highlightCodeBlocks } from "../../code-highlight";
 import { dropDraft, type Unsent } from "../../family-drafts";
 import { refreshLocation } from "../../family-location";
 import { bubble, giveBack, hold, isCommand, redraw, sendOnce, setQueuedRenderer } from "../../family-outbox";
+import { fitPhotos } from "../../family-photos-fit";
 import { familyMode } from "../../gon";
 import { newId, renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
 import { t } from "../../i18n";
@@ -330,13 +331,16 @@ function takeFromBox(sessionKey: string, typed: string, text: string): Outgoing 
 }
 
 async function finishSend(outgoing: Outgoing): Promise<void> {
-	const { entry, text, seq, model, images } = outgoing;
+	const { entry, text, seq, model } = outgoing;
 	const { id, key } = entry;
 	let params: ChatSendParams = { text, _seq: seq };
 	if (entry.files) {
 		try {
-			const uploaded = await Promise.all(outgoing.documents.map((file) => uploadDocumentAttachment(file, key)));
-			params = paramsWithFiles(text, seq, images, uploaded);
+			const { fitted, asFiles } = await fitPhotos(outgoing.images, text);
+			const documents = [...outgoing.documents, ...asFiles];
+			const uploaded = await Promise.all(documents.map((file) => uploadDocumentAttachment(file, key)));
+			params = paramsWithFiles(text, seq, fitted, uploaded);
+			outgoing.images = fitted;
 			outgoing.links = uploaded;
 			if (uploaded.length) redraw(id);
 		} catch {

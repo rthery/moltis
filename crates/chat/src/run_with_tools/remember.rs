@@ -221,6 +221,53 @@ const CLAIMS: &[(&str, bool)] = &[
     ("i won't forget", false),
 ];
 
+/// Looser ones, read as a claim only while an offer waits: then our question is all they bring.
+const LOOSE_CLAIMS: &[(&str, bool)] = &[
+    ("je garde cette", true),
+    ("je garde cela", true),
+    ("je garde ça", true),
+    ("je garde ces ", true),
+    ("je garde l'info", true),
+    ("je garde la date", true),
+    ("je garderai", true),
+    ("je le garde", true),
+    ("je la garde", true),
+    ("je les garde", true),
+    ("je sauvegarde", true),
+    ("j'ai sauvegardé", true),
+    ("c'est sauvegardé", true),
+    ("j'enregistre", true),
+    ("je l'ai enregistré", true),
+    ("c'est ajouté", true),
+    ("c'est retenu", true),
+    ("je vais retenir", true),
+    ("je vais noter", true),
+    ("je vais enregistrer", true),
+    ("je me souviens de cette", true),
+    ("je m'en souviens", true),
+    ("m'en souvenir", true),
+    ("je l'ai ajouté", true),
+    ("je les ai ajouté", true),
+    ("dans ma mémoire", true),
+    ("dans mes mémoires", true),
+    ("dans mes souvenirs", true),
+    ("dans mes notes", true),
+    ("i'll keep this", false),
+    ("i'll keep it in", false),
+    ("i'll save", false),
+    ("i'll note", false),
+    ("i've added it", false),
+    ("i have added it", false),
+    ("in my memory", false),
+    ("in my notes", false),
+];
+/// A whole sentence that is a claim: "Noté !".
+const LONE_CLAIMS: &[(&str, bool)] = &[("noté", true), ("noted", false)];
+/// After one of these words, a claim may say that nothing was kept.
+const DENIALS: &[&str] = &[
+    "n", "ne", "pas", "rien", "not", "nothing", "don", "didn", "haven", "won", "can",
+];
+
 /// Request forms that end with a question mark and still ask to keep something.
 const POLITE: &[&str] = &[
     "can you",
@@ -544,15 +591,39 @@ fn asks(message: &str) -> bool {
 /// note it?" ("veux-tu que je note") claims nothing.
 fn claim(reply: &str) -> Option<bool> {
     let reply = plain(reply);
-    let mut told = reply
-        .split_inclusive(['.', '!', '?', '\n'])
-        .filter(|sentence| !sentence.trim_end().ends_with('?'));
-    told.find_map(|sentence| {
+    told(&reply).find_map(|sentence| {
         CLAIMS
             .iter()
             .find(|(phrase, _)| sentence.contains(phrase))
             .map(|&(_, french)| french)
     })
+}
+
+/// The same while an offer waits, in looser words. A denied one is none.
+fn loose_claim(reply: &str) -> Option<bool> {
+    claim(reply).or_else(|| {
+        let reply = plain(reply);
+        told(&reply).find_map(|sentence| {
+            let denied = |at: usize| {
+                sentence[..at]
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| DENIALS.contains(&word))
+            };
+            let alone = sentence.trim_matches(|c: char| !c.is_alphanumeric());
+            LOOSE_CLAIMS
+                .iter()
+                .find(|(phrase, _)| sentence.find(phrase).is_some_and(|at| !denied(at)))
+                .or_else(|| LONE_CLAIMS.iter().find(|(phrase, _)| alone == *phrase))
+                .map(|&(_, french)| french)
+        })
+    })
+}
+
+/// The sentences of `reply` that are no question.
+fn told(reply: &str) -> impl Iterator<Item = &str> {
+    reply
+        .split_inclusive(['.', '!', '?', '\n'])
+        .filter(|sentence| !sentence.trim_end().ends_with('?'))
 }
 
 /// Whether the tool records what the user said somewhere: her memory, a calendar, a list.
@@ -561,6 +632,13 @@ fn writes(tool: &str) -> bool {
         || ["create", "update", "respond", "send"]
             .iter()
             .any(|verb| tool.ends_with(verb))
+}
+
+/// Whether the tool only looks something up. Another may have done what she says.
+fn reads(tool: &str) -> bool {
+    ["_search", "_get", "_list"]
+        .iter()
+        .any(|end| tool.ends_with(end))
 }
 
 const NOT_KEPT: &str = "Nothing was saved: the user did not ask to remember this. They may get a button under your answer to keep it. Answer what they said, and do not say that it is noted or saved.";
@@ -682,11 +760,15 @@ pub(super) struct SaveCheck {
     held: Option<Tried>,
     /// The offer the message says yes to.
     accepted: Option<String>,
+    /// The offer that waited when the message said yes to something else, or to nothing asked.
+    unasked: Option<String>,
     /// Tool calls that went by, each stored as two messages. Held ones and rejected ones are not.
     stored: Arc<AtomicUsize>,
     looked: Arc<AtomicBool>,
     saved: Arc<AtomicBool>,
     wrote: Arc<AtomicBool>,
+    /// A tool that is not known to only read went by.
+    acted: Arc<AtomicBool>,
 }
 
 impl SaveCheck {
@@ -696,6 +778,7 @@ impl SaveCheck {
         user: &UserContent,
         held: Option<Tried>,
         accepted: Option<String>,
+        unasked: Option<String>,
         looked: bool,
         on_event: OnRunnerEvent,
     ) -> (Self, OnRunnerEvent) {
@@ -705,7 +788,8 @@ impl SaveCheck {
         let saved = Arc::new(AtomicBool::new(false));
         let wrote = Arc::new(AtomicBool::new(false));
         let looked = Arc::new(AtomicBool::new(looked));
-        let (seen, written) = (Arc::clone(&saved), Arc::clone(&wrote));
+        let acted = Arc::new(AtomicBool::new(false));
+        let (seen, written, done) = (Arc::clone(&saved), Arc::clone(&wrote), Arc::clone(&acted));
         let (holds, used) = (held.is_some(), Arc::clone(&looked));
         let stored = Arc::new(AtomicUsize::new(0));
         let (ended, offered) = (Arc::clone(&stored), accepted.clone());
@@ -715,6 +799,9 @@ impl SaveCheck {
             {
                 if name != SAVE_TOOL {
                     used.store(true, Ordering::Release);
+                    if !reads(name) {
+                        done.store(true, Ordering::Release);
+                    }
                 } else if holds {
                     return;
                 }
@@ -750,10 +837,12 @@ impl SaveCheck {
                 message,
                 held,
                 accepted,
+                unasked,
                 stored,
                 looked,
                 saved,
                 wrote,
+                acted,
             },
             watched,
         )
@@ -765,22 +854,33 @@ impl SaveCheck {
     }
 
     /// The lasting fact to offer to remember, when nothing recorded it. `memory` is what she
-    /// already knows.
+    /// already knows. The one that waited comes back when `reply` claims to have kept it.
     pub(super) fn offer(
         &self,
         tools: &ToolRegistry,
         context: &Value,
         memory: &str,
+        reply: &str,
     ) -> Option<String> {
         if self.wrote.load(Ordering::Acquire)
             || self.accepted.is_some()
-            || detect(&self.message).is_some()
+            || match detect(&self.message) {
+                None => false,
+                // "Oui, retiens-le", after an offer whose question was not shown.
+                Some(Ask::Vague { .. }) => self.unasked.is_none(),
+                Some(Ask::Fact { .. }) => true,
+            }
             || in_private_chat(context)
             || tools.get(SAVE_TOOL).is_none()
         {
             return None;
         }
         crate::offer::lasting_fact(&self.message)
+            .or_else(|| {
+                self.unasked
+                    .clone()
+                    .filter(|_| detect(&self.message).is_some() || loose_claim(reply).is_some())
+            })
             .or_else(|| {
                 // After another tool, her words may be those of a mail or of a page.
                 self.tried()
@@ -858,9 +958,17 @@ impl SaveCheck {
                 let message = plain(&self.message);
                 let question = message.trim_end().ends_with('?')
                     && !POLITE.iter().any(|form| message.contains(form));
-                match claim(reply) {
+                let waits = offered.is_some() && !question;
+                let claimed = if waits {
+                    loose_claim(reply)
+                } else {
+                    claim(reply)
+                };
+                let unrecorded =
+                    tool_calls_made == 0 || (waits && !self.acted.load(Ordering::Acquire));
+                match claimed {
                     Some(french) if self.tried().is_some() => (0, french),
-                    Some(french) if tool_calls_made == 0 && !question => (0, french),
+                    Some(french) if unrecorded && !question => (0, french),
                     _ => return 0,
                 }
             },

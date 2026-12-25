@@ -5,6 +5,7 @@
 
 import { chatAddMsg } from "./chat-ui";
 import { addUnsent, dropUnsent, isOrdinary, listUnsent, readDraft, type Unsent, writeDraft } from "./family-drafts";
+import { fitsRequest, requestBytes } from "./family-photos-fit";
 import { renderMarkdown, sendRpc } from "./helpers";
 import { t } from "./i18n";
 import { noteLostFiles, type PendingAttachment, returnAttachments } from "./media-drop";
@@ -30,6 +31,9 @@ const RESEND_MS = 60 * 60_000;
 /** A command runs now or not at all. */
 const RESEND_COMMAND_MS = 60_000;
 const ATTEMPTS = 3;
+const SEND_MS = 5_000;
+/** A slow connection: 20 KB a second. */
+const UPLOAD_BYTES_PER_MS = 20;
 /** How long the page waits for unsent messages before it shows the chat. */
 const SHOW_CHAT_MS = 5_000;
 
@@ -51,6 +55,10 @@ const held = new Set<string>();
 const sentHere = new Set<string>();
 const underWay = new Set<string>();
 const queued = new Set<string>();
+/** Messages this tab answers for, and how to let go of them: the other tabs leave those alone. */
+const letGo = new Map<string, () => void>();
+/** Those of another tab, dealt with here if it closes. */
+const watched = new Set<string>();
 let toTray: ((el: HTMLElement, chat: string) => void) | null = null;
 
 export function setQueuedRenderer(render: (el: HTMLElement, chat: string) => void): void {
@@ -69,6 +77,25 @@ export function bubble(id: string): HTMLElement | null {
 	return document.querySelector(`[data-unsent="${id}"]`);
 }
 
+const lockName = (id: string): string => `vesta-unsent:${id}`;
+
+function claim(id: string): void {
+	// Only on HTTPS and localhost.
+	void navigator.locks?.request(lockName(id), () => new Promise<void>((done) => letGo.set(id, done)));
+}
+
+/** Runs `deal` now, or once the tab that sent the message is closed. */
+async function unlessOtherTab(id: string, deal: () => Promise<void>): Promise<void> {
+	if (letGo.has(id) || !navigator.locks) return deal();
+	const free = await navigator.locks.request(lockName(id), { ifAvailable: true }, async (lock) => {
+		if (lock) await deal();
+		return lock !== null;
+	});
+	if (free || watched.has(id)) return;
+	watched.add(id);
+	void navigator.locks.request(lockName(id), deal).finally(() => watched.delete(id));
+}
+
 function markWaiting(el: HTMLElement): void {
 	if (el.querySelector(".family-waiting-note")) return;
 	const note = document.createElement("div");
@@ -83,6 +110,8 @@ function settle(id: string): void {
 	held.delete(id);
 	onPage.delete(id);
 	queued.delete(id);
+	letGo.get(id)?.();
+	letGo.delete(id);
 	const el = bubble(id);
 	el?.querySelector(".family-waiting-note")?.remove();
 	delete el?.dataset.unsent;
@@ -90,11 +119,15 @@ function settle(id: string): void {
 
 /** Null when the connection was cut before an answer. */
 async function attempt(id: string, message: OutgoingParams): Promise<RpcResponse<SentPayload> | null> {
+	if (!fitsRequest(message)) {
+		return { ok: false, error: { code: "PAYLOAD_TOO_LARGE", message: t("chat:family.session.tooLong") } };
+	}
+	const timeoutMs = SEND_MS + requestBytes(message) / UPLOAD_BYTES_PER_MS;
 	underWay.add(id);
 	try {
 		for (let left = ATTEMPTS; ; left--) {
 			if (!S.connected) return null;
-			const res = await sendRpc<SentPayload>("chat.send", message);
+			const res = await sendRpc<SentPayload>("chat.send", message, timeoutMs);
 			if (res.error?.code === "DISCONNECTED") return null;
 			if (res.error?.code === "TIMEOUT") {
 				if (left > 1) continue;
@@ -135,6 +168,7 @@ export function hold(message: Omit<Unsent, "at">, draw: OnPage["draw"], files: O
 	const entry: Unsent = { ...message, at: Date.now() };
 	const { id, key } = entry;
 	if (!isOrdinary(key)) held.add(id);
+	claim(id);
 	if (!addUnsent(entry)) inMemory.set(id, entry);
 	underWay.add(id);
 	sentHere.add(id);
@@ -202,9 +236,11 @@ async function sendAgain(message: Unsent, failed: (chat: string, error: string) 
 export function resendUnsent(failed: (chat: string, error: string) => void): Promise<void> {
 	const all = async (): Promise<void> => {
 		for (const message of unsent()) {
-			// Another connection may have dealt with it in the meantime.
-			const left = !underWay.has(message.id) && unsent().some(({ id }) => id === message.id);
-			if (left) await sendAgain(message, failed);
+			await unlessOtherTab(message.id, async () => {
+				// Another connection, or tab, may have dealt with it in the meantime.
+				const left = !underWay.has(message.id) && unsent().some(({ id }) => id === message.id);
+				if (left) await sendAgain(message, failed);
+			});
 		}
 	};
 	return Promise.race([all(), new Promise<void>((done) => setTimeout(done, SHOW_CHAT_MS))]);

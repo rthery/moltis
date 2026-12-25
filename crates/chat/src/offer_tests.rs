@@ -203,6 +203,16 @@ pub(crate) async fn accepted_offer() -> (Arc<SessionStateStore>, Accepted) {
 }
 
 #[tokio::test]
+async fn a_fact_offered_twice_is_saved_once() {
+    let store = store().await;
+    for run in ["run", "later"] {
+        keep(&mut payload(), Some(&store), "a", run, async { true }).await;
+    }
+    assert_eq!(tapped(&store, "a", "later").await, Tap::Saved(FACT.into()));
+    assert_eq!(tapped(&store, "a", "run").await, Tap::AlreadySaved);
+}
+
+#[tokio::test]
 async fn a_yes_is_to_her_offer_only() {
     let (store, offer) = accepted_offer().await;
     assert_eq!(offer.fact, FACT);
@@ -212,7 +222,7 @@ async fn a_yes_is_to_her_offer_only() {
     let yes = async |key, history: &[Value], message| {
         accepted(Some(&store), key, history, message)
             .await
-            .is_some()
+            .is_some_and(|offer| offer.asked)
     };
     for message in [
         "oui",
@@ -262,6 +272,8 @@ async fn a_yes_is_to_her_offer_only() {
         assert!(!yes("a", &answered(text), "oui").await, "{text}");
     }
     assert!(!yes("a", &[], "oui").await);
+    let unasked = accepted(Some(&store), "a", &answered("C'est bien."), "oui").await;
+    assert!(unasked.is_some_and(|offer| !offer.asked && offer.fact == FACT));
     // Saved already, by a tap.
     assert_eq!(tapped(&store, "a", "run").await, Tap::Saved(FACT.into()));
     assert!(!yes("a", &asked, "oui").await);

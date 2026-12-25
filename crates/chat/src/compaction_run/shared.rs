@@ -448,6 +448,7 @@ pub(super) fn build_middle_marker(middle: &[Value]) -> Value {
         channel: None,
         seq: None,
         run_id: None,
+        turn_notes: None,
     };
     msg.to_value()
 }
@@ -469,6 +470,7 @@ pub(super) fn build_summary_message(body: &str) -> Value {
         channel: None,
         seq: None,
         run_id: None,
+        turn_notes: None,
     };
     msg.to_value()
 }

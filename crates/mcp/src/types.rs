@@ -134,6 +134,9 @@ pub const CONFIRM_META_KEY: &str = "penates/confirm";
 /// `_meta` key of a tool whose results may not be kept: calling it makes the chat private.
 pub const PRIVATE_META_KEY: &str = "penates/private";
 
+/// `_meta` key naming the argument whose files the server describes before the approval.
+pub const PREPARE_META_KEY: &str = "penates/prepare";
+
 /// Behaviour hints of an MCP tool (Vesta fork). A tool without `readOnlyHint: true`
 /// asks the user before each call; one with `openWorldHint: true` asks every time.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -166,6 +169,11 @@ impl McpToolDef {
     /// The approval summary template from `_meta["penates/confirm"]`.
     pub fn confirm_template(&self) -> Option<&str> {
         self.meta.as_ref()?.get(CONFIRM_META_KEY)?.as_str()
+    }
+
+    /// The argument named by `_meta["penates/prepare"]`.
+    pub fn prepared_argument(&self) -> Option<&str> {
+        self.meta.as_ref()?.get(PREPARE_META_KEY)?.as_str()
     }
 
     /// True when `_meta["penates/private"]` is set to anything but `false`.

@@ -253,13 +253,7 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
             info!(tool, "MCP call allowed for this chat");
             return Ok(());
         }
-        if let Some(session) = session_key
-            && self.manager.pending_count_for_session(session).await >= MAX_PENDING_MCP_PER_SESSION
-        {
-            anyhow::bail!(
-                "too many approval requests are waiting in this chat; {tool} did not run"
-            );
-        }
+        self.may_ask(tool, session_key).await?;
         let command = escape_for_prompt(&format!("{tool} {}", call.arguments)).into_owned();
         let details = mcp_prompt_details(&call, self.manager.timeout.as_secs());
         let (request_id, receiver) = self
@@ -291,6 +285,17 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
                 anyhow::bail!("nobody answered the approval request for {tool}; it did not run")
             },
         }
+    }
+
+    async fn may_ask(&self, tool: &str, session_key: Option<&str>) -> anyhow::Result<()> {
+        if let Some(session) = session_key
+            && self.manager.pending_count_for_session(session).await >= MAX_PENDING_MCP_PER_SESSION
+        {
+            anyhow::bail!(
+                "too many approval requests are waiting in this chat; {tool} did not run"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -546,8 +551,12 @@ mod tests {
         let area = AskRule::from_meta(Some(&serde_json::json!({
             "penates/ask": {"area_of": "path", "remember": ["my"]}
         })));
+        let same = AskRule::from_meta(Some(&serde_json::json!({
+            "penates/ask": {"same": ["path"], "without": "attachments"}
+        })));
         let write = "mcp__tablinum__file_write";
         let moving = "mcp__tablinum__file_move";
+        let draft = "mcp__nuntium__mail_draft";
         // Every prompt is answered "Allow in this chat".
         for (tool, ask, path, prompts, can_remember) in [
             (write, &area, "family/a.txt", true, false),
@@ -557,6 +566,9 @@ mod tests {
             (write, &area, "my/../family/a.txt", true, false),
             (moving, &AskRule::Always, "my/a.txt", true, false),
             (moving, &AskRule::Always, "my/a.txt", true, false),
+            (draft, &same, "ann", true, true),
+            (draft, &same, "ann", false, true),
+            (draft, &same, "bob", true, true),
         ] {
             let args = serde_json::json!({"path": path});
             let mut call = mcp_call(tool, &args, "session:a", false);
@@ -904,6 +916,23 @@ mod tests {
     }
 
     #[test]
+    fn a_card_names_each_file_with_its_size() {
+        let path = "family/Docs/lease é.pdf";
+        let args = serde_json::json!({
+            "to": ["a@x"], "attachments": [{"path": path, "size": 245_678, "version": "v7"}],
+        });
+        let mut call = mcp_call("mcp__nuntium__mail_send_files", &args, "session:a", true);
+        call.confirm = Some("Send to {to} with the files {attachments}");
+        let details = mcp_prompt_details(&call, 120);
+        let summary = details["summary"].as_str().unwrap_or_default();
+        assert!(
+            summary.contains(path) && summary.contains("245678"),
+            "{summary}"
+        );
+        assert_eq!(details["canRemember"], false);
+    }
+
+    #[test]
     fn french_card_must_show_the_same_arguments() {
         let args = serde_json::json!({"name": "<b>No\u{202E}l</b>", "count": 25, "note": "x"});
         let details = |title: &str, confirm: &str| {
@@ -949,6 +978,25 @@ mod tests {
             escape_for_prompt("a\u{202E}b\u{2066}c\u{200D}d\u{0007}e\u{FEFF}\nf\u{E0041}"),
             "a\\u{202E}b\\u{2066}c\\u{200D}d\\u{0007}e\\u{FEFF}\nf\\u{E0041}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_call_that_always_asks_takes_no_earlier_grant() {
+        use moltis_mcp_agent_bridge::McpCallGate;
+        let mgr = Arc::new(ApprovalManager::default());
+        let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));
+        let tool = "mcp__visum__album_add";
+        let remember = serde_json::json!({"decision": "approved", "remember": "session"});
+        assert!(call_and_answer(&mgr, &gate, tool, false, remember).await);
+        assert!(mgr.has_session_grant("session:a", tool).await);
+
+        let args = serde_json::json!({});
+        let mut call = mcp_call(tool, &args, "session:a", false);
+        call.ask = &AskRule::Always;
+        let wait = std::time::Duration::from_millis(50);
+        let asked = tokio::time::timeout(wait, gate.approve(call)).await;
+        assert!(asked.is_err(), "it ran without a card");
+        assert_eq!(mgr.pending_count_for_session("session:a").await, 1);
     }
 
     #[tokio::test]

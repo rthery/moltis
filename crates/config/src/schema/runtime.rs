@@ -150,6 +150,10 @@ pub struct McpConfig {
     /// servers' `readOnlyHint` is then ignored (Vesta fork, written by the front door).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_only_tools: Option<Vec<String>>,
+    /// The only MCP tools whose server may describe the files of a call before its approval
+    /// (`penates/prepare`, Vesta fork, written by the front door).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prepared_tools: Vec<String>,
 }
 
 impl Default for McpConfig {
@@ -158,6 +162,7 @@ impl Default for McpConfig {
             request_timeout_secs: default_mcp_request_timeout_secs(),
             servers: HashMap::new(),
             read_only_tools: None,
+            prepared_tools: Vec::new(),
         }
     }
 }

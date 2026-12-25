@@ -28,7 +28,7 @@ pub(crate) fn format_recalled_context(results: &[moltis_memory::search::SearchRe
 }
 
 #[cfg(feature = "metrics")]
-pub(super) fn record_prefetch_metric(status: &'static str, start: Instant) {
+pub(crate) fn record_prefetch_metric(status: &'static str, start: Instant) {
     use moltis_metrics::{counter, histogram, labels, memory as mem_metrics};
     counter!(mem_metrics::PREFETCH_TOTAL, labels::STATUS => status).increment(1);
     histogram!(mem_metrics::PREFETCH_DURATION_SECONDS).record(start.elapsed().as_secs_f64());

@@ -44,6 +44,9 @@ pub enum PersistedMessage {
         /// Agent run ID that processes this message (parent→child link).
         #[serde(skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
+        /// Notes the model got with this message, to send it again word for word.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_notes: Option<String>,
     },
     Assistant {
         content: String,
@@ -203,6 +206,7 @@ impl PersistedMessage {
             channel: None,
             seq: None,
             run_id: None,
+            turn_notes: None,
         }
     }
 
@@ -216,6 +220,7 @@ impl PersistedMessage {
             channel: Some(channel),
             seq: None,
             run_id: None,
+            turn_notes: None,
         }
     }
 
@@ -229,6 +234,7 @@ impl PersistedMessage {
             channel: None,
             seq: None,
             run_id: None,
+            turn_notes: None,
         }
     }
 
@@ -245,6 +251,7 @@ impl PersistedMessage {
             channel: Some(channel),
             seq: None,
             run_id: None,
+            turn_notes: None,
         }
     }
 
@@ -429,6 +436,7 @@ mod tests {
             channel: None,
             seq: None,
             run_id: None,
+            turn_notes: None,
         };
         let json = serde_json::to_value(&msg).unwrap();
         assert_eq!(json["role"], "user");
@@ -450,6 +458,7 @@ mod tests {
             channel: None,
             seq: None,
             run_id: None,
+            turn_notes: None,
         };
         let json = serde_json::to_value(&msg).unwrap();
         assert_eq!(json["role"], "user");
@@ -544,6 +553,7 @@ mod tests {
             channel: None,
             seq: None,
             run_id: None,
+            turn_notes: None,
         };
         let json = serde_json::to_value(&msg).unwrap();
         assert_eq!(json["role"], "user");
@@ -568,6 +578,7 @@ mod tests {
             channel: None,
             seq: None,
             run_id: None,
+            turn_notes: None,
         };
         let json = serde_json::to_value(&msg).unwrap();
         assert_eq!(json["documents"][0]["display_name"], "report.pdf");

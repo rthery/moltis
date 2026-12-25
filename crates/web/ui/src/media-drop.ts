@@ -2,6 +2,7 @@
 // Handles drag-and-drop file upload, clipboard paste, and
 // attachment preview strip above the chat input area.
 
+import { familyMode } from "./gon";
 import { documentIcon, formatDocSize } from "./helpers";
 import { t } from "./i18n";
 import * as S from "./state";
@@ -45,7 +46,8 @@ const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
 const MAX_INLINE_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 function isImageFile(file: File): boolean {
-	return file.type.split("/", 1)[0] === "image" && file.size <= MAX_INLINE_IMAGE_SIZE;
+	// Vesta makes them smaller when they are sent.
+	return file.type.split("/", 1)[0] === "image" && (familyMode() || file.size <= MAX_INLINE_IMAGE_SIZE);
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -199,7 +201,8 @@ export function returnAttachments(chat: string, files: readonly PendingAttachmen
 }
 
 async function handleFiles(files: FileList | File[]): Promise<void> {
-	for (const file of files) {
+	// The input empties its own list while the first one is read.
+	for (const file of [...files]) {
 		if (file.size > MAX_FILE_SIZE) continue;
 		try {
 			const dataUrl = isImageFile(file) ? await readFileAsDataUrl(file) : undefined;

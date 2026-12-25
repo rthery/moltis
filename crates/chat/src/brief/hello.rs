@@ -138,6 +138,21 @@ mod tests {
     }
 
     #[test]
+    fn a_greeting_with_stored_notes_is_left_out() {
+        for spoken in ["Bonjour", "Bonjour Vesta"] {
+            let mut hello = moltis_sessions::PersistedMessage::user(spoken);
+            if let moltis_sessions::PersistedMessage::User { turn_notes, .. } = &mut hello {
+                *turn_notes = Some("[Spoken.]\n\n[vendredi: 2026-12-25]".into());
+            }
+            let answer = json!({"role": "assistant", "content": ANSWER});
+            let mut history = vec![hello.to_value(), answer];
+            assert!(history[0]["turn_notes"].is_string());
+            leave_hello_out(&mut history, Some("Léa a encore perdu son bonnet"));
+            assert!(history.is_empty(), "{spoken}");
+        }
+    }
+
+    #[test]
     fn coming_back_to_her_answer_keeps_it_for_the_rest_of_the_chat() {
         for new in [
             "C'est à quelle heure ?",

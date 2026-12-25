@@ -155,6 +155,7 @@ fn filter_ui_history(messages: Vec<Value>) -> Vec<Value> {
             }
             if let Some(obj) = msg.as_object_mut() {
                 obj.insert("historyIndex".to_string(), serde_json::json!(idx));
+                obj.remove("turn_notes");
             }
             Some(msg)
         })

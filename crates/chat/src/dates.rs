@@ -1,7 +1,7 @@
 //! Where the user, the calendar and the time go in a chat. A local server only reuses what
 //! it read word for word, so an earlier message is sent again exactly as it was the first
 //! time: the user and the calendar once, on the chat's first message, and each message with
-//! its own time.
+//! its own time and the notes stored with it.
 
 use std::borrow::Cow;
 
@@ -40,15 +40,20 @@ pub(crate) fn date_history(
             continue;
         };
         let note = reply_language_note(Some(&context));
+        let turn_notes = message["turn_notes"].as_str().map(String::from);
         match &mut message["content"] {
             Value::String(text) => {
-                text.insert_str(0, &format!("[{dates}]\n\n"));
+                let turn_notes = turn_notes.map_or_default(|notes| format!("{notes}\n\n"));
+                text.insert_str(0, &format!("[{dates}]\n\n{turn_notes}"));
                 if let Some(note) = note {
                     text.push_str("\n\n");
                     text.push_str(note);
                 }
             },
             Value::Array(parts) => {
+                if let Some(notes) = turn_notes {
+                    parts.insert(0, json!({"type": "text", "text": notes}));
+                }
                 parts.insert(0, json!({"type": "text", "text": format!("[{dates}]")}));
                 parts.extend(note.map(|note| json!({"type": "text", "text": note})));
             },
@@ -240,6 +245,36 @@ mod tests {
             now,
         ));
         assert!(!second.contains("Ann") && second.contains("names every message"));
+    }
+
+    #[test]
+    fn a_message_is_sent_again_with_its_notes() {
+        let context = context(Some("Calendar."));
+        let ctx = Some(&context);
+        let mut asked = stored("Et le 3 janvier ?", "2026-12-23T08:00:30Z");
+        asked["turn_notes"] = json!("[Spoken.]\n\n[3 janvier: 2027-01-03]");
+        let noted = crate::message::prepend_turn_notes(UserContent::text("Et le 3 janvier ?"), &[
+            asked["turn_notes"].as_str(),
+        ]);
+        let first = text(date_message(
+            noted,
+            &[],
+            Some("Et le 3 janvier ?"),
+            ctx,
+            at("2026-12-23T08:00:31Z"),
+        ));
+        assert!(first.contains("]\n\n[Spoken.]\n\n[3 janvier: 2027-01-03]\n\nEt le 3 janvier ?"));
+        assert_eq!(date_history(&[asked], ctx).unwrap()[0]["content"], first);
+    }
+
+    #[test]
+    fn a_picture_is_sent_again_with_its_notes() {
+        let context = context(Some("Calendar."));
+        let history = [json!({"role": "user", "turn_notes": "[Spoken.]",
+            "content": [{"type": "text", "text": "Qui ?"}]})];
+        let sent = date_history(&history, Some(&context)).unwrap();
+        assert_eq!(sent[0]["content"][1]["text"], "[Spoken.]");
+        assert_eq!(sent[0]["content"][2]["text"], "Qui ?");
     }
 
     #[test]

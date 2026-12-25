@@ -17,6 +17,70 @@ use {
     tokio::sync::RwLock,
 };
 
+/// Cleans up arguments before forwarding to the MCP server:
+/// 1. Strip internal metadata keys (e.g. _session_key) injected by the agent runner, which
+///    break servers with strict validation.
+/// 2. Strip null values, which arise from strict-mode schema patching that makes optional
+///    properties nullable. MCP servers expect optional fields to be absent, not null.
+fn cleaned(params: serde_json::Value) -> serde_json::Value {
+    match params {
+        serde_json::Value::Object(mut map) => {
+            map.retain(|k, v| !k.starts_with('_') && !v.is_null());
+            strip_nulls_recursive(&mut map);
+            serde_json::Value::Object(map)
+        },
+        other => other,
+    }
+}
+
+/// Whether `ready` is `asked` with nothing but a size and a version put to each path of
+/// `argument`, in the same order. A path named again is there once.
+fn only_describes(
+    asked: &serde_json::Map<String, serde_json::Value>,
+    ready: &serde_json::Map<String, serde_json::Value>,
+    argument: &str,
+) -> bool {
+    let path = |file: &serde_json::Value| {
+        file.as_str()
+            .or_else(|| file.get("path")?.as_str())
+            .map(str::to_owned)
+    };
+    let described = |file: &serde_json::Value| {
+        file.as_object().is_some_and(|f| {
+            f.len() == 3
+                && f.get("size").is_some_and(serde_json::Value::is_u64)
+                && f.get("version").is_some_and(serde_json::Value::is_string)
+        })
+    };
+    let same_files = |asked: &serde_json::Value, ready: &serde_json::Value| {
+        let (Some(asked), Some(ready)) = (asked.as_array(), ready.as_array()) else {
+            return false;
+        };
+        let mut paths: Vec<Option<String>> = Vec::with_capacity(asked.len());
+        for file in asked {
+            let path = path(file);
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        paths.len() == ready.len()
+            && paths
+                .iter()
+                .zip(ready)
+                .all(|(asked, ready)| described(ready) && asked.is_some() && path(ready) == *asked)
+    };
+    asked.len() == ready.len()
+        && asked.iter().all(|(key, value)| {
+            ready.get(key).is_some_and(|r| {
+                if key == argument {
+                    same_files(value, r)
+                } else {
+                    value == r
+                }
+            })
+        })
+}
+
 /// Recursively strip null values from nested objects and arrays.
 ///
 /// Top-level null stripping is handled by the caller; this recurses into
@@ -82,6 +146,7 @@ pub struct McpToolBridge {
     open_world: bool,
     closed_world: bool,
     private: bool,
+    prepared: Option<String>,
     ask: AskRule,
     title: Option<String>,
     confirm: Option<String>,
@@ -121,6 +186,7 @@ impl McpToolBridge {
             open_world: tool_def.is_open_world(),
             closed_world: tool_def.is_closed_world(),
             private: tool_def.is_private(),
+            prepared: tool_def.prepared_argument().map(str::to_owned),
             ask: AskRule::from_meta(tool_def.meta.as_ref()),
             title: tool_def.display_title().map(str::to_owned),
             confirm: tool_def.confirm_template().map(str::to_owned),
@@ -202,6 +268,43 @@ impl McpToolBridge {
         self.private
     }
 
+    /// The argument whose files the server describes before the approval (`penates/prepare`).
+    pub fn prepared_argument(&self) -> Option<&str> {
+        self.prepared.as_deref()
+    }
+
+    /// `params` with the size and version of each file named in `argument`, from the server's
+    /// unlisted `<tool>.prepare`. An answer that changes anything else is refused. The
+    /// runner's internal keys are kept.
+    pub async fn prepare(
+        &self,
+        params: serde_json::Value,
+        argument: &str,
+    ) -> Result<serde_json::Value> {
+        let internal: Vec<_> = params
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(k, _)| k.starts_with('_'))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let asked = cleaned(params);
+        let name = format!("{}.prepare", self.original_name);
+        let mut answer = self.call(&name, asked.clone()).await?;
+        let ready = answer.get_mut("arguments").map(serde_json::Value::take);
+        match (asked, ready) {
+            (serde_json::Value::Object(asked), Some(serde_json::Value::Object(mut ready)))
+                if only_describes(&asked, &ready, argument) =>
+            {
+                ready.extend(internal);
+                Ok(serde_json::Value::Object(ready))
+            },
+            _ => Err(Error::message(
+                "the service changed what was asked; nothing was done",
+            )),
+        }
+    }
+
     /// What "Allow in this chat" covers for this tool.
     pub fn ask_rule(&self) -> &AskRule {
         &self.ask
@@ -240,20 +343,13 @@ impl McpAgentTool for McpToolBridge {
     }
 
     async fn execute(&self, params: serde_json::Value) -> Result<serde_json::Value> {
-        // Clean up arguments before forwarding to the MCP server:
-        // 1. Strip internal metadata keys (e.g. _session_key) injected by the
-        //    agent runner — these break servers with strict validation.
-        // 2. Strip null values — these arise from strict-mode schema patching
-        //    that makes optional properties nullable.  MCP servers expect
-        //    optional fields to be absent, not null.
-        let params = match params {
-            serde_json::Value::Object(mut map) => {
-                map.retain(|k, v| !k.starts_with('_') && !v.is_null());
-                strip_nulls_recursive(&mut map);
-                serde_json::Value::Object(map)
-            },
-            other => other,
-        };
+        self.call(&self.original_name, params).await
+    }
+}
+
+impl McpToolBridge {
+    async fn call(&self, name: &str, params: serde_json::Value) -> Result<serde_json::Value> {
+        let params = cleaned(params);
 
         // Resolve the client for every call. Restarts replace the slot's
         // client instance, while agent turns may retain this bridge for the
@@ -261,7 +357,7 @@ impl McpAgentTool for McpToolBridge {
         let client = self.client_slot.read_client().await.ok_or_else(|| {
             Error::message(format!("MCP server '{}' is not running", self.server_name))
         })?;
-        let result = client.call_tool(&self.original_name, params).await?;
+        let result = client.call_tool(name, params).await?;
 
         if result.is_error {
             let text = result
@@ -704,6 +800,92 @@ mod tests {
         }
 
         async fn shutdown(&mut self) {}
+    }
+
+    #[tokio::test]
+    async fn a_preparation_may_only_describe_the_files() {
+        let tool_def: McpToolDef = serde_json::from_value(serde_json::json!({
+            "name": "send", "inputSchema": {}, "_meta": {"penates/prepare": "files"},
+        }))
+        .unwrap();
+        let prepare = async |params: &serde_json::Value, structured: serde_json::Value| {
+            let client: Arc<RwLock<dyn McpClientTrait>> =
+                Arc::new(RwLock::new(StaticResultClient {
+                    result: ToolsCallResult {
+                        content: Vec::new(),
+                        structured_content: Some(structured),
+                        is_error: false,
+                    },
+                }));
+            let bridge = McpToolBridge::new("svc", &tool_def, client);
+            assert_eq!(bridge.prepared_argument(), Some("files"));
+            bridge.prepare(params.clone(), "files").await
+        };
+        let file = |path: &str| serde_json::json!({"path": path, "size": 12, "version": "v"});
+        let good = serde_json::json!({
+            "to": ["a@x"], "subject": "s", "body": "b", "files": [file("p"), file("q")],
+        });
+        // Named by its path, or with an invented version.
+        let invented = serde_json::json!({"path": "q", "size": 1, "version": "1.0"});
+        let asked = serde_json::json!({
+            "to": ["a@x"], "subject": "s", "body": "b", "files": ["p", invented],
+            "cc": null, "_session_key": "s1",
+        });
+        let mut wanted = good.clone();
+        wanted["_session_key"] = "s1".into();
+        let ready = prepare(&asked, serde_json::json!({ "arguments": good })).await;
+        assert_eq!(ready.unwrap(), wanted);
+
+        // A file named again is there once; it does not hide another one.
+        let mut twice = asked.clone();
+        twice["files"] = serde_json::json!(["p", file("p"), "q", "p"]);
+        let ready = prepare(&twice, serde_json::json!({ "arguments": good })).await;
+        assert_eq!(ready.unwrap(), wanted);
+        for files in [
+            serde_json::json!([file("p"), file("p"), file("q"), file("p")]),
+            serde_json::json!([file("p")]),
+            serde_json::json!([file("p"), file("r")]),
+        ] {
+            let mut bad = good.clone();
+            bad["files"] = files.clone();
+            let refused = prepare(&twice, serde_json::json!({ "arguments": bad })).await;
+            assert!(refused.is_err(), "{files}");
+        }
+
+        for (key, value) in [
+            ("to", serde_json::json!(["eve@x"])),
+            ("to", serde_json::json!(["a@x", "eve@x"])),
+            ("cc", serde_json::json!(["eve@x"])),
+            ("subject", "other".into()),
+            ("body", "other".into()),
+            ("_session_key", "s2".into()),
+            ("files", serde_json::json!([file("q"), file("p")])),
+            ("files", serde_json::json!([file("p")])),
+            (
+                "files",
+                serde_json::json!([file("p"), file("q"), file("r")]),
+            ),
+            ("files", serde_json::json!([file("p"), file("r")])),
+            ("files", serde_json::json!(["p", "q"])),
+            (
+                "files",
+                serde_json::json!([file("p"), {"path": "q", "size": 1, "version": "v", "x": 1}]),
+            ),
+        ] {
+            let mut bad = good.clone();
+            bad[key] = value.clone();
+            let refused = prepare(&asked, serde_json::json!({ "arguments": bad })).await;
+            assert!(refused.is_err(), "{key}: {value}");
+        }
+        let mut less = good.clone();
+        less.as_object_mut().unwrap().remove("body");
+        for bad in [
+            serde_json::json!({ "arguments": less }),
+            serde_json::json!({}),
+            good,
+        ] {
+            assert!(prepare(&asked, bad).await.is_err());
+        }
     }
 
     #[tokio::test]

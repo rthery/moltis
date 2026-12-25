@@ -50,8 +50,8 @@ use crate::{
     },
     chat_error::parse_chat_error,
     dates::{date_history, date_message, stored_text, user_text},
-    memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools, may_search_memory},
-    message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
+    memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools},
+    message::{apply_voice_reply_suffix, prepend_turn_notes},
     models::DisabledModelsStore,
     prompt::{
         apply_runtime_tool_filters, build_policy_context, build_tool_context,
@@ -73,7 +73,7 @@ use channel_tasks::channel_task_update;
 mod recall;
 pub(crate) use recall::format_recalled_context;
 #[cfg(feature = "metrics")]
-use recall::record_prefetch_metric;
+pub(crate) use recall::record_prefetch_metric;
 
 #[path = "run_with_tools/remember.rs"]
 mod remember;
@@ -108,6 +108,7 @@ pub(crate) async fn run_with_tools(
     model_id: &str,
     tool_registry: &Arc<RwLock<ToolRegistry>>,
     user_content: &UserContent,
+    turn_notes: Option<&str>,
     provider_name: &str,
     history_raw: &[Value],
     session_key: &str,
@@ -133,6 +134,7 @@ pub(crate) async fn run_with_tools(
     private_context: bool,
     accepted: Option<crate::offer::Accepted>,
     emergency: Option<String>,
+    limited: bool,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
     let skills = if private_context {
@@ -192,6 +194,10 @@ pub(crate) async fn run_with_tools(
             persona.config.memory.agent_write_mode,
         );
     }
+    let (accepted, unasked) = match accepted {
+        Some(offer) if !offer.asked => (None, Some(offer.fact)),
+        accepted => (accepted, None),
+    };
     let accepted_fact = accepted.as_ref().map(|offer| offer.fact.clone());
     let held_saves = if let Some(offer) = accepted {
         let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
@@ -217,52 +223,6 @@ pub(crate) async fn run_with_tools(
         filtered_registry = moltis_agents::lazy_tools::wrap_registry_lazy(filtered_registry);
     }
 
-    // ── Memory prefetch ────────────────────────────────────────────────
-    // Query long-term memory with the user's message and put relevant results
-    // next to that message as `<recalled_context>`: in the system prompt they
-    // would change it every turn and lose a local model's cache.
-    let mut recalled_context: Option<String> = None;
-    if private_context && !is_told && persona.config.memory.enable_prefetch {
-        let query_text = match user_content {
-            UserContent::Text(t) => Some(t.as_str()),
-            UserContent::Multimodal(parts) => parts.iter().find_map(|p| match p {
-                moltis_agents::model::ContentPart::Text(t) => Some(t.as_str()),
-                _ => None,
-            }),
-        };
-        if let Some(query) = query_text
-            && query.len() >= 10
-            && !query.starts_with('/')
-            && let Some(manager) = state.memory_manager()
-            && may_search_memory(manager.as_ref(), session_key)
-        {
-            #[cfg(feature = "metrics")]
-            let prefetch_start = Instant::now();
-
-            let limit = persona.config.memory.prefetch_limit.clamp(1, 10);
-            match manager.search(query, limit).await {
-                Ok(results) if !results.is_empty() => {
-                    recalled_context = Some(format_recalled_context(&results));
-                    #[cfg(feature = "metrics")]
-                    record_prefetch_metric("hit", prefetch_start);
-                    info!(
-                        results = results.len(),
-                        session = %session_key,
-                        "memory prefetch: injected recalled context"
-                    );
-                },
-                Ok(_) => {
-                    #[cfg(feature = "metrics")]
-                    record_prefetch_metric("miss", prefetch_start);
-                },
-                Err(e) => {
-                    #[cfg(feature = "metrics")]
-                    record_prefetch_metric("error", prefetch_start);
-                    warn!(error = %e, "memory prefetch failed");
-                },
-            }
-        }
-    }
     let effective_memory_text = private_context
         .then_some(persona.memory_text.as_deref())
         .flatten();
@@ -382,6 +342,7 @@ pub(crate) async fn run_with_tools(
         user_content,
         held_saves,
         accepted_fact,
+        unasked,
         remember::foreign_words(
             history_raw,
             prompt_runtime_context.is_some_and(|context| context.host.at_home.is_some()),
@@ -1051,32 +1012,11 @@ pub(crate) async fn run_with_tools(
         Some(chat_history)
     };
 
-    let named_dates = prompt_runtime_context
-        .map(|context| &context.host)
-        .filter(|host| host.calendar.is_some())
-        .and_then(|host| {
-            let today = today_in(chrono::Utc::now(), host.timezone.as_deref());
-            let text = user_text(user_content)?;
-            let not_read = || {
-                let read = history_raw.iter().any(|message| {
-                    message["tool_name"]
-                        .as_str()
-                        .is_some_and(|name| name.starts_with("mcp__diarium__events_"))
-                });
-                read.then(|| crate::calendar::day_not_read(text, today))?
-            };
-            crate::calendar::named_dates(text, today).or_else(not_read)
-        });
-
     // Fold datetime into the user message content so the message array before
     // it stays positionally stable, preserving KV cache prefix matching for
     // local LLMs (llama.cpp, Ollama, LM Studio) and prompt-cache hits for
     // cloud providers.
-    let noted_user_content = prepend_turn_notes(user_content.clone(), &[
-        recalled_context.as_deref(),
-        conversation_note(desired_reply_medium),
-        named_dates.as_deref(),
-    ]);
+    let noted_user_content = prepend_turn_notes(user_content.clone(), &[turn_notes]);
     let sent_at = chrono::Utc::now();
     let effective_user_content = date_message(
         noted_user_content.clone(),
@@ -1097,6 +1037,7 @@ pub(crate) async fn run_with_tools(
     tool_context["_trace_correlation_key"] = serde_json::json!(run_id);
     // Always set, so that the model's own arguments cannot set it.
     tool_context[private_chat::ALLOWED_KEY] = serde_json::json!(private_allowed);
+    tool_context[private_chat::LIMITED_KEY] = serde_json::json!(limited);
     if let Some(controls) = tool_controls {
         if let Some(active_tools) = controls.active_tools {
             tool_context["active_tools"] = serde_json::json!(active_tools);
@@ -1327,10 +1268,12 @@ pub(crate) async fn run_with_tools(
 
     let remember_offer = (family && !is_told)
         .then(|| {
+            let reply = result.as_ref().map_or("", |run| run.text.as_str());
             save_check.offer(
                 &filtered_registry,
                 &tool_context,
                 effective_memory_text.unwrap_or_default(),
+                reply,
             )
         })
         .flatten();
