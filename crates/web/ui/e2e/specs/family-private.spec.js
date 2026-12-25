@@ -127,7 +127,7 @@ test.describe("Family mode private chat", () => {
 		await page.locator('[data-provider="custom-splash"]').click();
 		await page.locator("#chatInput").fill(`Tell the other one ${MARKER}`);
 		await page.locator("#sendBtn").click();
-		await expect(page.locator("#messages")).toContainText("This chat holds private data", { timeout: 30_000 });
+		await expect(page.locator("#messages")).toContainText("This chat has private data", { timeout: 30_000 });
 
 		expect(filesWith(MARKER)).toEqual([]);
 		expect(await kept(page)).not.toContain(MARKER);

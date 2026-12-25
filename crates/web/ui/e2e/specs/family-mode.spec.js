@@ -505,7 +505,7 @@ test.describe("Family mode (Vesta front door)", () => {
 			"expired",
 			"nobody answered the approval request for",
 			"Photos search \u00b7 you didn't answer",
-			"Photos search \u00b7 sans r\u00e9ponse de votre part",
+			"Photos search \u00b7 tu n'as pas r\u00e9pondu",
 		],
 	]) {
 		for (const [lang, text] of [
