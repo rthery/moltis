@@ -913,6 +913,14 @@ async fn admit_queued_turn(
     let queue = queues.entry(session_key.to_string()).or_default();
     let reserved_replay = queued_replay && queue.draining;
 
+    if let Some(at) = queue
+        .messages
+        .iter()
+        .position(|queued| super::chat_impl::message_id::is_same(&queued.params, &params))
+    {
+        return TurnAdmission::Queued(at + 1);
+    }
+
     if !reserved_replay && (queue.draining || !queue.messages.is_empty()) {
         queue.messages.push_back(QueuedMessage { params });
         return TurnAdmission::Queued(queue.messages.len());
@@ -1066,6 +1074,19 @@ mod tests {
             .collect();
         assert_eq!(texts, ["second", "third"]);
         drop(permit);
+    }
+
+    #[tokio::test]
+    async fn a_message_sent_again_waits_once() {
+        let queues = Arc::new(RwLock::new(HashMap::new()));
+        let semaphore = Arc::new(Semaphore::new(1));
+        let _running = Arc::clone(&semaphore).acquire_owned().await.unwrap();
+        for (id, at) in [("one", 1), ("two", 2), ("one", 1)] {
+            let params = json!({"text": id, "_message_id": id});
+            let turn = admit_queued_turn(&queues, Arc::clone(&semaphore), "s", params, false).await;
+            assert!(matches!(turn, TurnAdmission::Queued(position) if position == at));
+        }
+        assert_eq!(queues.read().await["s"].messages.len(), 2);
     }
 
     #[tokio::test]

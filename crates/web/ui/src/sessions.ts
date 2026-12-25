@@ -1,7 +1,8 @@
 // ── Sessions: list, switch, status helpers ──────────────────
 
+import { forgetChat, rememberNewChat, unsentNewChat } from "./family-drafts";
 import { familyMode } from "./gon";
-import { sendRpc } from "./helpers";
+import { newId, sendRpc } from "./helpers";
 import { currentPrefix, navigate, sessionPath } from "./router";
 import { clearSessionHistoryCache } from "./sessions/session-history";
 import { updateChatSessionHeader } from "./sessions/session-render";
@@ -435,6 +436,7 @@ export function removeSessionFromClientState(
 	const opts = options || {};
 	if (!key) return false;
 	const removedActive = sessionStore.activeSessionKey.value === key;
+	forgetChat(key);
 	const removed = sessionStore.remove(key);
 	if (!removed) return false;
 	const nextKey = opts.nextKey || sessionStore.activeSessionKey.value || "main";
@@ -450,12 +452,10 @@ export function removeSessionFromClientState(
 
 // ── New session button ──────────────────────────────────────
 export function startNewSession(initialMessage?: string): void {
-	const id = crypto.randomUUID
-		? crypto.randomUUID()
-		: ([1e7].toString() + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, (c) =>
-				(Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16),
-			);
-	const key = `session:${id}`;
+	const message = initialMessage?.trim();
+	const unsent = familyMode() && !message ? unsentNewChat() : null;
+	const key = unsent || `session:${newId()}`;
+	if (familyMode()) rememberNewChat(key);
 	const filterId = projectStore.projectFilterId.value;
 	if (currentPrefix === "/chats") {
 		switchSession(key, null, filterId || undefined);
@@ -463,7 +463,6 @@ export function startNewSession(initialMessage?: string): void {
 		navigate(sessionPath(key));
 	}
 
-	const message = initialMessage?.trim();
 	if (!message) return;
 	const input = S.chatInput as HTMLTextAreaElement | null;
 	if (!input) return;

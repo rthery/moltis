@@ -1,6 +1,7 @@
 //! `ChatService` trait implementation for `LiveChatService`.
 
 mod channel_security;
+pub(in crate::service) mod message_id;
 mod model_selection;
 mod public_context;
 mod queue_drain;

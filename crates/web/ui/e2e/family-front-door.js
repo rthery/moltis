@@ -11,9 +11,12 @@ const identity = {
 	"x-vesta-user": process.env.MOLTIS_E2E_FAMILY_OWNER,
 };
 let gatewayPort = 0;
+let gateway = null;
+let restarting = false;
 
 // Host is forwarded untouched so the gateway's same-origin check still applies.
 function forwardRequest(req, res) {
+	if (req.url.startsWith("/__e2e__/restart")) return restart(req, res);
 	const upstream = http.request(
 		{
 			host: "127.0.0.1",
@@ -59,18 +62,41 @@ function freePort() {
 	});
 }
 
+function startGateway(keepData) {
+	gateway = spawn(path.join(__dirname, "start-gateway.sh"), {
+		stdio: "inherit",
+		env: { ...process.env, MOLTIS_E2E_PORT: String(gatewayPort), MOLTIS_E2E_KEEP_DATA: keepData ? "1" : "" },
+	});
+	gateway.on("exit", (code) => {
+		if (!restarting) process.exit(code ?? 1);
+	});
+}
+
+/** For family-restart.spec.js: ends the gateway, and starts it on the same data after `down` ms. */
+function restart(req, res) {
+	const query = new URL(req.url, "http://localhost").searchParams;
+	restarting = true;
+	gateway.once("exit", () => {
+		setTimeout(
+			() => {
+				restarting = false;
+				startGateway(true);
+				res.writeHead(204).end();
+			},
+			Number(query.get("down")),
+		);
+	});
+	gateway.kill(query.get("signal"));
+}
+
 async function main() {
 	gatewayPort = await freePort();
 	http.createServer(forwardRequest).on("upgrade", forwardUpgrade).listen(listenPort, "127.0.0.1");
 
-	const gateway = spawn(path.join(__dirname, "start-gateway.sh"), {
-		stdio: "inherit",
-		env: { ...process.env, MOLTIS_E2E_PORT: String(gatewayPort) },
-	});
+	startGateway(false);
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 		process.on(signal, () => gateway.kill(signal));
 	}
-	gateway.on("exit", (code) => process.exit(code ?? 1));
 }
 
 main();

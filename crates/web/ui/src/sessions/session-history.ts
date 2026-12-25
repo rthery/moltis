@@ -16,6 +16,7 @@ interface ChatParams {
 	content?: unknown[];
 	text?: string;
 	_seq?: number | null;
+	_message_id?: string;
 }
 
 interface HistoryPaginationState {
@@ -145,6 +146,7 @@ export function cacheOutgoingUserMessage(key: string, chatParams: ChatParams): v
 			: chatParams.text || "") as string,
 		created_at: Date.now(),
 		seq: chatParams._seq || null,
+		...(chatParams._message_id && { run_id: chatParams._message_id }),
 	};
 	if (historyIndex !== null) next.historyIndex = historyIndex;
 	upsertSessionHistoryMessage(key, next, historyIndex ?? undefined);

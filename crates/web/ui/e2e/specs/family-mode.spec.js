@@ -1,6 +1,16 @@
 const { expect, test } = require("../base-test");
 const { expectRpcOk, waitForChatRendered } = require("../helpers");
 
+/** The page shows a new chat before the server has made it. */
+async function serverHas(page, key) {
+	await expect
+		.poll(async () => {
+			const listed = await expectRpcOk(page, "sessions.list", {});
+			return listed.payload.some((session) => session.key === key);
+		})
+		.toBe(true);
+}
+
 test.describe("Family mode (Vesta front door)", () => {
 	test("hidden pages redirect to the chat", async ({ page }) => {
 		await page.goto("/monitoring");
@@ -528,6 +538,7 @@ test.describe("Family chat list and phone layout", () => {
 	async function newLabeledChat(page, label) {
 		await createSession(page);
 		const key = await activeKey(page);
+		await serverHas(page, key);
 		await expectRpcOk(page, "sessions.patch", { key, label });
 		await expect(row(page, key).locator(".family-chat-title")).toHaveText(label);
 		return key;
@@ -878,6 +889,7 @@ test.describe("Family mode profile and about", () => {
 		await waitForChatRendered(page);
 		await createSession(page);
 		const key = await activeKey(page);
+		await serverHas(page, key);
 		await expectRpcOk(page, "sessions.patch", { key, label: "Vieille recette", archived: true });
 
 		await page.goto("/settings/profile");
@@ -902,6 +914,7 @@ test.describe("Family mode profile and about", () => {
 		await waitForChatRendered(page);
 		await createSession(page);
 		const key = await activeKey(page);
+		await serverHas(page, key);
 		await expectRpcOk(page, "sessions.patch", { key, label: "\u00c0 effacer" });
 
 		await page.goto("/settings/profile");
@@ -1071,8 +1084,11 @@ test.describe("Family mode connected services", () => {
 		await expect(card.getByRole("heading")).toHaveText("Visum is disconnected");
 		await expect(line.getByRole("button", { name: "Try again" })).toHaveCount(0);
 
+		// The chat page drops the query from the address as it opens.
+		const back = page.waitForRequest(/\/chats\/main\?signed-in=1$/, { timeout: 20_000 });
 		await card.getByRole("button", { name: "Reconnect Visum" }).click();
-		await expect(page).toHaveURL(/\/chats\/main\?signed-in=1$/, { timeout: 20_000 });
+		await back;
+		await expect(page).toHaveURL(/\/chats\/main(\?signed-in=1)?$/);
 		expect(calls).toEqual([{ name: "visum", action: "reconnect", next: "/chats/main", method: "POST", csrf: "1" }]);
 	});
 

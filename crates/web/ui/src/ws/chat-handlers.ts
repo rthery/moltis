@@ -12,6 +12,8 @@ import {
 } from "../chat-ui";
 import { highlightCodeBlocks } from "../code-highlight";
 import { familyAsleepError } from "../family";
+import { confirmSent, dropQueued } from "../family-outbox";
+import { familyMode } from "../gon";
 import { localizeStructuredError, renderAudioPlayer, renderMarkdown } from "../helpers";
 import { t } from "../i18n";
 import { maybeRefreshFullContext, renderCompactCard } from "../pages/ChatPage";
@@ -187,6 +189,7 @@ function handleChatChannelUser(p: ChatPayload, isActive: boolean, isChatPage: bo
 // so we skip rendering when the broadcast's seq matches a seq this client
 // has already sent (seq <= S.chatSeq).
 function handleChatUserMessage(p: ChatPayload, isActive: boolean, isChatPage: boolean, eventSession: string): void {
+	if (familyMode() && confirmSent(p.runId)) return;
 	// Suppress the echo for the originating client.
 	if (p.seq !== undefined && p.seq !== null && p.seq <= S.chatSeq) return;
 
@@ -678,7 +681,8 @@ function handleChatNotice(p: ChatPayload, isActive: boolean, isChatPage: boolean
 	}
 }
 
-function handleChatQueueCleared(_p: ChatPayload, isActive: boolean, isChatPage: boolean): void {
+function handleChatQueueCleared(_p: ChatPayload, isActive: boolean, isChatPage: boolean, eventSession: string): void {
+	dropQueued(eventSession);
 	if (!(isActive && isChatPage)) return;
 	const tray = document.getElementById("queuedMessages");
 	if (tray) {

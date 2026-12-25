@@ -1,6 +1,7 @@
 // Clears what this browser kept of a chat once it turns private.
 
 import { effect } from "@preact/signals";
+import { keepInMemory } from "./family-drafts";
 import * as S from "./state";
 import { sessionStore } from "./stores/session-store";
 
@@ -16,7 +17,7 @@ effect(() => {
 			S.setChatHistory([]);
 			S.setChatHistoryIdx(-1);
 			localStorage.removeItem("moltis-chat-history");
-			localStorage.removeItem(`vesta_draft:${session.key}`);
+			keepInMemory(session.key);
 		}
 	}
 });

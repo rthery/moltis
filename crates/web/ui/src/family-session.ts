@@ -1,30 +1,47 @@
-// Vesta front door: what the chat shows when the sign-in ended or the instance is restarting.
-import { get } from "./gon";
+// Vesta front door: what the chat shows when the sign-in ended or the instance is restarting,
+// and the text being typed, kept on the device.
+import { readDraft, writeDraft } from "./family-drafts";
+import { familyMode, get } from "./gon";
 import { t } from "./i18n";
+import { draftFileCount, onFilesChanged, unparkAttachments } from "./media-drop";
 import * as S from "./state";
-import { sessionStore } from "./stores/session-store";
 
 const ID = "familySessionBanner";
-const DRAFT = "vesta_draft:";
+/** A shorter cut says nothing. */
+const QUIET_MS = 1_000;
 
 export const SIGNED_OUT_EVENT = "vesta:signed-out";
 
 let signedOut = false;
-
-function input(): HTMLTextAreaElement | null {
-	return document.getElementById("chatInput") as HTMLTextAreaElement | null;
-}
+let quiet: ReturnType<typeof setTimeout> | undefined;
+let opening = false;
 
 function saveDraft(): void {
-	const text = input()?.value;
-	if (text === undefined) return;
-	const key = DRAFT + S.activeSessionKey;
-	if (text && !sessionStore.activeSession.value?.private) localStorage.setItem(key, text);
-	else localStorage.removeItem(key);
+	const input = S.chatInput as HTMLTextAreaElement | null;
+	if (!input || opening) return;
+	writeDraft(S.activeSessionKey, input.value, draftFileCount());
+}
+
+/** Shows the draft of the open chat. What is in the box stays unless it is another chat's. */
+export function openDraft(otherChat = false): void {
+	const input = S.chatInput as HTMLTextAreaElement | null;
+	if (!input || (input.value && !otherChat)) return;
+	const draft = readDraft(S.activeSessionKey);
+	opening = true;
+	input.value = draft?.text || "";
+	unparkAttachments(S.activeSessionKey, draft?.files || 0);
+	input.dispatchEvent(new Event("input", { bubbles: true }));
+	opening = false;
+}
+
+if (familyMode()) {
+	document.addEventListener("input", (e) => {
+		if (e.target === S.chatInput) saveDraft();
+	});
+	onFilesChanged(saveDraft);
 }
 
 function signIn(): void {
-	saveDraft();
 	const next = window.location.pathname + window.location.search;
 	window.location.assign(`/auth/login?next=${encodeURIComponent(next)}`);
 }
@@ -47,8 +64,7 @@ function banner(state: "signed-out" | "restarting", text: string): HTMLElement {
 export function showSignedOut(): void {
 	if (signedOut) return;
 	signedOut = true;
-	saveDraft();
-	document.addEventListener("input", saveDraft);
+	clearTimeout(quiet);
 	const node = banner("signed-out", t("chat:family.session.signedOut"));
 	const button = document.createElement("button");
 	button.type = "button";
@@ -59,19 +75,20 @@ export function showSignedOut(): void {
 	window.dispatchEvent(new CustomEvent(SIGNED_OUT_EVENT));
 }
 
+export function showReconnecting(): void {
+	if (signedOut || quiet !== undefined || document.getElementById(ID)) return;
+	quiet = setTimeout(() => banner("restarting", t("chat:family.session.reconnecting")), QUIET_MS);
+}
+
 export function showRestarting(): void {
 	if (signedOut) return;
+	clearTimeout(quiet);
 	banner("restarting", t("chat:family.session.restarting", { name: get("identity")?.name || "Vesta" }));
 }
 
-/** On each connection: drops the restarting notice and puts back a draft kept at sign-out. */
+/** On each connection. */
 export function sessionResumed(): void {
+	clearTimeout(quiet);
+	quiet = undefined;
 	if (!signedOut) document.getElementById(ID)?.remove();
-	const field = input();
-	const key = DRAFT + S.activeSessionKey;
-	const draft = localStorage.getItem(key);
-	if (!(field && draft) || field.value) return;
-	localStorage.removeItem(key);
-	field.value = draft;
-	field.dispatchEvent(new Event("input", { bubbles: true }));
 }

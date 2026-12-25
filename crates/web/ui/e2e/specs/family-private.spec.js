@@ -45,6 +45,8 @@ function startModel() {
 			server.closeAllConnections();
 		});
 	return new Promise((resolve) => {
+		// The gateway reuses idle connections: Node's 5 s would cut one under a question.
+		server.keepAliveTimeout = 120_000;
 		server.listen(Number(test.info().project.metadata.helperPort), "127.0.0.1", () => resolve({ offered, stop }));
 	});
 }
@@ -135,6 +137,35 @@ test.describe("Family mode private chat", () => {
 		await expectRpcOk(page, "sessions.delete", { key });
 		await expect(banner).toBeHidden();
 		await expect.poll(() => activeKey(page)).not.toBe(key);
+		expect(filesWith(MARKER)).toEqual([]);
+		expect(await kept(page)).not.toContain(MARKER);
+	});
+
+	test("a restart ends it, and its unsent words go nowhere", async ({ page }) => {
+		test.setTimeout(120_000);
+		model = await startModel();
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await createSession(page);
+		const banner = page.getByTestId("private-chat-banner");
+		await page.locator(".family-provider-btn").click();
+		await page.locator('[data-provider="custom-macbook"]').click();
+		await say(page, "Read my health note");
+		await expect(banner).toContainText("Private chat.", { timeout: 30_000 });
+		await expect(page.locator("#sendBtn")).toHaveAttribute("data-mode", "send");
+
+		const back = page.request.get("/__e2e__/restart?signal=SIGTERM&down=1000", { timeout: 60_000 });
+		await expect.poll(() => page.evaluate(() => window.__moltis_state.connected)).toBe(false);
+		const input = page.locator("#chatInput");
+		await input.fill(`About ${MARKER}`);
+		await input.press("Enter");
+		await expect(input).toHaveValue("");
+		await back;
+		await expect(page.locator("#messages")).toContainText("The private chat ended", { timeout: 60_000 });
+		await expect(input).toHaveValue(`About ${MARKER}`);
+		await expect(banner).toBeHidden();
+		await input.press("End");
+		await input.pressSequentially("!");
 		expect(filesWith(MARKER)).toEqual([]);
 		expect(await kept(page)).not.toContain(MARKER);
 	});

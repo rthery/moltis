@@ -2,6 +2,7 @@
 
 import { serviceGlyph } from "./family";
 import { closeFamilyDrawer, type FamilyIconName, familyIconEl, familyInitials, familyUserName } from "./family-chats";
+import { forgetMember } from "./family-drafts";
 import { familyMode, get } from "./gon";
 import { t } from "./i18n";
 import { navigate } from "./router";
@@ -197,6 +198,7 @@ function menuItem(icon: FamilyIconName, label: string, href?: string): HTMLEleme
 
 /** Ends the front-door session, then Atrium's, which the form-action CSP keeps off a form post. */
 function signOut(atrium: string): void {
+	forgetMember();
 	fetch("/auth/logout", { method: "POST", redirect: "manual", credentials: "same-origin" })
 		.catch(() => undefined)
 		.finally(() => window.location.assign(`${atrium}/signout`));

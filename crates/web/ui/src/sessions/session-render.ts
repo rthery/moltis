@@ -24,6 +24,7 @@ import {
 	renderFamilyMemoryLine,
 	renderFamilyToolLine,
 } from "../family";
+import { showUnsent } from "../family-outbox";
 import * as gon from "../gon";
 import {
 	formatAssistantTokenUsage,
@@ -720,5 +721,6 @@ export function renderHistory(
 		const element = chatAddMsg("error", error);
 		element?.setAttribute("data-chat-send-error", "true");
 	}
+	if (gon.familyMode()) showUnsent(key, history);
 	postHistoryLoadActions(key, searchContext, msgEls, thinkingText, skipAutoScroll === true);
 }

@@ -995,7 +995,7 @@ export function setComposerStopButton(active: boolean, sessionKey: string = S.ac
 	btn.dataset.stopSessionKey = active ? sessionKey : "";
 	btn.title = active ? "Stop generation" : "Send";
 	btn.setAttribute("aria-label", active ? "Stop generation" : "Send");
-	btn.disabled = active ? false : !S.connected;
+	btn.disabled = !(active || S.connected || familyMode());
 	if (icon) {
 		icon.classList.toggle("icon-arrow-up", !active);
 		icon.classList.toggle("icon-stop", active);

@@ -156,6 +156,8 @@ function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4, co
 	});
 	return new Promise((resolve, reject) => {
 		server.on("error", reject);
+		// The gateway reuses idle connections: Node's 5 s would cut one under a question.
+		server.keepAliveTimeout = 120_000;
 		server.listen(port, "127.0.0.1", () => {
 			const close = () =>
 				new Promise((done) => {

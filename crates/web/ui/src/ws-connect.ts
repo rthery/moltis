@@ -261,7 +261,7 @@ function checkAuthOrReconnect(opts: ConnectOptions, backoff: BackoffConfig): voi
 			return r.ok ? (r.json() as Promise<AuthStatusResponse>) : null;
 		})
 		.then((auth) => {
-			if (auth?.setup_required) {
+			if (auth?.setup_required && !familyMode()) {
 				window.location.assign("/onboarding");
 			} else if (auth && !auth.authenticated) {
 				if (familyMode()) showSignedOut();

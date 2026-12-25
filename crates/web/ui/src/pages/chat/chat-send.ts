@@ -2,8 +2,11 @@
 
 import { chatAddMsg, chatAddMsgWithAttachments, setComposerStopButton } from "../../chat-ui";
 import { highlightCodeBlocks } from "../../code-highlight";
+import { dropDraft } from "../../family-drafts";
 import { refreshLocation } from "../../family-location";
-import { renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
+import { sendOnce, setQueuedRenderer } from "../../family-outbox";
+import { familyMode } from "../../gon";
+import { newId, renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
 import { t } from "../../i18n";
 import {
 	getPendingAttachments,
@@ -31,7 +34,7 @@ import { modelStore } from "../../stores/model-store";
 import { sessionStore } from "../../stores/session-store";
 import type { RpcResponse } from "../../types/rpc";
 import type { SessionMeta } from "../../types/session";
-import { requestConfirm } from "../../ui";
+import { requestConfirm, showToast } from "../../ui";
 import { handleSlashCommand, parseSlashCommand, shouldHandleSlashLocally, slashHideMenu } from "./slash-commands";
 
 // ── Types ────────────────────────────────────────────────────
@@ -44,6 +47,7 @@ export interface ChatSendParams {
 	_input_medium?: "conversation";
 	_spoken_language?: string;
 	_seq: number;
+	_message_id?: string;
 	model?: string;
 }
 
@@ -87,6 +91,7 @@ export function tryHandleLocalSlashCommand(text: string, hasAttachments: boolean
 	const slash = parseSlashCommand(text);
 	if (!(slash && shouldHandleSlashLocally(slash.name, slash.args))) return false;
 	(S.chatInput as HTMLTextAreaElement).value = "";
+	dropDraft(S.activeSessionKey);
 	chatAutoResize();
 	slashHideMenu();
 	handleSlashCommand(slash.name, slash.args);
@@ -127,6 +132,7 @@ export function rememberChatHistory(text: string): void {
 }
 
 export function resetComposerAfterSend(): void {
+	dropDraft(S.activeSessionKey);
 	S.setChatHistoryIdx(-1);
 	S.setChatHistoryDraft("");
 	(S.chatInput as HTMLTextAreaElement).value = "";
@@ -227,6 +233,24 @@ function markMessageQueued(el: HTMLElement | null, sessionKey: string): void {
 	tray.classList.remove("hidden");
 }
 
+setQueuedRenderer(markMessageQueued);
+
+/** During a cut, a plain message is sent at the next connection. Anything else stays in the box. */
+function waitsForConnection(text: string, hasAttachments: boolean): boolean {
+	if (!familyMode()) return false;
+	if (hasAttachments) {
+		showToast(t("chat:family.session.filesWait"));
+		return false;
+	}
+	const slash = parseSlashCommand(text);
+	return !(slash && shouldHandleSlashLocally(slash.name, slash.args));
+}
+
+function stopWaitingForReply(sessionKey: string): void {
+	setSessionReplying(sessionKey, false);
+	forActiveSession(sessionKey, () => setComposerStopButton(false, sessionKey));
+}
+
 // ── Main sendChat function ──────────────────────────────────
 // Exposed so ChatPage and slash-commands can call it.
 
@@ -287,7 +311,8 @@ async function sendChatAsync(): Promise<void> {
 	if (sendInProgress) return;
 	const text = (S.chatInput as HTMLTextAreaElement).value.trim();
 	const hasAttachments = hasPendingAttachments();
-	if (!((text || hasAttachments) && S.connected)) return;
+	if (!(text || hasAttachments)) return;
+	if (!(S.connected || waitsForConnection(text, hasAttachments))) return;
 	const sessionKey = S.activeSessionKey;
 	sendInProgress = true;
 	warmAudioPlayback();
@@ -302,11 +327,13 @@ async function sendChatAsync(): Promise<void> {
 		if (!(await confirmActiveChannelSend(sessionKey))) return;
 		const outgoingText = normalizeOutgoingText(text, hasAttachments);
 		S.setChatSeq(S.chatSeq + 1);
+		const files = getPendingAttachments().length;
 		const msg = await buildChatMessage(outgoingText, S.chatSeq, text, sessionKey);
 		rememberChatHistory(text);
 		forActiveSession(sessionKey, resetComposerAfterSend);
 		const chatParams = msg.params;
 		chatParams._session_key = sessionKey;
+		if (familyMode()) chatParams._message_id = newId();
 		const userEl = msg.el;
 		if (userEl) highlightCodeBlocks(userEl);
 		applySelectedModelToChatParams(chatParams, sessionKey);
@@ -316,8 +343,11 @@ async function sendChatAsync(): Promise<void> {
 		setSessionReplying(sessionKey, true);
 		forActiveSession(sessionKey, () => setComposerStopButton(true, sessionKey));
 		try {
-			const res = await sendRpc<ChatSendPayload>("chat.send", chatParams);
-			handleChatSendRpcResponse(res, userEl, sessionKey);
+			const res = familyMode()
+				? await sendOnce(chatParams, text, files, userEl)
+				: await sendRpc<ChatSendPayload>("chat.send", chatParams);
+			if (res) handleChatSendRpcResponse(res, userEl, sessionKey);
+			else stopWaitingForReply(sessionKey);
 		} catch {
 			handleChatSendFailure(sessionKey, "Request failed");
 		}
@@ -345,6 +375,7 @@ export async function sendSpokenTurn(
 		_seq: S.chatSeq,
 		_session_key: sessionKey,
 		_input_medium: "conversation",
+		_message_id: newId(),
 		...(language && { _spoken_language: language }),
 	};
 	applySelectedModelToChatParams(params, sessionKey);
@@ -353,7 +384,11 @@ export async function sendSpokenTurn(
 	seedSessionPreviewFromUserText(sessionKey, text);
 	setSessionReplying(sessionKey, true);
 	forActiveSession(sessionKey, () => setComposerStopButton(true, sessionKey));
-	const res = await sendRpc<ChatSendPayload>("chat.send", params);
+	const res = await sendOnce(params, text, 0, userEl);
+	if (!res) {
+		stopWaitingForReply(sessionKey);
+		throw new Error("disconnected");
+	}
 	handleChatSendRpcResponse(res, userEl, sessionKey);
 	if (!res.ok) throw new Error(res.error?.message || "chat.send failed");
 	return res.payload?.runId;

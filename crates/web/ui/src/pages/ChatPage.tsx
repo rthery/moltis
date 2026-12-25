@@ -22,12 +22,13 @@ import { SessionHeader } from "../components/SessionHeader";
 import { mountFamilyChatHeader } from "../family-chats";
 import { mountFamilyLocation, unmountFamilyLocation } from "../family-location";
 import { mountFamilyProvider, unmountFamilyProvider } from "../family-provider";
+import { openDraft } from "../family-session";
 import { mountFamilyComposerHint } from "../family-shell";
 import { mountFamilyVoice, unmountFamilyVoice } from "../family-voice";
 import { warmOnOpen } from "../family-warm";
 import * as gon from "../gon";
 import { formatTokens, sendRpc } from "../helpers";
-import { initMediaDrop, teardownMediaDrop } from "../media-drop";
+import { initMediaDrop, parkAttachments, teardownMediaDrop } from "../media-drop";
 import { bindModelComboEvents, fetchModels, modelDisplayLabel, modelTitle } from "../models";
 import { bindNodeComboEvents, fetchNodes, unbindNodeEvents } from "../nodes-selector";
 import { bindProjectComboEvents } from "../project-combo";
@@ -953,9 +954,11 @@ registerPrefix(
 			initVadButton(S.$("vadBtn") as HTMLButtonElement | null);
 		}
 		initializeChatMediaDrop();
+		if (gon.familyMode()) openDraft();
 		S.chatInput?.focus();
 	},
 	function teardownChat() {
+		if (gon.familyMode()) parkAttachments(S.activeSessionKey);
 		if (chatScrollHandler) {
 			S.chatMsgBox?.removeEventListener("scroll", chatScrollHandler);
 			chatScrollHandler = null;

@@ -9,7 +9,9 @@ RUNTIME_ROOT="${MOLTIS_E2E_RUNTIME_DIR:-${REPO_ROOT}/target/e2e-runtime}"
 CONFIG_DIR="${RUNTIME_ROOT}/config"
 DATA_DIR="${RUNTIME_ROOT}/data"
 
-rm -rf "${RUNTIME_ROOT}"
+if [ -z "${MOLTIS_E2E_KEEP_DATA:-}" ]; then
+	rm -rf "${RUNTIME_ROOT}"
+fi
 mkdir -p "${CONFIG_DIR}" "${DATA_DIR}"
 
 if [ -n "${MOLTIS_E2E_CONFIG_TOML:-}" ]; then

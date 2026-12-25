@@ -1,8 +1,18 @@
 // ── Session switching: switch, restore, refresh ─────────────────
 
-import { chatAddMsg, removeThinking, setComposerStopButton, updateCommandInputUI, updateTokenBar } from "../chat-ui";
+import {
+	chatAddMsg,
+	isChatAtBottom,
+	removeThinking,
+	setComposerStopButton,
+	updateCommandInputUI,
+	updateTokenBar,
+} from "../chat-ui";
+import { openDraft } from "../family-session";
 import * as gon from "../gon";
 import { sendRpc } from "../helpers";
+import { t } from "../i18n";
+import { parkAttachments } from "../media-drop";
 import { modelDisplayLabel, modelTitle, updateModelComboAvailability } from "../models";
 import { restoreNodeSelection } from "../nodes-selector";
 import { updateSessionProjectSelect } from "../project-combo";
@@ -23,9 +33,11 @@ import type { HistoryMessage, RpcResponse, SessionMeta } from "../types";
 
 import {
 	clearHistoryPaginationState,
+	computeHistoryTailIndex,
 	fetchSessionHistoryViaHttp,
 	getHistoryPaginationState,
 	type HistoryPayload,
+	historyIndexFromMessage,
 	isHistoryCacheComplete,
 	SESSION_HISTORY_PAGE_LIMIT,
 	setHistoryPaginationState,
@@ -257,12 +269,75 @@ export function clearActiveSession(): Promise<RpcResponse> {
 
 // ── Main switch session function ────────────────────────────
 
-export function switchSession(key: string, searchContext?: SearchContext | null, projectId?: string): void {
+/** A chat as it was when the connection was cut. */
+export interface ChatAtCut {
+	key: string;
+	answering: boolean;
+	private: boolean;
+}
+
+/** Loads the open chat again without moving the page. */
+export function refreshOpenChat(cut: ChatAtCut | null): void {
+	const key = S.activeSessionKey;
+	switchSession(key, null, undefined, cut?.key === key ? cut : { key, answering: false, private: false });
+}
+
+/** Older pages loaded before the refresh, when they still join up with `latest`. */
+function withOlderPages(before: HistoryMessage[] | null, latest: HistoryMessage[]): HistoryMessage[] {
+	const first = latest.length > 0 ? historyIndexFromMessage(latest[0]) : null;
+	if (!(before && first)) return latest;
+	const older = before.filter((message) => {
+		const index = historyIndexFromMessage(message);
+		return index !== null && index < first;
+	});
+	return computeHistoryTailIndex(older) === first - 1 ? [...older, ...latest] : latest;
+}
+
+function renderInPlace(
+	key: string,
+	history: HistoryMessage[],
+	thinkingText: string | null,
+	total: number,
+	entry: SessionMeta,
+	cut: ChatAtCut,
+): void {
+	const follow = isChatAtBottom();
+	const top = S.chatMsgBox?.scrollTop || 0;
+	document.getElementById("queuedMessages")?.replaceChildren();
+	document.getElementById("queuedMessages")?.classList.add("hidden");
+	S.setStreamEl(null);
+	S.setStreamText("");
+	renderHistory(key, history, null, thinkingText, total, !follow);
+	const name = gon.get("identity")?.name || "Vesta";
+	const last = history[history.length - 1];
+	const answered = last?.role === "assistant" && Boolean(last.content);
+	if (cut.private && !entry.private) chatAddMsg("system", t("chat:family.session.privateEnded", { name }));
+	else if (cut.answering && last && !answered && !sessionStore.getByKey(key)?.replying.value) {
+		chatAddMsg("system", t("chat:family.session.cut", { name }));
+	}
+	if (follow) return;
+	const stay = (): void => {
+		if (S.chatMsgBox && S.activeSessionKey === key) S.chatMsgBox.scrollTop = top;
+	};
+	stay();
+	// After the scrolls the messages asked for as they were added.
+	requestAnimationFrame(stay);
+}
+
+export function switchSession(
+	key: string,
+	searchContext?: SearchContext | null,
+	projectId?: string,
+	inPlace?: ChatAtCut,
+): void {
+	if (gon.familyMode() && key !== S.activeSessionKey) parkAttachments(S.activeSessionKey);
+	const otherChat = key !== S.activeSessionKey;
 	sessionStore.setActive(key);
 	S.setActiveSessionKey(key);
 	localStorage.setItem("moltis-session", key);
 	history.replaceState(null, "", sessionPath(key));
-	resetSwitchViewState();
+	if (!inPlace) resetSwitchViewState();
+	if (gon.familyMode()) openDraft(otherChat);
 	const cachedEntry = sessionStore.getByKey(key);
 	if (cachedEntry) {
 		restoreSessionState(cachedEntry.toMeta(), projectId);
@@ -271,7 +346,8 @@ export function switchSession(key: string, searchContext?: SearchContext | null,
 	const switchReqId = startSwitchRequest(key);
 	const switchParams: SwitchRpcParams = { key, include_history: false };
 	if (projectId) switchParams.project_id = projectId;
-	const cachedHistory = getSessionHistory(key);
+	const before = getSessionHistory(key);
+	const cachedHistory = inPlace ? null : before;
 	const hasCache = Array.isArray(cachedHistory);
 	const cacheRevisionAtRequest = getHistoryRevision(key);
 	const cacheComplete = hasCache && isHistoryCacheComplete(key);
@@ -284,7 +360,7 @@ export function switchSession(key: string, searchContext?: SearchContext | null,
 	const runStateRevisionAtRequest = getSessionRunStateRevision(key);
 	if (hasCache) {
 		renderHistory(key, cachedHistory!, searchContext || null, null, cachedHistoryCount, false);
-	} else {
+	} else if (!inPlace) {
 		showSessionLoadIndicator();
 	}
 
@@ -293,12 +369,12 @@ export function switchSession(key: string, searchContext?: SearchContext | null,
 			if (!isLatestSwitchRequest(key, switchReqId)) return;
 			let stillActive = sessionStore.activeSessionKey.value === key;
 			if (!(res?.ok && res.payload)) {
-				if (stillActive && !hasCache) {
+				if (stillActive && !hasCache && !inPlace) {
 					hideSessionLoadIndicator();
 					chatAddMsg("error", res?.error?.message || "Failed to load session");
 				}
 				finishSessionRefresh(key);
-				if (stillActive) focusChatInputIfIdle();
+				if (stillActive && !inPlace) focusChatInputIfIdle();
 				return;
 			}
 
@@ -323,16 +399,25 @@ export function switchSession(key: string, searchContext?: SearchContext | null,
 				} catch (error) {
 					if (!isLatestSwitchRequest(key, switchReqId)) return;
 					stillActive = sessionStore.activeSessionKey.value === key;
-					if (stillActive && !hasCache) {
+					if (stillActive && !hasCache && !inPlace) {
 						hideSessionLoadIndicator();
 						chatAddMsg("error", (error as Error)?.message || "Failed to load session history");
 					}
 					finishSessionRefresh(key);
-					if (stillActive) focusChatInputIfIdle();
+					if (stillActive && !inPlace) focusChatInputIfIdle();
 					return;
 				}
 				if (!isLatestSwitchRequest(key, switchReqId)) return;
 				stillActive = sessionStore.activeSessionKey.value === key;
+			}
+			if (inPlace) {
+				const latest = Array.isArray(historyPayload.history) ? historyPayload.history : [];
+				historyPayload.history = withOlderPages(before, latest);
+				const joined = historyPayload.history.length > latest.length;
+				if (joined) {
+					historyPayload.hasMore = pagingBefore?.hasMore === true;
+					historyPayload.nextCursor = pagingBefore?.nextCursor ?? undefined;
+				}
 			}
 			setHistoryPaginationState(key, historyPayload);
 			const pagingAfter = getHistoryPaginationState(key);
@@ -343,7 +428,7 @@ export function switchSession(key: string, searchContext?: SearchContext | null,
 			const cacheHit = historyPayload.historyCacheHit === true;
 			const serverHistory = Array.isArray(historyPayload.history) ? historyPayload.history : [];
 			let appliedServerHistory = false;
-			if (!cacheHit && shouldApplyServerHistory(key, serverHistory, cacheRevisionAtRequest)) {
+			if (!cacheHit && (inPlace || shouldApplyServerHistory(key, serverHistory, cacheRevisionAtRequest))) {
 				replaceSessionHistory(key, serverHistory);
 				appliedServerHistory = true;
 			}
@@ -363,6 +448,11 @@ export function switchSession(key: string, searchContext?: SearchContext | null,
 					? entry.messageCount!
 					: Number(historyPayload.totalMessages) || resolvedHistory.length;
 				const shouldRerender = !hasCache || Boolean(searchContext?.query) || appliedServerHistory || paginationChanged;
+				if (inPlace) {
+					renderInPlace(key, resolvedHistory, thinkingText, totalCountHint, entry, inPlace);
+					finishSessionRefresh(key);
+					return;
+				}
 				if (shouldRerender) {
 					renderHistory(key, resolvedHistory, searchContext || null, thinkingText, totalCountHint, false);
 				} else {
@@ -389,11 +479,11 @@ export function switchSession(key: string, searchContext?: SearchContext | null,
 		.catch(() => {
 			if (!isLatestSwitchRequest(key, switchReqId)) return;
 			const stillActive = sessionStore.activeSessionKey.value === key;
-			if (stillActive && !hasCache) {
+			if (stillActive && !hasCache && !inPlace) {
 				hideSessionLoadIndicator();
 				chatAddMsg("error", "Failed to load session");
 			}
 			finishSessionRefresh(key);
-			if (stillActive) focusChatInputIfIdle();
+			if (stillActive && !inPlace) focusChatInputIfIdle();
 		});
 }

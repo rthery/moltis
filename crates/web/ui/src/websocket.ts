@@ -1,8 +1,9 @@
 // ── WebSocket ─────────────────────────────────────────────────
 
-import { chatAddMsg } from "./chat-ui";
+import { chatAddMsg, setComposerStopButton } from "./chat-ui";
 import { eventListeners } from "./events";
-import { sessionResumed } from "./family-session";
+import { resendUnsent } from "./family-outbox";
+import { sessionResumed, showReconnecting } from "./family-session";
 import { familyMode } from "./gon";
 import { sendRpc } from "./helpers";
 import { clearLogsAlert, updateLogsAlert } from "./logs-alert";
@@ -10,7 +11,8 @@ import { fetchModels } from "./models";
 import { prefetchChannels } from "./pages/ChannelsPage";
 import { fetchProjects } from "./projects";
 import { currentPage, currentPrefix, mount } from "./router";
-import { fetchSessions } from "./sessions";
+import { addSessionSendError, fetchSessions } from "./sessions";
+import { type ChatAtCut, refreshOpenChat } from "./sessions/session-switch";
 import * as S from "./state";
 import { sessionStore } from "./stores/session-store";
 import type { ConnectOptions } from "./ws-connect";
@@ -52,6 +54,8 @@ declare global {
 // ── Connection state ────────────────────────────────────────
 
 let hasConnectedOnce = false;
+/** The open chat when the connection was cut. */
+let cutChat: ChatAtCut | null = null;
 
 // ── Event handler map and dispatcher ────────────────────────
 
@@ -101,7 +105,7 @@ const connectOpts: ConnectOptions = {
 			minute: "2-digit",
 			second: "2-digit",
 		});
-		chatAddMsg("system", `Connected to moltis gateway v${hello.server.version} at ${ts}`);
+		if (!familyMode()) chatAddMsg("system", `Connected to moltis gateway v${hello.server.version} at ${ts}`);
 		if ((S.sandboxInfo as Record<string, unknown> | null)?.image_building) {
 			handleSandboxImageBuild({ phase: "start" });
 		}
@@ -149,8 +153,8 @@ const connectOpts: ConnectOptions = {
 				else updateLogsAlert();
 			}
 		});
-		if (currentPage === "/chats" || currentPrefix === "/chats") mount(currentPage || "");
-		if (familyMode()) sessionResumed();
+		if (familyMode()) await resumeFamilyChat();
+		else if (currentPage === "/chats" || currentPrefix === "/chats") mount(currentPage || "");
 	},
 	onHandshakeFailed: (frame) => {
 		setStatus("", "handshake failed");
@@ -163,11 +167,33 @@ const connectOpts: ConnectOptions = {
 		}
 		// Reset active session's stream state
 		const activeS = sessionStore.activeSession.value;
+		if (familyMode()) {
+			if (wasConnected && activeS) {
+				cutChat = { key: activeS.key, answering: activeS.replying.value, private: activeS.private };
+			}
+			setComposerStopButton(false);
+			showReconnecting();
+		}
 		if (activeS) activeS.resetStreamState();
 		S.setStreamEl(null);
 		S.setStreamText("");
 	},
 };
+
+let familyChatShown = false;
+
+/** Sends what was cut, then shows the chat: in place when it is already on screen. */
+async function resumeFamilyChat(): Promise<void> {
+	await resendUnsent(addSessionSendError);
+	const cut = cutChat;
+	cutChat = null;
+	if (!S.connected) return;
+	sessionResumed();
+	if (currentPrefix !== "/chats") return;
+	if (familyChatShown && S.chatInput) refreshOpenChat(cut);
+	else mount(location.pathname);
+	familyChatShown = true;
+}
 
 export function connect(): void {
 	setStatus("connecting", "connecting...");
@@ -183,7 +209,7 @@ function setStatus(state: string, text: string): void {
 		sText.classList.toggle("status-text-live", state === "connected");
 	}
 	const sendBtn = S.$<HTMLButtonElement>("sendBtn");
-	if (sendBtn) sendBtn.disabled = state !== "connected";
+	if (sendBtn) sendBtn.disabled = state !== "connected" && !familyMode();
 }
 
 document.addEventListener("visibilitychange", () => {

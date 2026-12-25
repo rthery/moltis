@@ -1,5 +1,7 @@
 // ── Entry point ────────────────────────────────────────────
 
+import "./family-device";
+
 import { render } from "preact";
 import prettyBytes from "pretty-bytes";
 import { applyIdentityFavicon, formatPageTitle } from "./branding";
@@ -407,7 +409,7 @@ window.addEventListener("moltis:auth-status-changed", () => {
 	refreshAuthChrome()
 		.then((auth) => {
 			if (!auth) return;
-			if (auth.setup_required) {
+			if (auth.setup_required && !gon.familyMode()) {
 				clearSensitiveData();
 				window.location.assign("/onboarding");
 				return;
@@ -466,6 +468,12 @@ fetch("/api/auth/status")
 		if (!auth) {
 			// Auth endpoints not available — no auth configured, proceed normally.
 			startAppAfterI18n();
+			return;
+		}
+		// Family mode: the front door checks who is there, and the page never leaves on its own.
+		if (gon.familyMode()) {
+			if (auth.authenticated) updateAuthChrome(auth);
+			else void i18nReady.then(showSignedOut);
 			return;
 		}
 		if (auth.setup_required) {

@@ -1687,6 +1687,27 @@ html[data-family] .family-reconnect-btn:focus-visible {
 	font-size: 14px;
 }
 
+.family-session-banner[data-state="restarting"] {
+	padding: 6px 12px;
+	color: var(--muted);
+	font-size: 13px;
+	pointer-events: none;
+}
+
+.family-waiting-note {
+	margin-top: 4px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.family-lost-files {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--muted);
+	font-size: 13px;
+}
+
 .family-session-signin {
 	flex: none;
 	padding: 6px 14px;
