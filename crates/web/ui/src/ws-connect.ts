@@ -40,6 +40,8 @@ interface HelloPayload {
 		version: string;
 		[key: string]: unknown;
 	};
+	/** `vestaUser`: whose Vesta answers, behind the front door. */
+	extensions?: { vestaUser?: string };
 	[key: string]: unknown;
 }
 
@@ -201,6 +203,17 @@ export function connectWs(opts: ConnectOptions): void {
 	ws.onerror = (): void => {
 		/* handled by onclose */
 	};
+}
+
+/** Leaves a connection that no longer answers, without waiting for its close, and opens another. */
+export function dropConnection(): void {
+	const { ws } = S;
+	if (!ws) return;
+	const closed = ws.onclose;
+	ws.onclose = null;
+	ws.onmessage = null;
+	ws.close();
+	closed?.call(ws, new CloseEvent("close"));
 }
 
 /** Handle server-initiated RPC request (v4). */

@@ -4,15 +4,15 @@
 // sent again with the same id, which the server runs once (crates/chat, message_id.rs).
 
 import { chatAddMsg } from "./chat-ui";
-import { addUnsent, dropUnsent, listUnsent, readDraft, type Unsent, writeDraft } from "./family-drafts";
+import { addUnsent, dropUnsent, isOrdinary, listUnsent, readDraft, type Unsent, writeDraft } from "./family-drafts";
 import { renderMarkdown, sendRpc } from "./helpers";
 import { t } from "./i18n";
 import { noteLostFiles } from "./media-drop";
 import { clearSessionHistoryCache, fetchSessionHistoryViaHttp } from "./sessions/session-history";
 import * as S from "./state";
-import { sessionStore } from "./stores/session-store";
 import type { HistoryMessage } from "./types";
 import type { RpcResponse } from "./types/rpc";
+import { dropConnection } from "./ws-connect";
 
 export interface OutgoingParams {
 	_message_id?: string;
@@ -27,14 +27,18 @@ interface SentPayload {
 
 /** Older than this, a message goes back to its chat's box: a late send would surprise. */
 const RESEND_MS = 60 * 60_000;
+/** A command runs now or not at all. */
+const RESEND_COMMAND_MS = 60_000;
 const ATTEMPTS = 3;
 /** How long the page waits for unsent messages before it shows the chat. */
 const SHOW_CHAT_MS = 5_000;
 
 /** What was sent, files included: gone with the page. */
 const params = new Map<string, OutgoingParams>();
-/** Messages of private chats, never written to the device. */
+/** Messages that may not or could not be written to the device. */
 const inMemory = new Map<string, Unsent>();
+/** Those of chats that are private, or could be. */
+const held = new Set<string>();
 const sentHere = new Set<string>();
 const underWay = new Set<string>();
 const queued = new Set<string>();
@@ -46,6 +50,10 @@ export function setQueuedRenderer(render: (el: HTMLElement, chat: string) => voi
 
 function unsent(): Unsent[] {
 	return [...listUnsent(), ...inMemory.values()];
+}
+
+export function isCommand(text: string): boolean {
+	return /^\/sh(\s|$)/i.test(text);
 }
 
 function bubble(id: string): HTMLElement | null {
@@ -64,6 +72,7 @@ function markWaiting(el: HTMLElement, id: string): void {
 function settle(id: string): void {
 	dropUnsent(id);
 	inMemory.delete(id);
+	held.delete(id);
 	params.delete(id);
 	queued.delete(id);
 	const el = bubble(id);
@@ -80,7 +89,12 @@ async function attempt(id: string, message: OutgoingParams): Promise<RpcResponse
 			if (!S.connected) return null;
 			const res = await sendRpc<SentPayload>("chat.send", message);
 			if (res.error?.code === "DISCONNECTED") return null;
-			if (res.error?.code === "TIMEOUT" && left > 1) continue;
+			if (res.error?.code === "TIMEOUT") {
+				if (left > 1) continue;
+				// Perhaps received: only the same id, on a connection that answers, can tell.
+				dropConnection();
+				return null;
+			}
 			if (res.ok && res.payload?.queued) queued.add(id);
 			else settle(id);
 			return res;
@@ -115,8 +129,8 @@ export async function sendOnce(
 	const id = message._message_id as string;
 	const key = message._session_key as string;
 	const entry: Unsent = { id, key, text, files, at: Date.now() };
-	if (sessionStore.getByKey(key)?.private) inMemory.set(id, entry);
-	else addUnsent(entry);
+	if (!isOrdinary(key)) held.add(id);
+	if (!addUnsent(entry)) inMemory.set(id, entry);
 	params.set(id, message);
 	const res = await attempt(id, message);
 	if (!res) {
@@ -129,12 +143,15 @@ export async function sendOnce(
 }
 
 async function giveBackUnlessKept(message: Unsent): Promise<void> {
+	underWay.add(message.id);
 	try {
 		const { history } = await fetchSessionHistoryViaHttp(message.key, { limit: 120 });
 		if (history?.some((kept) => kept.run_id === message.id)) settle(message.id);
 		else giveBack(message);
 	} catch {
 		// Asked again at the next connection.
+	} finally {
+		underWay.delete(message.id);
 	}
 }
 
@@ -142,8 +159,8 @@ async function sendAgain(message: Unsent, failed: (chat: string, error: string) 
 	const { id, key, text } = message;
 	const known = params.get(id);
 	// A private chat ends with a restart: its text must not start an ordinary one.
-	if (inMemory.has(id) || (message.files && !known) || Date.now() - message.at > RESEND_MS)
-		return giveBackUnlessKept(message);
+	const late = Date.now() - message.at > (isCommand(text) ? RESEND_COMMAND_MS : RESEND_MS);
+	if (held.has(id) || (message.files && !known) || late) return giveBackUnlessKept(message);
 	const res = await attempt(id, known || { text, _session_key: key, _message_id: id });
 	if (!res || res.ok) return;
 	giveBack(message);
@@ -153,7 +170,11 @@ async function sendAgain(message: Unsent, failed: (chat: string, error: string) 
 /** On each connection, before the chat is shown. */
 export function resendUnsent(failed: (chat: string, error: string) => void): Promise<void> {
 	const all = async (): Promise<void> => {
-		for (const message of unsent()) if (!underWay.has(message.id)) await sendAgain(message, failed);
+		for (const message of unsent()) {
+			// Another connection may have dealt with it in the meantime.
+			const left = !underWay.has(message.id) && unsent().some(({ id }) => id === message.id);
+			if (left) await sendAgain(message, failed);
+		}
 	};
 	return Promise.race([all(), new Promise<void>((done) => setTimeout(done, SHOW_CHAT_MS))]);
 }

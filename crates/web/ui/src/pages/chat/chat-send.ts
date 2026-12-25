@@ -4,7 +4,7 @@ import { chatAddMsg, chatAddMsgWithAttachments, setComposerStopButton } from "..
 import { highlightCodeBlocks } from "../../code-highlight";
 import { dropDraft } from "../../family-drafts";
 import { refreshLocation } from "../../family-location";
-import { sendOnce, setQueuedRenderer } from "../../family-outbox";
+import { isCommand, sendOnce, setQueuedRenderer } from "../../family-outbox";
 import { familyMode } from "../../gon";
 import { newId, renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
 import { t } from "../../i18n";
@@ -242,6 +242,10 @@ function waitsForConnection(text: string, hasAttachments: boolean): boolean {
 		showToast(t("chat:family.session.filesWait"));
 		return false;
 	}
+	if (isCommand(normalizeOutgoingText(text, false))) {
+		showToast(t("chat:family.session.commandsWait"));
+		return false;
+	}
 	const slash = parseSlashCommand(text);
 	return !(slash && shouldHandleSlashLocally(slash.name, slash.args));
 }
@@ -344,7 +348,7 @@ async function sendChatAsync(): Promise<void> {
 		forActiveSession(sessionKey, () => setComposerStopButton(true, sessionKey));
 		try {
 			const res = familyMode()
-				? await sendOnce(chatParams, text, files, userEl)
+				? await sendOnce(chatParams, isCommand(outgoingText) ? outgoingText : text, files, userEl)
 				: await sendRpc<ChatSendPayload>("chat.send", chatParams);
 			if (res) handleChatSendRpcResponse(res, userEl, sessionKey);
 			else stopWaitingForReply(sessionKey);

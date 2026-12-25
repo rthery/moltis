@@ -39,6 +39,7 @@ import { routes } from "../routes";
 import { bindSandboxImageEvents, bindSandboxToggleEvents, updateSandboxImageUI, updateSandboxUI } from "../sandbox";
 import { switchSession } from "../sessions";
 import * as S from "../state";
+import { sessionStore } from "../stores/session-store";
 import { copyToClipboard } from "../ui";
 import { initVadButton, initVoiceInput, teardownVoiceInput } from "../voice-input";
 import {
@@ -856,7 +857,14 @@ function resolveInitialSessionKey(sessionKeyFromUrl: string | null): string {
 }
 
 function startInitialChatSession(sessionKey: string): void {
-	if (!S.connected) return;
+	if (!S.connected) {
+		// The box, its draft and what is sent already belong to this chat.
+		if (gon.familyMode()) {
+			sessionStore.setActive(sessionKey);
+			S.setActiveSessionKey(sessionKey);
+		}
+		return;
+	}
 	(S.chatSendBtn as HTMLButtonElement).disabled = false;
 	switchSession(sessionKey);
 }

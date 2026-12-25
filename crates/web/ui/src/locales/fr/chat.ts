@@ -228,6 +228,7 @@ export default {
 			lostFile: "Un fichier était joint et n’est pas conservé. Ajoutez-le à nouveau.",
 			lostFiles: "{{count}} fichiers étaient joints et ne sont pas conservés. Ajoutez-les à nouveau.",
 			filesWait: "Les fichiers partiront une fois la connexion revenue. Votre message est conservé.",
+			commandsWait: "Les commandes partiront une fois la connexion revenue. La vôtre est conservée.",
 			cut: "{{name}} a redémarré avant de répondre. Reposez la question pour avoir la réponse.",
 			privateEnded:
 				"La discussion privée s’est terminée au redémarrage de {{name}}. Cette discussion est maintenant ordinaire.",
