@@ -168,6 +168,7 @@ mod tests {
             "/api/gon",
             "/api/sessions",
             "/api/sessions/main/upload",
+            "/api/sessions/main/speech",
         ] {
             assert!(serves(path), "{path}");
         }

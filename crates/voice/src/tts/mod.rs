@@ -17,9 +17,13 @@ use {
     anyhow::Result,
     async_trait::async_trait,
     bytes::Bytes,
+    futures::stream::BoxStream,
     serde::{Deserialize, Serialize},
     std::borrow::Cow,
 };
+
+/// Speech as it is made: 24 kHz mono, signed 16-bit little-endian samples.
+pub type AudioStream = BoxStream<'static, Result<Bytes>>;
 
 /// A voice available from a TTS provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,6 +177,16 @@ pub trait TtsProvider: Send + Sync {
 
     /// Convert text to speech.
     async fn synthesize(&self, request: SynthesizeRequest) -> Result<AudioOutput>;
+
+    /// Whether [`Self::synthesize_stream`] works.
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    /// Convert text to speech, giving the sound as it is made. The request's format is ignored.
+    async fn synthesize_stream(&self, _request: SynthesizeRequest) -> Result<AudioStream> {
+        anyhow::bail!("{} does not stream speech", self.name())
+    }
 }
 
 /// Parsed TTS directives from `[[tts:key=value]]` tags in message text.

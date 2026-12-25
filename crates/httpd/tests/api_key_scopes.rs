@@ -9,10 +9,11 @@
 use std::{net::SocketAddr, sync::Arc};
 
 use {
+    futures::stream::{self, StreamExt},
     moltis_gateway::{
         auth::{self, CredentialStore},
         methods::MethodRegistry,
-        services::GatewayServices,
+        services::{GatewayServices, ServiceError, ServiceResult, SpeechStream, TtsService},
         state::GatewayState,
     },
     moltis_httpd::server::{build_gateway_base, finalize_gateway_app},
@@ -30,6 +31,53 @@ struct TestCluster {
     admin_key: String,
     session_cookie: String,
     _tmp: tempfile::TempDir,
+}
+
+/// Says back the request it got, in two pieces.
+struct EchoTts;
+
+#[async_trait::async_trait]
+impl TtsService for EchoTts {
+    async fn status(&self) -> ServiceResult {
+        Ok(json!({ "enabled": true }))
+    }
+
+    async fn providers(&self) -> ServiceResult {
+        Ok(json!([]))
+    }
+
+    async fn enable(&self, _params: serde_json::Value) -> ServiceResult {
+        Err("fixed".into())
+    }
+
+    async fn disable(&self) -> ServiceResult {
+        Err("fixed".into())
+    }
+
+    async fn convert(&self, _params: serde_json::Value) -> ServiceResult {
+        Err("streams only".into())
+    }
+
+    async fn convert_stream(
+        &self,
+        params: serde_json::Value,
+    ) -> ServiceResult<Option<SpeechStream>> {
+        match params["text"].as_str() {
+            Some("whole clips only") => return Ok(None),
+            Some("private") => return Err(ServiceError::forbidden("private")),
+            Some("broken") => return Err("no voice for: broken".into()),
+            _ => {},
+        }
+        let said = params.to_string().into_bytes();
+        let (first, last) = said.split_at(said.len() / 2);
+        Ok(Some(
+            stream::iter([Ok(first.to_vec().into()), Ok(last.to_vec().into())]).boxed(),
+        ))
+    }
+
+    async fn set_provider(&self, _params: serde_json::Value) -> ServiceResult {
+        Err("fixed".into())
+    }
 }
 
 async fn start_scoped_test_server() -> TestCluster {
@@ -75,7 +123,8 @@ async fn start_scoped_test_server() -> TestCluster {
     let session_cookie = format!("moltis_session={token}");
 
     let resolved_auth = auth::resolve_auth(None, None);
-    let services = GatewayServices::noop();
+    let mut services = GatewayServices::noop();
+    services.tts = Arc::new(EchoTts);
     let state = GatewayState::with_options(
         resolved_auth,
         services,
@@ -821,4 +870,72 @@ async fn sibling_rest_routes_enforce_scopes() {
             "operator.pairing must be denied GET {path}"
         );
     }
+}
+
+#[tokio::test]
+#[serial_test::serial(config_dir)]
+async fn a_sentence_is_streamed_to_a_writer_only() {
+    let cluster = start_scoped_test_server().await;
+    let client = reqwest::Client::new();
+    let url = format!("http://{}/api/sessions/session:a/speech", cluster.addr);
+    let say = |text: &str| client.post(&url).json(&json!({ "text": text }));
+
+    assert_eq!(say("Bonjour").send().await.unwrap().status(), 401);
+    for key in [&cluster.read_key, &cluster.pairing_key] {
+        let resp = say("Bonjour").bearer_auth(key).send().await.unwrap();
+        assert_eq!(resp.status(), 403);
+    }
+    let revoked = say("Bonjour").header("cookie", &cluster.session_cookie);
+    cluster
+        .store
+        .delete_session(cluster.session_cookie.trim_start_matches("moltis_session="))
+        .await
+        .unwrap();
+    assert_eq!(revoked.send().await.unwrap().status(), 401);
+
+    let resp = client
+        .post(&url)
+        .bearer_auth(&cluster.write_key)
+        .header("accept-encoding", "gzip, br")
+        .json(&json!({ "text": "Bonjour", "voiceId": "fr" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers()["content-type"], "audio/pcm;rate=24000");
+    assert_eq!(resp.headers()["content-encoding"], "identity");
+    let said: serde_json::Value = serde_json::from_slice(&resp.bytes().await.unwrap()).unwrap();
+    assert_eq!(
+        said,
+        json!({ "_session_key": "session:a", "text": "Bonjour", "voiceId": "fr" })
+    );
+
+    let long = "a".repeat(1_001);
+    let huge = "a".repeat(20_000);
+    for (text, status) in [
+        ("  ", 400),
+        (long.as_str(), 413),
+        (huge.as_str(), 413),
+        ("whole clips only", 501),
+        ("private", 403),
+        ("broken", 502),
+    ] {
+        let resp = say(text)
+            .bearer_auth(&cluster.write_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), status, "{}", &text[..text.len().min(20)]);
+        assert!(!resp.text().await.unwrap().contains("no voice for"));
+    }
+
+    // Only the page's own fields: a caller cannot pick another provider.
+    let resp = client
+        .post(&url)
+        .bearer_auth(&cluster.write_key)
+        .json(&json!({ "text": "Bonjour", "provider": "google" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
 }

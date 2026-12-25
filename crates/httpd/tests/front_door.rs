@@ -194,6 +194,22 @@ async fn front_door_gates_http_and_websocket() {
         );
     }
 
+    // Speech: nobody, another member, then the owner (this test has no voice).
+    for (secret, user, status) in [
+        (None, "romain", 401),
+        (Some(SECRET), "alice", 403),
+        (Some(SECRET), "romain", 501),
+    ] {
+        let mut req = reqwest::Client::new()
+            .post(format!("http://{addr}/api/sessions/main/speech"))
+            .header(USER_HEADER, user)
+            .json(&serde_json::json!({ "text": "Bonjour" }));
+        if let Some(secret) = secret {
+            req = req.header(SECRET_HEADER, secret);
+        }
+        assert_eq!(req.send().await.unwrap().status(), status, "{user}");
+    }
+
     let page = reqwest::Client::new()
         .get(format!("http://{addr}/chats/main"))
         .header(SECRET_HEADER, SECRET)

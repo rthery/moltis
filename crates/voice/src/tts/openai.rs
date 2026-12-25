@@ -7,12 +7,13 @@
 use {
     anyhow::{Context, Result, anyhow},
     async_trait::async_trait,
+    futures::{StreamExt, TryStreamExt},
     reqwest::Client,
     secrecy::{ExposeSecret, Secret},
     serde::Serialize,
 };
 
-use super::{AudioFormat, AudioOutput, SynthesizeRequest, TtsProvider, Voice};
+use super::{AudioFormat, AudioOutput, AudioStream, SynthesizeRequest, TtsProvider, Voice};
 
 /// OpenAI API base URL.
 const API_BASE: &str = "https://api.openai.com/v1";
@@ -106,6 +107,52 @@ impl OpenAiTts {
             AudioFormat::Wav => "wav",
         }
     }
+
+    async fn request(
+        &self,
+        request: &SynthesizeRequest,
+        format: &'static str,
+        stream: Option<bool>,
+    ) -> Result<reqwest::Response> {
+        let voice = request.voice_id.as_deref().unwrap_or(&self.default_voice);
+        let model = request.model.as_deref().unwrap_or(&self.default_model);
+        let body = TtsRequest {
+            model,
+            input: &request.text,
+            voice,
+            response_format: Some(format),
+            speed: request.speed,
+            instructions: request.instructions.as_deref(),
+            stream,
+        };
+
+        let mut req = self
+            .client
+            .post(format!("{}/audio/speech", self.base_url))
+            .header("Content-Type", "application/json")
+            .json(&body);
+
+        // Only add auth header if an API key is configured (local servers skip auth).
+        if let Some(api_key) = &self.api_key {
+            req = req.header(
+                "Authorization",
+                format!("Bearer {}", api_key.expose_secret()),
+            );
+        }
+
+        let response = req
+            .send()
+            .await
+            .context("failed to send OpenAI TTS request")?;
+
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(anyhow!("OpenAI TTS request failed: {} - {}", status, body));
+        }
+
+        Ok(response)
+    }
 }
 
 #[async_trait]
@@ -138,41 +185,9 @@ impl TtsProvider for OpenAiTts {
     }
 
     async fn synthesize(&self, request: SynthesizeRequest) -> Result<AudioOutput> {
-        let voice = request.voice_id.as_deref().unwrap_or(&self.default_voice);
-        let model = request.model.as_deref().unwrap_or(&self.default_model);
-        let body = TtsRequest {
-            model,
-            input: &request.text,
-            voice,
-            response_format: Some(Self::response_format(request.output_format)),
-            speed: request.speed,
-            instructions: request.instructions.as_deref(),
-        };
-
-        let mut req = self
-            .client
-            .post(format!("{}/audio/speech", self.base_url))
-            .header("Content-Type", "application/json")
-            .json(&body);
-
-        // Only add auth header if an API key is configured (local servers skip auth).
-        if let Some(api_key) = &self.api_key {
-            req = req.header(
-                "Authorization",
-                format!("Bearer {}", api_key.expose_secret()),
-            );
-        }
-
-        let response = req
-            .send()
-            .await
-            .context("failed to send OpenAI TTS request")?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow!("OpenAI TTS request failed: {} - {}", status, body));
-        }
+        let response = self
+            .request(&request, Self::response_format(request.output_format), None)
+            .await?;
 
         let data = response
             .bytes()
@@ -184,6 +199,22 @@ impl TtsProvider for OpenAiTts {
             format: request.output_format,
             duration_ms: None,
         })
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    async fn synthesize_stream(&self, request: SynthesizeRequest) -> Result<AudioStream> {
+        // OpenAI streams without being asked; local servers use this field.
+        let stream = (self.base_url != API_BASE).then_some(true);
+        let response = self
+            .request(&request, Self::response_format(AudioFormat::Pcm), stream)
+            .await?;
+        Ok(response
+            .bytes_stream()
+            .map_err(|e| anyhow!(e).context("speech stream cut"))
+            .boxed())
     }
 }
 
@@ -201,12 +232,20 @@ struct TtsRequest<'a> {
     /// Voice persona instructions (supported by gpt-4o-mini-tts and newer).
     #[serde(skip_serializing_if = "Option::is_none")]
     instructions: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
 }
 
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use {
+        super::*,
+        wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_partial_json, path},
+        },
+    };
 
     #[test]
     fn test_provider_metadata() {
@@ -298,6 +337,7 @@ mod tests {
             response_format: Some("mp3"),
             speed: Some(1.5),
             instructions: None,
+            stream: None,
         };
 
         let json = serde_json::to_string(&request).unwrap();
@@ -317,9 +357,40 @@ mod tests {
             response_format: Some("mp3"),
             speed: None,
             instructions: Some("Speak as a wise British butler with dry wit."),
+            stream: None,
         };
 
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"instructions\":\"Speak as a wise British butler"));
+    }
+
+    #[tokio::test]
+    async fn a_local_server_is_asked_to_stream_raw_samples() {
+        let server = MockServer::start().await;
+        Mock::given(path("/audio/speech"))
+            .and(body_partial_json(
+                serde_json::json!({ "input": "Bonjour", "voice": "fr", "response_format": "pcm", "stream": true }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes([1, 2, 3, 4]))
+            .mount(&server)
+            .await;
+        let provider = OpenAiTts::with_defaults(None, Some(server.uri()), Some("fr".into()), None);
+        let request = SynthesizeRequest {
+            text: "Bonjour".into(),
+            output_format: AudioFormat::Wav,
+            ..Default::default()
+        };
+
+        let chunks: Vec<_> = provider
+            .synthesize_stream(request)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(chunks.concat(), [1, 2, 3, 4]);
+
+        let refused = provider.synthesize_stream(SynthesizeRequest::default());
+        assert!(refused.await.is_err(), "a 404 is an error, not sound");
     }
 }

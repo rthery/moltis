@@ -3,6 +3,9 @@ const http = require("node:http");
 
 const RATE = 16_000;
 
+const STREAM_RATE = 24_000;
+const PIECE_S = 0.2;
+
 /** Speech-like sound: a gliding voice with harmonics, in syllables. Tones alone get filtered as noise. */
 function speechSamples(seconds, volume = 0.3) {
 	const samples = new Float32Array(Math.round(seconds * RATE));
@@ -65,10 +68,11 @@ function readBody(req) {
 
 /**
  * `heard` holds the transcripts to return, in order; the last one repeats.
- * `answer(text)` returns `{ deltas, hang }` for a user message, and `clipSeconds(text)` the length of a spoken clip.
+ * `answer(text)` returns `{ deltas, hang }` for a user message, `clipSeconds(text)` the length of a spoken clip, and
+ * `cost` the seconds it takes to make one second of a streamed one.
  */
-function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4 }) {
-	const log = { transcribed: [], spoken: [], chats: [] };
+function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4, cost = 0 }) {
+	const log = { transcribed: [], spoken: [], streamed: [], chats: [] };
 	let next = 0;
 
 	async function transcribe(req, res) {
@@ -83,8 +87,32 @@ function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4 }) 
 	async function speak(req, res) {
 		const body = JSON.parse((await readBody(req)).toString());
 		log.spoken.push(body.input);
+		if (body.stream) return stream(body, res);
 		res.writeHead(200, { "content-type": "audio/wav" });
 		res.end(wav(speechSamples(clipSeconds(body.input), 0.05)));
+	}
+
+	/** Raw samples, in pieces that cut some of them in two. */
+	async function stream(body, res) {
+		if (body.response_format !== "pcm") return res.writeHead(400).end();
+		const seconds = clipSeconds(body.input);
+		const entry = { text: body.input, startedAt: Date.now(), endedAt: null, cut: false };
+		log.streamed.push(entry);
+		res.on("close", () => {
+			entry.cut = !entry.endedAt;
+		});
+		res.writeHead(200, { "content-type": "audio/pcm" });
+		const samples = speechSamples((seconds * STREAM_RATE) / RATE, 0.05);
+		const bytes = Buffer.alloc(samples.length * 2);
+		for (let i = 0; i < samples.length; i++) bytes.writeInt16LE(Math.round(samples[i] * 32_767), i * 2);
+		const piece = PIECE_S * STREAM_RATE * 2 + 1;
+		for (let at = 0; at < bytes.length && !res.destroyed; at += piece) {
+			if (cost) await new Promise((resolve) => setTimeout(resolve, PIECE_S * cost * 1000));
+			res.write(bytes.subarray(at, at + piece));
+		}
+		if (res.destroyed) return;
+		entry.endedAt = Date.now();
+		res.end();
 	}
 
 	async function chat(req, res) {

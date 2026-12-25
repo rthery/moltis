@@ -1188,33 +1188,8 @@ pub(super) fn register(reg: &mut MethodRegistry) {
                 Box::pin(async move {
                     let mut params = ctx.params.clone();
 
-                    // Resolve voice persona through the full chain:
-                    // explicit personaId → session agent's voice_persona_id → global active.
-                    if params.get("persona").is_none()
-                        && let Some(ref vp_store) = ctx.state.services.voice_persona_store
-                    {
-                        let explicit_id = params.get("personaId").and_then(|v| v.as_str());
-                        let session_key = params
-                            .get("_session_key")
-                            .and_then(|v| v.as_str())
-                            .map(String::from);
-
-                        let persona = crate::voice_persona::resolve_persona(
-                            vp_store,
-                            ctx.state.services.agent_persona_store.as_deref(),
-                            explicit_id,
-                            session_key.as_deref(),
-                            ctx.state.services.session_metadata.as_deref(),
-                        )
+                    crate::voice_persona::resolve_into_params(&ctx.state.services, &mut params)
                         .await;
-
-                        if let Some(persona) = persona
-                            && let Ok(v) = serde_json::to_value(&persona)
-                        {
-                            params["persona"] = v;
-                        }
-                    }
-
                     ctx.state
                         .services
                         .tts

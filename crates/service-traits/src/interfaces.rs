@@ -1,8 +1,14 @@
 use std::path::PathBuf;
 
-use {async_trait::async_trait, serde_json::Value, tracing::warn};
+use {
+    async_trait::async_trait, bytes::Bytes, futures::stream::BoxStream, serde_json::Value,
+    tracing::warn,
+};
 
 use crate::{ServiceError, ServiceResult};
+
+/// Speech as it is made: 24 kHz mono, signed 16-bit little-endian samples.
+pub type SpeechStream = BoxStream<'static, Result<Bytes, ServiceError>>;
 
 #[async_trait]
 pub trait AgentService: Send + Sync {
@@ -447,6 +453,10 @@ pub trait TtsService: Send + Sync {
     async fn enable(&self, params: Value) -> ServiceResult;
     async fn disable(&self) -> ServiceResult;
     async fn convert(&self, params: Value) -> ServiceResult;
+    /// `None` when the voice can only give whole clips: use `convert`.
+    async fn convert_stream(&self, _params: Value) -> ServiceResult<Option<SpeechStream>> {
+        Ok(None)
+    }
     async fn set_provider(&self, params: Value) -> ServiceResult;
 }
 
@@ -487,7 +497,7 @@ pub trait SttService: Send + Sync {
 
     async fn transcribe_bytes(
         &self,
-        audio: bytes::Bytes,
+        audio: Bytes,
         format: &str,
         provider: Option<&str>,
         language: Option<&str>,
@@ -516,7 +526,7 @@ impl SttService for NoopSttService {
 
     async fn transcribe_bytes(
         &self,
-        _audio: bytes::Bytes,
+        _audio: Bytes,
         _format: &str,
         _provider: Option<&str>,
         _language: Option<&str>,

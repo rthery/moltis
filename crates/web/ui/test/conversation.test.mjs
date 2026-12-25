@@ -14,9 +14,10 @@ function setup(overrides = {}) {
 	const speaker = {
 		playing: false,
 		paused: false,
-		async play(audio) {
+		async play(audio, began) {
 			log.spoken.push(audio);
 			this.playing = true;
+			began();
 		},
 		pause() {
 			this.paused = true;
@@ -249,4 +250,20 @@ test("a failed or stopped run goes back to listening", async () => {
 		await c.run({ state, runId: "run-1" });
 		assert.equal(c.log.snapshot.state, "listening");
 	}
+});
+
+test("talking over the answer stops the speech still being made", async () => {
+	const signals = [];
+	const c = setup({
+		synthesize: async (text, _language, signal) => {
+			signals.push(signal);
+			return text;
+		},
+	});
+	await c.say("Raconte.");
+	await c.run({ state: "delta", runId: "run-1", text: "Il était une fois un chat très curieux. " });
+	assert.equal(signals.length, 1);
+	assert.equal(signals[0].aborted, false);
+	await c.say("Arrête.", "fr", 300);
+	assert.equal(signals[0].aborted, true);
 });

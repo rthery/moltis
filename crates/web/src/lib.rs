@@ -147,6 +147,12 @@ fn build_api_routes() -> Router<AppState> {
                 axum::extract::DefaultBodyLimit::max(moltis_httpd::upload_routes::MAX_UPLOAD_SIZE),
             ),
         )
+        .route(
+            "/api/sessions/{session_key}/speech",
+            axum::routing::post(moltis_httpd::speech_routes::session_speech).layer(
+                axum::extract::DefaultBodyLimit::max(moltis_httpd::speech_routes::MAX_BODY),
+            ),
+        )
         .route_layer(from_fn(require_write_middleware));
 
     let admin_routes = Router::new()

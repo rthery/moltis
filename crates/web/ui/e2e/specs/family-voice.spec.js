@@ -124,7 +124,7 @@ test.describe("Family voice conversation", () => {
 		expect(said.join(" ")).not.toMatch(/https?:|\*|`|rm -rf/);
 		const turn = server.log.chats.find((chat) => chat.user.includes(FIRST));
 		expect(turn.user).toContain("talking with you out loud");
-		expect(turn.user).toContain("The user just spoke French. Reply in French.");
+		expect(turn.user).toContain("(Reply in French");
 		// Opening the page had the model read this same prompt already.
 		expect(turn.user.startsWith(warmed(server.log.chats[0]))).toBe(true);
 		expect(server.log.chats[0].prompt).toBe(turn.prompt);
@@ -172,6 +172,20 @@ test.describe("Family voice conversation", () => {
 		await panel(page)
 			.getByRole("button", { name: /Speaking/ })
 			.click();
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+	});
+
+	test("a sentence is heard while the rest of it is still being made", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer, clipSeconds: () => 3, cost: 0.7 });
+		await open(page);
+		await talk(page).click();
+		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
+		expect(server.log.streamed).toHaveLength(1);
+		expect(server.log.streamed[0].endedAt).toBeNull();
+		await panel(page)
+			.getByRole("button", { name: /Speaking/ })
+			.click();
+		await expect.poll(() => server.log.streamed[0].cut).toBe(true);
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
 	});
 

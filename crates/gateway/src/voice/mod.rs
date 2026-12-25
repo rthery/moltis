@@ -11,7 +11,15 @@ mod tts_service;
 #[cfg(feature = "voice")]
 pub use stt_service::{LiveSttService, SttServiceConfig};
 #[cfg(feature = "voice")]
-pub use tts_service::LiveTtsService;
+pub use tts_service::{LiveTtsService, stream_speech};
+
+#[cfg(not(feature = "voice"))]
+pub async fn stream_speech(
+    services: &crate::services::GatewayServices,
+    params: serde_json::Value,
+) -> crate::services::ServiceResult<Option<crate::services::SpeechStream>> {
+    services.tts.convert_stream(params).await
+}
 
 // `SttService` trait and `NoopSttService` are defined in `moltis-service-traits`
 // and re-exported via `crate::services::*`.
