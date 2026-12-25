@@ -135,9 +135,24 @@ pub(crate) async fn run_with_tools(
         &[]
     };
     let runtime_limits = persona.config.agent_runtime_limits(agent_id);
-    let emergency = moltis_auth::front_door::enabled()
-        .then(|| crate::emergency::detect(user_text(user_content)?))
+    let emergency_turn = moltis_auth::front_door::enabled()
+        .then(|| {
+            let since = chrono::Utc::now().timestamp_millis() - crate::emergency::LASTS_MS;
+            let recent =
+                |message: &&Value| message["created_at"].as_i64().is_none_or(|at| at > since);
+            let history = history_raw.iter().filter(recent).filter_map(|message| {
+                let user = message["role"] == "user";
+                (user || message["role"] == "assistant")
+                    .then(|| Some((user, stored_text(&message["content"])?)))?
+            });
+            crate::emergency::turn(user_text(user_content)?, history)
+        })
         .flatten();
+    let (emergency, emergency_note) = match emergency_turn {
+        Some(crate::emergency::Turn::Answer { emergency, told }) => (Some((emergency, told)), None),
+        Some(crate::emergency::Turn::Noted(note)) => (None, Some(note)),
+        None => (None, None),
+    };
     info!(
         agent_id,
         timeout_secs = runtime_limits.timeout_secs,
@@ -1046,6 +1061,7 @@ pub(crate) async fn run_with_tools(
         recalled_context.as_deref(),
         conversation_note(desired_reply_medium),
         named_dates.as_deref(),
+        emergency_note,
     ]);
     let sent_at = chrono::Utc::now();
     let effective_user_content = date_message(
@@ -1097,11 +1113,11 @@ pub(crate) async fn run_with_tools(
     }));
 
     let provider = match (user_text(user_content), prompt_runtime_context) {
-        (Some(text), context) if let Some(emergency) = emergency => {
+        (Some(text), context) if let Some((emergency, told)) = emergency => {
             let language = crate::language::written_language(text)
                 .or_else(|| context.and_then(|context| context.host.answer_language));
             let english = language == Some(moltis_config::AnswerLanguage::En);
-            crate::emergency::guard(provider, emergency, !english)
+            crate::emergency::answer(provider, emergency, told, !english)
         },
         (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
             let language = crate::language::written_language(text).or(context.host.answer_language);

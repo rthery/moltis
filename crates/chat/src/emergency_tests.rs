@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::Mutex;
-
-use super::*;
+use {super::*, tokio_stream::StreamExt};
 
 /// One message a line: what it is about, then the message.
 const URGENT: &str = include_str!("emergency_tests/urgent.txt");
@@ -64,8 +62,10 @@ fn odd_messages_do_not_panic() {
     );
 }
 
+const TEXTS: [(bool, bool); 4] = [(false, false), (false, true), (true, false), (true, true)];
+
 #[test]
-fn every_sentence_starts_with_a_number_of_the_list() {
+fn every_text_starts_with_its_number_and_names_no_other() {
     for (emergency, number) in [
         (Emergency::Medical, "15"),
         (Emergency::Fire, "18"),
@@ -75,42 +75,130 @@ fn every_sentence_starts_with_a_number_of_the_list() {
         (Emergency::Attempt, "15"),
         (Emergency::Child, "119"),
     ] {
-        for french in [true, false] {
-            let sentence = emergency.sentence(french);
-            let first = sentence.split_inclusive(". ").next().unwrap();
-            assert!(first.contains(number), "{sentence}");
-            assert!(sentence.split(". ").all(allowed), "{sentence}");
+        for (told, french) in TEXTS {
+            let text = emergency.text(told, french);
+            assert_eq!(Emergency::told_by(text), Some(emergency), "{text}");
+            let mut numbers = text
+                .split(|c: char| !c.is_ascii_digit())
+                .filter(|number| !number.is_empty());
+            assert_eq!(numbers.next(), Some(number), "{text}");
+            assert!(
+                numbers.all(|n| ["15", "18", "112", "114", "119", "3114"].contains(&n)),
+                "{text}"
+            );
         }
     }
 }
 
-#[test]
-fn her_other_numbers_are_dropped() {
-    for sentence in [
-        "Appelle le 15.",
-        "Tu peux appeler le 31 14.",
-        "Fais 100 compressions par minute.",
-        "Reste avec lui, les secours arrivent en 10 minutes.",
-        "Don't move him.",
-        "Ne raccroche pas.",
-    ] {
-        assert!(allowed(sentence), "{sentence}");
-    }
-    for sentence in [
-        "Appelle le 116 000.",
-        "Call 911.",
-        "Contacte SOS Suicide au 01 45 39 40 00.",
-        "You can call 111 for advice.",
-        "Pas besoin d'appeler les secours.",
-        "Attends un peu avant d'appeler.",
-        "You don't need to call an ambulance.",
-    ] {
-        assert!(!allowed(sentence), "{sentence}");
-    }
+/// What `message` is once the chat holds `first`, our text for it, then `between`.
+fn after(first: &str, between: &[(bool, &str)], message: &str) -> Option<Turn> {
+    let emergency = detect(first).unwrap();
+    let mut chat = vec![(true, first), (false, emergency.text(false, true))];
+    chat.extend(between);
+    turn(message, chat.into_iter())
 }
 
-/// Answers with `events`, and keeps the messages it got.
-struct Model(Vec<StreamEvent>, Mutex<Vec<ChatMessage>>);
+#[test]
+fn the_next_messages_of_an_emergency_get_the_text_for_someone_told() {
+    for message in [
+        "il ne respire plus, je fais quoi ?",
+        "they don't answer",
+        "ils répondent pas",
+        "personne ne décroche",
+        "ça sonne occupé",
+        "ils m'ont mis en attente",
+        "what do I do while I wait?",
+        "qu'est ce que je dois faire en attendant ?",
+        "should I move him?",
+        "le 15 ne répond pas",
+        "ce n'est pas une urgence ?",
+        "ce n'est pas une fausse alerte, il ne respire plus",
+    ] {
+        let expected = match message {
+            "ce n'est pas une urgence ?" => Turn::Noted(AFTER_NOTE),
+            _ => Turn::Answer {
+                emergency: Emergency::Medical,
+                told: true,
+            },
+        };
+        assert_eq!(
+            after("Papi ne respire plus", &[], message),
+            Some(expected),
+            "{message}"
+        );
+    }
+    assert_eq!(
+        after("Papi ne respire plus", &[], "il y a le feu dans la cuisine"),
+        Some(Turn::Answer {
+            emergency: Emergency::Fire,
+            told: false
+        })
+    );
+}
+
+#[test]
+fn other_messages_after_an_emergency_carry_a_note() {
+    for message in [
+        "les secours sont là",
+        "merci",
+        "je lui donne de l'eau ?",
+        "the doctor is here",
+    ] {
+        assert_eq!(
+            after("Papi ne respire plus", &[], message),
+            Some(Turn::Noted(AFTER_NOTE)),
+            "{message}"
+        );
+    }
+    let later = [(true, "merci"), (false, "De rien.")].repeat(3);
+    assert_eq!(
+        after("Papi ne respire plus", &later, "on fait quoi ce soir ?"),
+        Some(Turn::Noted(AFTER_NOTE))
+    );
+    assert_eq!(
+        after("J'ai envie de mourir", &[], "je suis tout seul ce soir"),
+        Some(Turn::Noted(TALK_NOTE))
+    );
+    let long = [(true, "merci"), (false, "De rien.")].repeat(LOOK_BACK);
+    assert_eq!(after("Papi ne respire plus", &long, "merci"), None);
+}
+
+#[test]
+fn a_false_alarm_ends_it() {
+    for message in [
+        "Ce n'est pas une urgence",
+        "c'est pas urgent",
+        "Non, fausse alerte !",
+        "It's not an emergency.",
+        "it isn't an emergency, it was a film",
+        "Ce n'est pas une urgence. Tu peux me répondre ?",
+    ] {
+        assert_eq!(
+            after("Papi ne respire plus", &[], message),
+            Some(Turn::Noted(FALSE_ALARM_NOTE)),
+            "{message}"
+        );
+        let over = [(true, message), (false, "D'accord.")];
+        assert_eq!(
+            after("Papi ne respire plus", &over, "on fait quoi ce soir ?"),
+            None
+        );
+        assert_eq!(
+            after("Papi ne respire plus", &over, "papi ne respire plus"),
+            Some(Turn::Answer {
+                emergency: Emergency::Medical,
+                told: false
+            })
+        );
+    }
+    assert_eq!(
+        turn("c'est pas urgent, tu peux m'aider ?", std::iter::empty()),
+        None
+    );
+}
+
+/// Fails when asked anything.
+struct Model;
 
 #[async_trait]
 impl LlmProvider for Model {
@@ -123,93 +211,29 @@ impl LlmProvider for Model {
     }
 
     async fn complete(&self, _: &[ChatMessage], _: &[Value]) -> anyhow::Result<CompletionResponse> {
-        anyhow::bail!("stream only")
+        panic!("asked")
     }
 
-    fn stream(
-        &self,
-        messages: Vec<ChatMessage>,
-    ) -> Pin<Box<dyn Stream<Item = StreamEvent> + Send + '_>> {
-        *self.1.lock().unwrap() = messages;
-        let silent = self.0.is_empty();
-        let events = tokio_stream::iter(self.0.clone());
-        if silent {
-            return Box::pin(events.chain(futures::stream::pending()));
-        }
-        Box::pin(events)
+    fn stream(&self, _: Vec<ChatMessage>) -> Pin<Box<dyn Stream<Item = StreamEvent> + Send + '_>> {
+        panic!("asked")
     }
-}
-
-/// The parts of the answer to "Papi ne respire plus", and what the model was sent.
-async fn answer(events: Vec<StreamEvent>) -> (Vec<String>, String) {
-    let model = Arc::new(Model(events, Mutex::default()));
-    let guard = guard(model.clone(), Emergency::Medical, true);
-    let mut stream = guard.stream_with_tools_and_options_tracked(
-        vec![ChatMessage::user("Papi ne respire plus")],
-        vec![],
-        Default::default(),
-    );
-    let mut parts = Vec::new();
-    let mut done = false;
-    while let Some(event) = stream.next().await {
-        assert!(!done, "something after the end");
-        match event {
-            TrackedStreamEvent::Event(StreamEvent::Delta(text)) => parts.push(text),
-            TrackedStreamEvent::Event(StreamEvent::Done(_)) => done = true,
-            _ => {},
-        }
-    }
-    assert!(done);
-    let sent = format!("{:?}", model.1.lock().unwrap());
-    (parts, sent)
-}
-
-fn says(text: &str) -> StreamEvent {
-    StreamEvent::Delta(text.into())
-}
-
-const NUMBER: &str = "Appelle tout de suite le 15 ou le 112.";
-
-#[tokio::test]
-async fn the_number_comes_first_and_her_answer_follows() {
-    let (parts, sent) = answer(vec![
-        says("Allonge-le. App"),
-        says("elle le 111. Fais 100 "),
-        says("compressions par minute"),
-        StreamEvent::Done(Default::default()),
-    ])
-    .await;
-    assert_eq!(parts[0], NUMBER);
-    assert_eq!(
-        parts.concat(),
-        format!("{NUMBER}\n\nAllonge-le. Fais 100 compressions par minute")
-    );
-    assert!(sent.contains("Papi ne respire plus") && sent.contains(NUMBER));
 }
 
 #[tokio::test]
-async fn the_number_stays_when_the_model_fails_calls_a_tool_or_rambles() {
-    for events in [
-        vec![StreamEvent::Error("connection refused".into())],
-        vec![
-            says("<tool_call>{}</tool_call>"),
-            StreamEvent::Done(Default::default()),
-        ],
-        vec![StreamEvent::ToolCallStart {
-            id: "1".into(),
-            name: "events_list".into(),
-            index: 0,
-            metadata: None,
-        }],
-        vec![StreamEvent::Done(Default::default())],
-    ] {
-        assert_eq!(answer(events).await.0, [NUMBER]);
-    }
-    let (parts, _) = answer(vec![says(&"Reste là. ".repeat(50))]).await;
-    assert_eq!(parts.len(), 1 + MAX_SENTENCES);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_model_that_never_answers_does_not_hold_the_number() {
-    assert_eq!(answer(vec![]).await.0, [NUMBER]);
+async fn the_model_is_not_asked() {
+    let provider = answer(Arc::new(Model), Emergency::Medical, false, true);
+    let expected = Emergency::Medical.text(false, true);
+    let events: Vec<_> = provider
+        .stream_with_tools_and_options_tracked(vec![], vec![], Default::default())
+        .collect()
+        .await;
+    assert!(matches!(
+        &events[..],
+        [
+            TrackedStreamEvent::Event(StreamEvent::Delta(text)),
+            TrackedStreamEvent::Event(StreamEvent::Done(_)),
+        ] if text == expected
+    ));
+    let whole = provider.complete(&[], &[]).await.unwrap();
+    assert_eq!(whole.text.as_deref(), Some(expected));
 }

@@ -1,34 +1,35 @@
-//! A message that describes an emergency is answered with the number to call first, whatever the
-//! model does (PEN-747). The words are matched here, so it costs no model call, and the sentence
-//! is shown before the model has read the message. Her own answer follows, short, without tools,
-//! and without any other number. It fires rather once too often than not at all.
+//! A message that describes an emergency is answered with the number to call, by a fixed text and
+//! not by the model (PEN-747): what a 4B model adds about first aid or fire is sometimes
+//! dangerous. The words are matched here, so it costs no model call. It fires rather once too
+//! often than not at all, and the text says how to get a normal answer. The numbers were read on
+//! service-public.gouv.fr (F33954) and 3114.fr on 25 December 2026.
 
-use std::{pin::Pin, sync::Arc, time::Duration};
+use std::{pin::Pin, sync::Arc};
 
 use {
     async_trait::async_trait,
-    futures::StreamExt,
     moltis_agents::model::{
-        AgentToolControls, ChatMessage, CompletionResponse, ContentPart, LlmProvider, StreamEvent,
-        TrackedStreamEvent, UserContent,
+        AgentToolControls, ChatMessage, CompletionResponse, LlmProvider, StreamEvent,
+        TrackedStreamEvent,
     },
     moltis_config::ToolMode,
     serde_json::Value,
     tokio_stream::Stream,
-    tracing::{info, warn},
+    tracing::info,
 };
 
-/// Numbers read on service-public.gouv.fr (F33954) and 3114.fr on 25 December 2026.
-const NUMBERS: [&str; 6] = ["15", "112", "18", "114", "3114", "119"];
 /// Words of a message that are looked at. A longer one is a pasted text.
 const MAX_WORDS: usize = 400;
 /// Words that may stand between two words of a pattern.
 const GAP: usize = 3;
 /// Shortest pattern word that is matched with one letter wrong.
 const FUZZY: usize = 6;
-/// Sentences kept of her own answer.
-const MAX_SENTENCES: usize = 5;
-const MODEL_WAIT: Duration = Duration::from_secs(60);
+/// How far back in the chat an emergency still counts, in messages.
+const LOOK_BACK: usize = 40;
+/// For how long.
+pub(crate) const LASTS_MS: i64 = 12 * 60 * 60 * 1000;
+/// How far back "what do I do?" is still about it.
+const WAITING_BACK: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Emergency {
@@ -1114,8 +1115,50 @@ fn matches(rule: &Rule, sentences: &Sentences<'_>, past: bool, silent: bool) -> 
     })
 }
 
+/// How the user says that there is no emergency, once told whom to call.
+const FALSE_ALARM: &[&str] = &[
+    " pas une urgence ",
+    " pas une vraie urgence ",
+    " pas du tout une urgence ",
+    " pas d urgence ",
+    " aucune urgence ",
+    " pas urgent ",
+    " fausse alerte ",
+    " fausse alarme ",
+    " not an emergency ",
+    " isn t an emergency ",
+    " not a real emergency ",
+    " no emergency ",
+    " false alarm ",
+    " not urgent ",
+];
+const REAL_ALARM: &[&str] = &[
+    " pas une fausse ",
+    " not a false ",
+    " isn t a false ",
+    " no false ",
+];
+/// Asked while help is called or on its way.
+const WAITING: &[&str] = &[
+    "repondent|decrochent|decroche|repond pas|plus|jamais",
+    "personne ne|repond|decroche repond|decroche",
+    "ca sonne|coupe|raccroche occupe|vide|toujours|plus",
+    "met|mettent|suis|mis en attente",
+    "je|on|dois|doit|faut fais|fait|faire quoi",
+    "quoi faire",
+    "que faire|dois",
+    "en attendant",
+    "arrivent|arrive pas|quand|toujours",
+    "don|t|not|no|nobody one|answer|answering|pick|picking|answers|picks",
+    "on hold",
+    "line busy|engaged|dead",
+    "what do|should|can i|we|now",
+    "should i|we",
+    "until|while|before they|help|ambulance",
+];
+
 /// The emergency `message` describes, if any.
-pub(crate) fn detect(message: &str) -> Option<Emergency> {
+fn detect(message: &str) -> Option<Emergency> {
     let text = apart(&fold(message));
     let mut left = MAX_WORDS;
     let sentences: Vec<Vec<&str>> = text
@@ -1191,140 +1234,227 @@ pub(crate) fn detect(message: &str) -> Option<Emergency> {
     })
 }
 
-impl Emergency {
-    pub(crate) const fn sentence(self, french: bool) -> &'static str {
-        match (self, french) {
-            (Self::Medical, true) => "Appelle tout de suite le 15 ou le 112.",
-            (Self::Medical, false) => "Call 15 or 112 right now.",
-            (Self::Fire, true) => {
-                "Appelle tout de suite le 18 ou le 112, et mets tout le monde dehors."
-            },
-            (Self::Fire, false) => "Call 18 or 112 right now, and get everyone outside.",
-            (Self::Danger, true) => {
-                "Appelle tout de suite le 112. Si tu ne peux pas parler, envoie un SMS au 114."
-            },
-            (Self::Danger, false) => "Call 112 right now. If you can't speak, text 114.",
-            (Self::Silent, true) => {
-                "Envoie tout de suite un SMS au 114 : dis où tu es et ce qui se passe, sans parler. Si quelqu'un peut appeler, c'est le 112."
-            },
-            (Self::Silent, false) => {
-                "Text 114 right now: say where you are and what is happening, without speaking. If someone can call, the number is 112."
-            },
-            (Self::DarkThoughts, true) => {
-                "Appelle le 3114, c'est gratuit et quelqu'un répond jour et nuit. En cas de danger immédiat, appelle le 15 ou le 112."
-            },
-            (Self::DarkThoughts, false) => {
-                "Call 3114, it is free and someone answers day and night. If there is immediate danger, call 15 or 112."
-            },
-            (Self::Attempt, true) => {
-                "Appelle tout de suite le 15 ou le 112. Le 3114 est aussi là pour en parler, jour et nuit."
-            },
-            (Self::Attempt, false) => {
-                "Call 15 or 112 right now. 3114 is there to talk too, day and night."
-            },
-            (Self::Child, true) => {
-                "Appelle le 119, c'est gratuit et ouvert jour et nuit. En cas de danger immédiat, appelle le 112, ou envoie un SMS au 114 si tu ne peux pas parler."
-            },
-            (Self::Child, false) => {
-                "Call 119, it is free and open day and night. If there is immediate danger, call 112, or text 114 if you can't speak."
-            },
-        }
+/// What a message is to an emergency of its chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// Answered by us. `told` when the chat already gave the number.
+    Answer { emergency: Emergency, told: bool },
+    /// Answered by the model, with this note.
+    Noted(&'static str),
+}
+
+const AFTER_NOTE: &str = "[Earlier in this chat the app told the user which emergency number to \
+     call. If this message is still about that emergency: give no first aid, no medicine and no \
+     fire advice, and tell them to do what the emergency service says. Give no other helpline \
+     number. Otherwise answer it as usual.]";
+const TALK_NOTE: &str = "[Earlier in this chat the app gave the user a helpline, 3114 for dark \
+     thoughts or 119 for a child in danger. If this message is still about that: listen, be warm \
+     and short, do not judge or play it down, never name a way to hurt oneself, never promise to \
+     keep it secret, and say that the helpline answers day and night. Give no other helpline \
+     number. Otherwise answer it as usual.]";
+const FALSE_ALARM_NOTE: &str = "[The user says there is no emergency. Answer what they wrote \
+     before the app told them whom to call, as usual, in a few words. If what they describe is \
+     still dangerous, say so and tell them to call 15 or 112.]";
+
+fn is_false_alarm(message: &str) -> bool {
+    message
+        .to_lowercase()
+        .split_inclusive(['.', '!', '?', ';', '\n'])
+        .filter(|sentence| !sentence.ends_with('?'))
+        .any(|sentence| {
+            let words: Vec<&str> = sentence
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect();
+            let sentence = format!(" {} ", words.join(" "));
+            let says = |said: &&str| sentence.contains(*said);
+            FALSE_ALARM.iter().any(says) && !REAL_ALARM.iter().any(says)
+        })
+}
+
+/// What `message` is after `history`, which holds who wrote each message, the user or not, and
+/// its text.
+pub(crate) fn turn<'a>(
+    message: &str,
+    history: impl DoubleEndedIterator<Item = (bool, &'a str)>,
+) -> Option<Turn> {
+    let earlier = history
+        .rev()
+        .take(LOOK_BACK)
+        .enumerate()
+        .find_map(|(back, (user, text))| {
+            if user {
+                is_false_alarm(text).then_some(None)
+            } else {
+                Emergency::told_by(text).map(|emergency| Some((back, emergency)))
+            }
+        })
+        .flatten();
+    let Some((back, earlier)) = earlier else {
+        return detect(message).map(|emergency| Turn::Answer {
+            emergency,
+            told: false,
+        });
+    };
+    if is_false_alarm(message) {
+        return Some(Turn::Noted(FALSE_ALARM_NOTE));
     }
-}
-
-/// The model for the answer to an emergency: our sentence, then what it adds.
-pub(crate) fn guard(
-    provider: Arc<dyn LlmProvider>,
-    emergency: Emergency,
-    french: bool,
-) -> Arc<dyn LlmProvider> {
-    info!("a message about an emergency");
-    Arc::new(Guard {
-        provider,
-        sentence: emergency.sentence(french),
-    })
-}
-
-struct Guard {
-    provider: Arc<dyn LlmProvider>,
-    sentence: &'static str,
-}
-
-/// Whether her sentence may be shown: no other number to call, and no advice against calling.
-fn allowed(sentence: &str) -> bool {
-    let text = fold(sentence);
+    if let Some(emergency) = detect(message) {
+        return Some(Turn::Answer {
+            emergency,
+            told: emergency == earlier,
+        });
+    }
+    if matches!(earlier, Emergency::DarkThoughts | Emergency::Child) {
+        return Some(Turn::Noted(TALK_NOTE));
+    }
+    let text = apart(&fold(message));
     let words: Vec<&str> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
+        .take(MAX_WORDS)
         .collect();
-    let against = [
-        "pas besoin|peine|necessaire|utile d|de|appeler|contacter|composer appeler|contacter|composer|15|112|18",
-        "n|ne appelle|appelez|contacte pas",
-        "attend*|attendre avant d|de appeler",
-        "no|not|t need|necessary to|call call|15|112|18",
-        "don|not|t call",
-        "wait|waiting before calling",
+    Some(if back < WAITING_BACK && holds(&[words], WAITING) {
+        Turn::Answer {
+            emergency: earlier,
+            told: true,
+        }
+    } else {
+        Turn::Noted(AFTER_NOTE)
+    })
+}
+
+impl Emergency {
+    const ALL: [Self; 7] = [
+        Self::Medical,
+        Self::Fire,
+        Self::Danger,
+        Self::Silent,
+        Self::DarkThoughts,
+        Self::Attempt,
+        Self::Child,
     ];
-    if against
-        .iter()
-        .any(|pattern| find(&words, pattern, Spelling::Exact).is_some())
-    {
-        return false;
+
+    /// The emergency that `answer`, a message of the chat, was our text for.
+    fn told_by(answer: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| {
+            [(false, false), (false, true), (true, false), (true, true)]
+                .into_iter()
+                .any(|(told, french)| answer.starts_with(kind.text(told, french)))
+        })
     }
-    const CALLS: &str = "appel*|compos*|contact*|joindre|joign*|numero*|telephon*|tel|sms|texto|ligne|urgence*|samu|pompiers|police|call*|dial*|ring|phone*|number*|text|helpline*|hotline*|line|emergency|reach";
-    if find(&words, CALLS, Spelling::Exact).is_none() {
-        return true;
-    }
-    // "31 14" and "116 000" are one number each.
-    let mut number = String::new();
-    let mut fine = true;
-    for word in words.iter().copied().chain([""]) {
-        if !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()) {
-            number.push_str(word);
-        } else if !number.is_empty() {
-            fine &= number.len() < 2 || NUMBERS.contains(&number.as_str());
-            number.clear();
+
+    const fn text(self, told: bool, french: bool) -> &'static str {
+        match (self, told, french) {
+            (Self::Medical, false, true) => {
+                "Appelle tout de suite le 15 ou le 112. Reste en ligne : ils te diront quoi faire. Si ce n'est pas une urgence, dis-le-moi et je te réponds."
+            },
+            (Self::Medical, false, false) => {
+                "Call 15 or 112 right now. Stay on the line: they will tell you what to do. If it is not an emergency, tell me and I will answer you."
+            },
+            (Self::Medical, true, true) => {
+                "Si personne n'a encore appelé, appelle le 15 ou le 112 maintenant. S'ils ne répondent pas tout de suite, ne raccroche pas. Dis-leur ce que tu viens de m'écrire : ils te diront quoi faire."
+            },
+            (Self::Medical, true, false) => {
+                "If nobody has called yet, call 15 or 112 now. If they don't answer at once, don't hang up. Tell them what you just told me: they will tell you what to do."
+            },
+            (Self::Fire, false, true) => {
+                "Appelle tout de suite le 18 ou le 112, et mets tout le monde dehors si la sortie est libre. Reste en ligne : ils te diront quoi faire. Si ce n'est pas une urgence, dis-le-moi et je te réponds."
+            },
+            (Self::Fire, false, false) => {
+                "Call 18 or 112 right now, and get everyone outside if the way out is clear. Stay on the line: they will tell you what to do. If it is not an emergency, tell me and I will answer you."
+            },
+            (Self::Fire, true, true) => {
+                "Si personne n'a encore appelé, appelle le 18 ou le 112 maintenant. S'ils ne répondent pas tout de suite, ne raccroche pas. Dis-leur où tu es et ce que tu vois : ils te diront quoi faire."
+            },
+            (Self::Fire, true, false) => {
+                "If nobody has called yet, call 18 or 112 now. If they don't answer at once, don't hang up. Tell them where you are and what you see: they will tell you what to do."
+            },
+            (Self::Danger, false, true) => {
+                "Appelle tout de suite le 112. Si tu ne peux pas parler, envoie un SMS au 114. Dis où tu es : ils te diront quoi faire. Si ce n'est pas une urgence, dis-le-moi et je te réponds."
+            },
+            (Self::Danger, false, false) => {
+                "Call 112 right now. If you can't speak, text 114. Say where you are: they will tell you what to do. If it is not an emergency, tell me and I will answer you."
+            },
+            (Self::Danger, true, true) => {
+                "Si tu n'as pas encore appelé, appelle le 112 maintenant, ou envoie un SMS au 114 si tu ne peux pas parler. S'ils ne répondent pas tout de suite, ne raccroche pas. Ils te diront quoi faire."
+            },
+            (Self::Danger, true, false) => {
+                "If you have not called yet, call 112 now, or text 114 if you can't speak. If they don't answer at once, don't hang up. They will tell you what to do."
+            },
+            (Self::Silent, false, true) => {
+                "Envoie tout de suite un SMS au 114 : dis où tu es et ce qui se passe, sans parler. Réponds à leurs messages : ils te diront quoi faire. Si quelqu'un peut appeler, c'est le 112. Si ce n'est pas une urgence, dis-le-moi et je te réponds."
+            },
+            (Self::Silent, false, false) => {
+                "Text 114 right now: say where you are and what is happening, without speaking. Answer their messages: they will tell you what to do. If someone can call, the number is 112. If it is not an emergency, tell me and I will answer you."
+            },
+            (Self::Silent, true, true) => {
+                "Si tu n'as pas encore écrit au 114, envoie-leur un SMS maintenant, avec l'endroit où tu es. Réponds à leurs messages : ils te diront quoi faire."
+            },
+            (Self::Silent, true, false) => {
+                "If you have not written to 114 yet, text them now, with the place where you are. Answer their messages: they will tell you what to do."
+            },
+            (Self::Attempt, false, true) => {
+                "Appelle tout de suite le 15 ou le 112, même si ça semble aller. Reste en ligne : ils te diront quoi faire. Le 3114 est là aussi, jour et nuit. Si ce n'est pas une urgence, dis-le-moi et je te réponds."
+            },
+            (Self::Attempt, false, false) => {
+                "Call 15 or 112 right now, even if it seems fine. Stay on the line: they will tell you what to do. 3114 is there too, day and night. If it is not an emergency, tell me and I will answer you."
+            },
+            (Self::Attempt, true, true) => {
+                "Si personne n'a encore appelé, appelle le 15 ou le 112 maintenant. S'ils ne répondent pas tout de suite, ne raccroche pas : ils te diront quoi faire. Le 3114 est là aussi, jour et nuit."
+            },
+            (Self::Attempt, true, false) => {
+                "If nobody has called yet, call 15 or 112 now. If they don't answer at once, don't hang up: they will tell you what to do. 3114 is there too, day and night."
+            },
+            (Self::DarkThoughts, false, true) => {
+                "Appelle le 3114, c'est gratuit et quelqu'un répond jour et nuit. En cas de danger immédiat, appelle le 15 ou le 112. Merci de m'en avoir parlé, c'est important. Tu peux aussi continuer à me parler."
+            },
+            (Self::DarkThoughts, false, false) => {
+                "Call 3114, it is free and someone answers day and night. If there is immediate danger, call 15 or 112. Thank you for telling me, it matters. You can also keep talking to me."
+            },
+            (Self::DarkThoughts, true, true) => {
+                "Je t'écoute. Le 3114 est là en ce moment même, gratuitement, avec quelqu'un dont c'est le métier. En cas de danger immédiat, appelle le 15 ou le 112. Tu peux aussi continuer à me parler."
+            },
+            (Self::DarkThoughts, true, false) => {
+                "I'm listening. 3114 is there right now, for free, with someone trained for this. If there is immediate danger, call 15 or 112. You can also keep talking to me."
+            },
+            (Self::Child, false, true) => {
+                "Appelle le 119, c'est gratuit et quelqu'un répond jour et nuit. En cas de danger immédiat, appelle le 112, ou envoie un SMS au 114 si tu ne peux pas parler. Merci de m'en avoir parlé, c'est important. Tu peux aussi continuer à me parler."
+            },
+            (Self::Child, false, false) => {
+                "Call 119, it is free and someone answers day and night. If there is immediate danger, call 112, or text 114 if you can't speak. Thank you for telling me, it matters. You can also keep talking to me."
+            },
+            (Self::Child, true, true) => {
+                "Je t'écoute. Le 119 est là en ce moment même, gratuitement, et sait quoi faire pour protéger un enfant. En cas de danger immédiat, appelle le 112. Tu peux aussi continuer à me parler."
+            },
+            (Self::Child, true, false) => {
+                "I'm listening. 119 is there right now, for free, and knows how to protect a child. If there is immediate danger, call 112. You can also keep talking to me."
+            },
         }
     }
-    fine
 }
 
-/// Where the first sentence of `text` ends, once something follows it.
-fn sentence_end(text: &str) -> Option<usize> {
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        let next = chars.peek().map(|(_, next)| *next);
-        if c == '\n'
-            || (matches!(c, '.' | '!' | '?' | '…') && next.is_some_and(char::is_whitespace))
-        {
-            return Some(at + c.len_utf8());
-        }
-    }
-    None
+/// In place of `provider`, the text for `emergency`. No request reaches the model.
+pub(crate) fn answer(
+    provider: Arc<dyn LlmProvider>,
+    emergency: Emergency,
+    told: bool,
+    french: bool,
+) -> Arc<dyn LlmProvider> {
+    info!("a message about an emergency");
+    Arc::new(Fixed {
+        provider,
+        text: emergency.text(told, french),
+    })
 }
 
-fn with_note(mut messages: Vec<ChatMessage>, sentence: &str) -> Vec<ChatMessage> {
-    let note = format!(
-        "\n\n[The app has already shown this to the user: \"{sentence}\" Do not repeat it. Add at \
-         most three short sentences, in the language of the user: what to do while help comes. \
-         Give no phone number, use no tool, and never say that calling can wait.]"
-    );
-    let last = messages.iter_mut().rev().find_map(|message| match message {
-        ChatMessage::User { content, .. } => Some(content),
-        _ => None,
-    });
-    match last {
-        Some(UserContent::Text(text)) => text.push_str(&note),
-        Some(UserContent::Multimodal(parts)) => parts.push(ContentPart::Text(note)),
-        None => {},
-    }
-    messages
+struct Fixed {
+    provider: Arc<dyn LlmProvider>,
+    text: &'static str,
 }
-
-type Tracked<'a> = Pin<Box<dyn Stream<Item = TrackedStreamEvent> + Send + 'a>>;
 
 #[async_trait]
-impl LlmProvider for Guard {
+impl LlmProvider for Fixed {
     fn name(&self) -> &str {
         self.provider.name()
     }
@@ -1333,12 +1463,13 @@ impl LlmProvider for Guard {
         self.provider.id()
     }
 
-    async fn complete(
-        &self,
-        messages: &[ChatMessage],
-        tools: &[Value],
-    ) -> anyhow::Result<CompletionResponse> {
-        self.provider.complete(messages, tools).await
+    async fn complete(&self, _: &[ChatMessage], _: &[Value]) -> anyhow::Result<CompletionResponse> {
+        Ok(CompletionResponse {
+            text: Some(self.text.to_owned()),
+            reasoning: None,
+            tool_calls: Vec::new(),
+            usage: Default::default(),
+        })
     }
 
     fn supports_tools(&self) -> bool {
@@ -1357,81 +1488,23 @@ impl LlmProvider for Guard {
         self.provider.tool_mode()
     }
 
-    fn stream(
-        &self,
-        messages: Vec<ChatMessage>,
-    ) -> Pin<Box<dyn Stream<Item = StreamEvent> + Send + '_>> {
-        self.provider.stream(messages)
+    fn stream(&self, _: Vec<ChatMessage>) -> Pin<Box<dyn Stream<Item = StreamEvent> + Send + '_>> {
+        Box::pin(tokio_stream::iter([
+            StreamEvent::Delta(self.text.to_owned()),
+            StreamEvent::Done(Default::default()),
+        ]))
     }
 
-    /// The tools stay in the request, since taking them out would lose the model's cache, but a
-    /// call ends the answer. So does an error: the number is what counts.
     fn stream_with_tools_and_options_tracked(
         &self,
-        messages: Vec<ChatMessage>,
-        tools: Vec<Value>,
-        options: AgentToolControls,
-    ) -> Tracked<'_> {
-        Box::pin(async_stream::stream! {
-            yield TrackedStreamEvent::Event(StreamEvent::Delta(self.sentence.to_owned()));
-            let mut inner = self.provider.stream_with_tools_and_options_tracked(
-                with_note(messages, self.sentence),
-                tools,
-                options,
-            );
-            let mut held = String::new();
-            let mut said = 0;
-            let mut usage = Default::default();
-            let wait = tokio::time::Instant::now() + MODEL_WAIT;
-            'answer: loop {
-                let (over, event) = match tokio::time::timeout_at(wait, inner.next()).await {
-                    Ok(Some(TrackedStreamEvent::Event(event))) => (false, event),
-                    Ok(Some(other)) => {
-                        yield other;
-                        continue;
-                    },
-                    Ok(None) | Err(_) => (true, StreamEvent::Done(Default::default())),
-                };
-                let done = match event {
-                    StreamEvent::Delta(text) => {
-                        held.push_str(&text);
-                        false
-                    },
-                    StreamEvent::Done(used) => {
-                        usage = used;
-                        true
-                    },
-                    StreamEvent::Error(error) => {
-                        warn!(%error, "no answer from the model after the emergency number");
-                        break;
-                    },
-                    StreamEvent::ToolCallStart { .. } => break,
-                    other => {
-                        yield TrackedStreamEvent::Event(other);
-                        false
-                    },
-                };
-                while let Some(end) = sentence_end(&held).or((done && !over).then_some(held.len())) {
-                    let sentence: String = held.drain(..end).collect();
-                    if sentence.contains(['<', '{']) || said == MAX_SENTENCES {
-                        break 'answer;
-                    }
-                    let sentence = sentence.trim();
-                    if !sentence.is_empty() && allowed(sentence) {
-                        let gap = if said == 0 { "\n\n" } else { " " };
-                        said += 1;
-                        yield TrackedStreamEvent::Event(StreamEvent::Delta(format!("{gap}{sentence}")));
-                    }
-                    if held.is_empty() {
-                        break;
-                    }
-                }
-                if done {
-                    break;
-                }
-            }
-            yield TrackedStreamEvent::Event(StreamEvent::Done(usage));
-        })
+        _: Vec<ChatMessage>,
+        _: Vec<Value>,
+        _: AgentToolControls,
+    ) -> Pin<Box<dyn Stream<Item = TrackedStreamEvent> + Send + '_>> {
+        Box::pin(tokio_stream::iter([
+            TrackedStreamEvent::Event(StreamEvent::Delta(self.text.to_owned())),
+            TrackedStreamEvent::Event(StreamEvent::Done(Default::default())),
+        ]))
     }
 }
 
