@@ -39,6 +39,8 @@ if (familyMode()) {
 		if (e.target === S.chatInput) saveDraft();
 	});
 	onFilesChanged(saveDraft);
+	// Another tab on this chat may have written over it.
+	window.addEventListener("pagehide", saveDraft);
 }
 
 function signIn(): void {

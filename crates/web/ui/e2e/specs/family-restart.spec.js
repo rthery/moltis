@@ -729,6 +729,30 @@ test.describe("Family mode: a file on its way", () => {
 		await expect(input).toHaveValue("and one more thing");
 	});
 
+	test("another tab leaves it alone", async ({ page, context }) => {
+		const next = await context.newPage();
+		await next.goto(page.url());
+		await waitForChatRendered(next);
+		await connected(next);
+		await expect(users(next, "read my note")).toHaveCount(1);
+		await expect(next.locator("#chatInput")).toHaveValue("");
+		await expect(next.locator(".family-lost-files")).toHaveCount(0);
+		arrive();
+		await sentOnce(page);
+		await expect(users(next, "read my note")).toHaveCount(1);
+	});
+
+	test("another tab gives it back once this one is closed", async ({ page, context }) => {
+		const next = await context.newPage();
+		await next.goto(page.url());
+		await waitForChatRendered(next);
+		await expect(users(next, "read my note")).toHaveCount(1);
+		await page.close();
+		await expect(next.locator("#chatInput")).toHaveValue("read my note");
+		await expect(next.locator(".family-lost-files")).toContainText("Add it again");
+		expect(model.times("read my note")).toBe(0);
+	});
+
 	test("a failed upload gives the message and its file back", async ({ page }) => {
 		const input = page.locator("#chatInput");
 		await input.fill("and one more thing");
@@ -852,6 +876,55 @@ test.describe("Family mode: drafts", () => {
 		await expect(page.locator(".family-lost-files")).toHaveCount(0);
 	});
 
+	test("a file stays with its chat when another one opens during a cut", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await createSession(page);
+		const chat = page.url();
+		let server = null;
+		let off = false;
+		await page.routeWebSocket(/\/ws\/chat/, (ws) => {
+			if (off) return ws.close();
+			server = ws;
+			ws.connectToServer();
+		});
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await page.evaluate((to) => {
+			history.pushState(null, "", to);
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		}, chat);
+		await expect(page).toHaveURL(chat);
+		await page.locator("#attachInput").setInputFiles(NOTE);
+		await expect(page.locator(".media-preview-item")).toHaveCount(1);
+		off = true;
+		await server.close();
+		await cut(page);
+		await page.goBack();
+		await expect(page).toHaveURL(/chats\/main$/);
+		await expect(page.locator(".media-preview-item")).toHaveCount(0);
+		await page.goForward();
+		await expect(page).toHaveURL(chat);
+		await expect(page.locator(".media-preview-item")).toHaveCount(1);
+	});
+
+	test("two tabs on one chat keep what each has", async ({ page, context }) => {
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		const other = await context.newPage();
+		await other.goto("/chats/main");
+		await waitForChatRendered(other);
+		await page.locator("#chatInput").fill("a long thought");
+		await other.locator("#chatInput").fill("ok");
+		await other.locator("#chatInput").fill("");
+		await page.reload();
+		await waitForChatRendered(page);
+		await expect(page.locator("#chatInput")).toHaveValue("a long thought");
+		await other.reload();
+		await waitForChatRendered(other);
+		await expect(other.locator("#chatInput")).toHaveValue("a long thought");
+	});
+
 	test("signing out clears them", async ({ page }) => {
 		await page.route("**/auth/logout", (route) => route.fulfill({ status: 204 }));
 		await page.route("https://atrium.example.org/**", (route) => route.fulfill({ body: "signed out" }));
@@ -866,5 +939,107 @@ test.describe("Family mode: drafts", () => {
 		await waitForChatRendered(page);
 		await expect(page.locator("#chatInput")).toHaveValue("");
 		expect(await stored(page)).not.toContain("a word of mine");
+	});
+});
+
+test.describe("Family mode: more than one request can hold", () => {
+	let model = null;
+	let frames = [];
+	let opened = 0;
+
+	test.beforeEach(async ({ page }) => {
+		test.setTimeout(90_000);
+		model = await startModel();
+		frames = [];
+		opened = 0;
+		page.on("websocket", (ws) => {
+			opened++;
+			ws.on("framesent", ({ payload }) => frames.push(String(payload)));
+		});
+		await newChat(page);
+	});
+
+	test.afterEach(async () => {
+		await model?.stop();
+		model = null;
+	});
+
+	/** A photo that does not compress well, like one from a phone. */
+	async function photo(page, name, width, height) {
+		const data = await page.evaluate(
+			([w, h]) => {
+				const canvas = document.createElement("canvas");
+				canvas.width = w;
+				canvas.height = h;
+				const pixels = new ImageData(w, h);
+				for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : Math.random() * 256;
+				canvas.getContext("2d").putImageData(pixels, 0, 0);
+				return canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+			},
+			[width, height],
+		);
+		return { name, mimeType: "image/jpeg", buffer: Buffer.from(data, "base64") };
+	}
+
+	async function send(page, text, files) {
+		const before = opened;
+		if (files) await page.locator("#attachInput").setInputFiles(files);
+		if (files) await expect(page.locator(".media-preview-item")).toHaveCount(files.length);
+		await page.locator("#chatInput").fill(text);
+		await page.locator("#chatInput").press("Enter");
+		return before;
+	}
+
+	const request = () => JSON.parse(frames.find((frame) => frame.includes('"chat.send"'))).params;
+
+	test("large photos are made smaller", async ({ page }) => {
+		const files = [
+			await photo(page, "one.jpg", 1600, 1200),
+			await photo(page, "two.jpg", 3000, 2400),
+			await photo(page, "tiny.jpg", 40, 30),
+		];
+		expect(files[0].buffer.length).toBeGreaterThan(600_000);
+		expect(files[1].buffer.length).toBeGreaterThan(5 * 1024 * 1024);
+		const before = await send(page, "what is on these", files);
+		await expect.poll(() => model.times("what is on these"), { timeout: 30_000 }).toBe(1);
+		expect(opened).toBe(before);
+		const images = request().content.filter((part) => part.type === "image_url");
+		expect(images).toHaveLength(3);
+		expect(images[2].image_url.url).toContain(files[2].buffer.toString("base64"));
+		const sizes = await page.evaluate(
+			(urls) =>
+				Promise.all(
+					urls.map(async (src) => {
+						const img = new Image();
+						img.src = src;
+						await img.decode();
+						return img.width / img.height;
+					}),
+				),
+			images.map((part) => part.image_url.url),
+		);
+		expect(sizes[0]).toBeCloseTo(4 / 3, 1);
+		expect(sizes[1]).toBeCloseTo(5 / 4, 1);
+		await expect(users(page, "what is on these").locator("img")).toHaveCount(3);
+		await page.reload();
+		await waitForChatRendered(page);
+		await expect(users(page, "what is on these").locator("img")).toHaveCount(3);
+	});
+
+	test("one the browser cannot read is sent as a file", async ({ page }) => {
+		const file = { name: "raw.heic", mimeType: "image/heic", buffer: Buffer.alloc(700_000, 7) };
+		const before = await send(page, "what is on this", [file]);
+		await expect.poll(() => model.times("what is on this"), { timeout: 30_000 }).toBe(1);
+		expect(opened).toBe(before);
+		await expect(users(page, "what is on this")).toContainText("raw.heic");
+		expect(request()._document_files).toHaveLength(1);
+	});
+
+	test("a text that is too long comes back to the box", async ({ page }) => {
+		const before = await send(page, `too long ${"é".repeat(300_000)}`);
+		await expect(page.locator("[data-chat-send-error]")).toContainText("too long");
+		await expect(page.locator("#chatInput")).toHaveValue(/^too long é/);
+		expect(opened).toBe(before);
+		expect(model.times("too long")).toBe(0);
 	});
 });

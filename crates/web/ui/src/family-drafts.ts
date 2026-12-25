@@ -26,6 +26,8 @@ export interface Unsent extends Draft {
 /** Private chats leave nothing on the device, even once a restart made them ordinary. */
 const privateHere = new Set<string>();
 const ordinary = new Set<string>();
+/** The drafts this tab wrote or showed, as stored: another tab's is not deleted. */
+const seen = new Map<string, string>();
 /** Private chats, chats nobody described yet, and what the storage refused. */
 const inMemory = new Map<string, Draft>();
 let closed = false;
@@ -63,8 +65,11 @@ export function markOrdinary(chat: string): void {
 }
 
 function keepDraft(chat: string, draft: Draft): void {
-	if (isOrdinary(chat) && store(draftKey(chat), JSON.stringify(draft))) inMemory.delete(chat);
-	else inMemory.set(chat, draft);
+	const raw = JSON.stringify(draft);
+	if (isOrdinary(chat) && store(draftKey(chat), raw)) {
+		inMemory.delete(chat);
+		seen.set(chat, raw);
+	} else inMemory.set(chat, draft);
 }
 
 function parse<T>(raw: string | null): T | null {
@@ -82,7 +87,9 @@ function isKept(draft: Draft | null): draft is Draft {
 }
 
 export function readDraft(chat: string): Draft | null {
-	const draft = inMemory.get(chat) || parse<Draft>(localStorage.getItem(draftKey(chat)));
+	const raw = localStorage.getItem(draftKey(chat));
+	if (raw) seen.set(chat, raw);
+	const draft = inMemory.get(chat) || parse<Draft>(raw);
 	return isKept(draft) ? draft : null;
 }
 
@@ -98,7 +105,7 @@ export function writeDraft(chat: string, text: string, files: number): void {
 
 export function dropDraft(chat: string): void {
 	inMemory.delete(chat);
-	localStorage.removeItem(draftKey(chat));
+	if (localStorage.getItem(draftKey(chat)) === seen.get(chat)) localStorage.removeItem(draftKey(chat));
 }
 
 export function listUnsent(): readonly Unsent[] {
@@ -152,7 +159,8 @@ export function keepInMemory(chat: string): void {
 
 /** The chat is deleted. */
 export function forgetChat(chat: string): void {
-	dropDraft(chat);
+	inMemory.delete(chat);
+	localStorage.removeItem(draftKey(chat));
 	const list = listUnsent();
 	const left = list.filter((message) => message.key !== chat);
 	if (left.length < list.length) writeUnsent(left);

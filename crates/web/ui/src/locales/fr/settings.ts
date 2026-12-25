@@ -390,7 +390,8 @@ export default {
 		deleteAll: "Supprimer toutes les conversations",
 		deleteAllHint: "Tes souvenirs restent.",
 		deleteAllButton: "Tout supprimer\u2026",
-		deleteAllConfirm: "Supprimer toutes tes conversations\u00a0? Impossible de revenir en arrière. Tes souvenirs restent.",
+		deleteAllConfirm:
+			"Supprimer toutes tes conversations\u00a0? Impossible de revenir en arrière. Tes souvenirs restent.",
 		saveFailed: "Impossible d'enregistrer ce réglage",
 		unarchiveFailed: "Impossible de désarchiver cette conversation",
 		deleteFailed: "Impossible de supprimer cette conversation",

@@ -227,6 +227,7 @@ export default {
 			waiting: "Envoyé dès que la connexion revient.",
 			lostFile: "Un fichier était joint et n'est pas conservé. Ajoute-le à nouveau.",
 			lostFiles: "{{count}} fichiers étaient joints et ne sont pas conservés. Ajoute-les à nouveau.",
+			tooLong: "Ce message est trop long. Raccourcis-le, ou joins le texte dans un fichier.",
 			filesWait: "Les fichiers partiront une fois la connexion revenue. Ton message est conservé.",
 			commandsWait: "Les commandes partiront une fois la connexion revenue. La tienne est conservée.",
 			cut: "{{name}} a redémarré avant de répondre. Repose la question pour avoir la réponse.",
@@ -417,7 +418,8 @@ export default {
 	},
 	// ── Private chat ─────────────────────────────────────────
 	privateChat: {
-		banner: "Conversation privée, gardée nulle part. Elle disparaît quand tu la supprimes, après 30 minutes sans message, ou quand {{name}} redémarre.",
+		banner:
+			"Conversation privée, gardée nulle part. Elle disparaît quand tu la supprimes, après 30 minutes sans message, ou quand {{name}} redémarre.",
 		refused: "Cette conversation contient des données privées que ce modèle ne peut pas recevoir. Choisis-en un autre.",
 	},
 };
