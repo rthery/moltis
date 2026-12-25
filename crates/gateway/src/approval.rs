@@ -253,13 +253,7 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
             info!(tool, "MCP call allowed for this chat");
             return Ok(());
         }
-        if let Some(session) = session_key
-            && self.manager.pending_count_for_session(session).await >= MAX_PENDING_MCP_PER_SESSION
-        {
-            anyhow::bail!(
-                "too many approval requests are waiting in this chat; {tool} did not run"
-            );
-        }
+        self.may_ask(tool, session_key).await?;
         let command = escape_for_prompt(&format!("{tool} {}", call.arguments)).into_owned();
         let details = mcp_prompt_details(&call, self.manager.timeout.as_secs());
         let (request_id, receiver) = self
@@ -291,6 +285,17 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
                 anyhow::bail!("nobody answered the approval request for {tool}; it did not run")
             },
         }
+    }
+
+    async fn may_ask(&self, tool: &str, session_key: Option<&str>) -> anyhow::Result<()> {
+        if let Some(session) = session_key
+            && self.manager.pending_count_for_session(session).await >= MAX_PENDING_MCP_PER_SESSION
+        {
+            anyhow::bail!(
+                "too many approval requests are waiting in this chat; {tool} did not run"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -908,6 +913,23 @@ mod tests {
             "key": "name", "title": "Name", "value": "No\\u{202E}l\\u{200B}"
         })));
         assert_eq!(details["timeoutSecs"], 120);
+    }
+
+    #[test]
+    fn a_card_names_each_file_with_its_size() {
+        let path = "family/Docs/lease é.pdf";
+        let args = serde_json::json!({
+            "to": ["a@x"], "attachments": [{"path": path, "size": 245_678, "version": "v7"}],
+        });
+        let mut call = mcp_call("mcp__nuntium__mail_send_files", &args, "session:a", true);
+        call.confirm = Some("Send to {to} with the files {attachments}");
+        let details = mcp_prompt_details(&call, 120);
+        let summary = details["summary"].as_str().unwrap_or_default();
+        assert!(
+            summary.contains(path) && summary.contains("245678"),
+            "{summary}"
+        );
+        assert_eq!(details["canRemember"], false);
     }
 
     #[test]
