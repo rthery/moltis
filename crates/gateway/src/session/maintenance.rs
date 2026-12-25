@@ -66,6 +66,7 @@ impl LiveSessionService {
             tracing::warn!("sandbox cleanup for session {key}: {e}");
         }
 
+        moltis_chat::forget_emergency(self.state_store.as_deref(), key).await;
         // Cascade-delete session state.
         if let Some(ref state_store) = self.state_store
             && let Err(e) = state_store.delete_session(key).await

@@ -1169,18 +1169,14 @@ fn matches(rule: &Rule, sentences: &Sentences<'_>, past: bool, silent: bool) -> 
 }
 
 /// The whole of a message that says there is no emergency, but for [`AROUND`]. Nothing else ends
-/// one: no word of a longer message is sure enough, and a new chat costs little.
+/// one: no word of a longer message is sure enough, and a new chat costs little. "Not urgent" is
+/// not here, people play a stroke down, nor "pas d'urgence", which may be a hospital without one.
 const NO_EMERGENCY: &[&str] = &[
     " ce n est pas une urgence ",
     " c est pas une urgence ",
     " ce n etait pas une urgence ",
     " c etait pas une urgence ",
     " pas une urgence ",
-    " il n y a pas d urgence ",
-    " il y a pas d urgence ",
-    " y a pas d urgence ",
-    " ce n est pas urgent ",
-    " c est pas urgent ",
     " fausse alerte ",
     " c est une fausse alerte ",
     " c etait une fausse alerte ",
@@ -1199,9 +1195,6 @@ const NO_EMERGENCY: &[&str] = &[
     " there is no emergency ",
     " there s no emergency ",
     " no emergency ",
-    " it s not urgent ",
-    " it is not urgent ",
-    " it isn t urgent ",
     " false alarm ",
     " it s a false alarm ",
     " it was a false alarm ",
@@ -1637,8 +1630,9 @@ impl LlmProvider for Fixed {
         self.provider.supports_tools()
     }
 
+    /// No chat is too long for an answer that reads none of it.
     fn context_window(&self) -> u32 {
-        self.provider.context_window()
+        u32::MAX
     }
 
     fn supports_vision(&self) -> bool {

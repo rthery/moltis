@@ -287,6 +287,10 @@ fn the_next_messages_of_an_emergency_never_reach_the_model() {
             ("je rigole pas", Said::Again(1)),
             ("je parlais de mon beau-père", Said::Again(1)),
             ("Mon mari me dit c'est pas urgent", Said::Again(1)),
+            ("c'est pas urgent", Said::Again(1)),
+            ("it's not urgent", Said::Again(1)),
+            ("Il n'y a pas d'urgence", Said::Again(1)),
+            ("y a pas d'urgences ici", Said::Again(1)),
             ("there is no emergency room near here", Said::Again(1)),
             ("fausse alerte, mais il est tout pâle", Said::Again(1)),
             ("tu te trompes, le 15 répond pas", Said::Again(1)),
@@ -668,4 +672,29 @@ async fn the_model_is_not_asked() {
     assert!(matches!(&events[0], StreamEvent::Delta(text) if text == expected));
     let whole = provider.complete(&[], &[]).await.unwrap();
     assert_eq!(whole.text.as_deref(), Some(expected));
+}
+
+#[tokio::test]
+async fn a_full_chat_still_gets_the_number() {
+    let answer = |provider| async {
+        let full = ChatMessage::tool("1", "word ".repeat(400_000));
+        moltis_agents::runner::run_agent_loop_streaming(
+            provider,
+            &moltis_agents::tool_registry::ToolRegistry::new(),
+            "",
+            &moltis_agents::UserContent::text("Papi ne respire plus"),
+            None,
+            Some(vec![full]),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+    };
+    let error = answer(Arc::new(Model) as Arc<dyn LlmProvider>).await;
+    assert!(error.unwrap_err().to_string().contains("overflow"));
+    let text = Emergency::Medical.text(Said::First, true);
+    let told = answer(guard(Arc::new(Model), Some(text.to_owned()))).await;
+    assert_eq!(told.unwrap().text, text);
 }

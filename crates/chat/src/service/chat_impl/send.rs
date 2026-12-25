@@ -261,6 +261,9 @@ impl LiveChatService {
         // No turn runs on this chat while the permit is held.
         let closed = private_chat::is_closed(&session_key);
         if closed && !queued_replay {
+            // One kept by a turn that ended after the chat was gone.
+            let store = self.session_state_store.as_deref();
+            crate::emergency::forget_emergency(store, &session_key).await;
             private_chat::reuse_closed(&session_key);
         }
         let private = private_chat::is_private(&session_key);

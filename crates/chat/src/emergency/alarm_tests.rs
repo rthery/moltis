@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use {
-    super::{super::Said, *},
+    super::*,
     crate::dates::whole_text,
     moltis_agents::{UserContent, model::ContentPart},
 };
@@ -72,6 +72,11 @@ async fn only_an_unreadable_state_looks_at_the_messages() {
     let next = ask("broken", &history).await;
     assert_eq!(next, told(Emergency::Child, Said::Again(1), false));
     assert_eq!(ask("calm", &[]).await, None);
+
+    let denied = Emergency::Fire.text(Said::Denied, true);
+    let history = [serde_json::json!({"role": "assistant", "content": denied})];
+    store.set("denied", NAMESPACE, KEY, "{").await.unwrap();
+    assert_eq!(ask("denied", &history).await, None);
 }
 
 #[tokio::test]
@@ -88,6 +93,10 @@ async fn a_private_chat_leaves_nothing_on_disk() {
         assert_eq!(next, told(Emergency::DarkThoughts, Said::Thanks, true));
         assert!(store.list(key, NAMESPACE).await.unwrap().is_empty());
     }
+
+    // The same key, for a new chat.
+    forget_emergency(Some(&store), key).await;
+    assert_eq!(ask("merci").await, None);
 }
 
 #[test]

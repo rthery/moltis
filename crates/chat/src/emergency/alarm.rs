@@ -15,7 +15,7 @@ use {
 };
 
 use {
-    super::{Emergency, Found, HOUR_MS, turn},
+    super::{Emergency, Found, HOUR_MS, Said, turn},
     crate::dates::stored_text,
 };
 
@@ -98,7 +98,7 @@ impl Alarm {
 
     /// The one that the last text of ours in `history` was about.
     fn told_in(history: &[Value], now_ms: i64) -> Option<Self> {
-        let (kind, _, french) = history.iter().rev().find_map(told_by)?;
+        let (kind, said, french) = history.iter().rev().find_map(told_by)?;
         let found = Found {
             kind,
             also: None,
@@ -106,12 +106,13 @@ impl Alarm {
         };
         Some(Self {
             french: Some(french),
+            closed: said == Said::Denied,
             ..Self::new(found, now_ms)
         })
     }
 }
 
-fn told_by(message: &Value) -> Option<(Emergency, super::Said, bool)> {
+fn told_by(message: &Value) -> Option<(Emergency, Said, bool)> {
     let is_answer = message["role"] == "assistant";
     Emergency::told_by(stored_text(&message["content"]).filter(|_| is_answer)?)
 }
@@ -228,7 +229,7 @@ pub async fn copy_emergency(
     }
 }
 
-/// Forgets the emergency of a chat that was emptied.
+/// Forgets the emergency of a chat that was emptied or deleted.
 pub async fn forget_emergency(store: Option<&SessionStateStore>, session_key: &str) {
     unstored().remove(session_key);
     if let Some(store) = store
