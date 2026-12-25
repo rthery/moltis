@@ -121,9 +121,17 @@ impl McpToolAdapter {
         let Some(gate) = CALL_GATE.get() else {
             return without_gate(may_leak || std::env::var_os(FRONT_DOOR_OWNER_ENV).is_some());
         };
+        approve_with(gate.as_ref(), self.asked(may_leak, params), params).await
+    }
+
+    /// What the card is about. A limited request takes no "Allow in this chat" given earlier.
+    fn asked(&self, may_leak: bool, params: &serde_json::Value) -> ToolInfo<'_> {
         let mut info = self.info();
         info.open_world |= may_leak;
-        approve_with(gate.as_ref(), info, params).await
+        if is_limited(params) {
+            info.ask = &AskRule::Always;
+        }
+        info
     }
 
     /// Once private data was read, what may leave the house is asked every time: open-world
@@ -546,6 +554,12 @@ mod tests {
             assert!(harmless(false.into()), "{tool}");
             assert!(!harmless(true.into()), "{tool}");
             assert!(!harmless(serde_json::Value::Null), "{tool}");
+            let limited = serde_json::json!({"_limited": true});
+            let info = adapter.asked(false, &limited);
+            assert_eq!(info.ask, &AskRule::Always, "{tool}");
+            assert!(!info.open_world, "{tool}");
+            let free = serde_json::json!({"_limited": false});
+            assert_ne!(adapter.asked(false, &free).ask, &AskRule::Always, "{tool}");
         }
     }
 

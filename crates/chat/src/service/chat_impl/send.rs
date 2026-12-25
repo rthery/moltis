@@ -957,7 +957,7 @@ impl LiveChatService {
         } else {
             Arc::clone(&request_tool_registry)
         };
-        let limited = request_tool_policy.is_some();
+        let limited = request_tool_policy.is_some() || !private_context;
         let hook_registry = self.hook_registry.clone();
 
         // Log if tool mode is active but the provider doesn't support tools.

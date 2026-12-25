@@ -959,6 +959,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_call_that_always_asks_takes_no_earlier_grant() {
+        use moltis_mcp_agent_bridge::McpCallGate;
+        let mgr = Arc::new(ApprovalManager::default());
+        let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));
+        let tool = "mcp__visum__album_add";
+        let remember = serde_json::json!({"decision": "approved", "remember": "session"});
+        assert!(call_and_answer(&mgr, &gate, tool, false, remember).await);
+        assert!(mgr.has_session_grant("session:a", tool).await);
+
+        let args = serde_json::json!({});
+        let mut call = mcp_call(tool, &args, "session:a", false);
+        call.ask = &AskRule::Always;
+        let wait = std::time::Duration::from_millis(50);
+        let asked = tokio::time::timeout(wait, gate.approve(call)).await;
+        assert!(asked.is_err(), "it ran without a card");
+        assert_eq!(mgr.pending_count_for_session("session:a").await, 1);
+    }
+
+    #[tokio::test]
     async fn allow_in_this_chat_skips_later_prompts_except_open_world() {
         let mgr = Arc::new(ApprovalManager::default());
         let gate = McpApprovalGate::new(Arc::clone(&mgr), Arc::new(NoBroadcast));

@@ -97,7 +97,7 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(page.locator("#newSessionBtn")).toBeHidden();
 		await expect(page.locator("#chatInput")).toHaveAttribute("placeholder", "Ask e2e-bot\u2026");
 		await expect(page.locator(".family-composer-hint")).toHaveText(
-			"e2e-bot can be wrong. She asks before changing anything.",
+			"e2e-bot can be wrong. She asks before sending, deleting or sharing anything.",
 		);
 		await expect(page.locator("#attachBtn")).toBeHidden();
 	});
