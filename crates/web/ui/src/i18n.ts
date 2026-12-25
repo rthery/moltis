@@ -14,6 +14,7 @@
 import type { ReadonlySignal } from "@preact/signals";
 import { signal, useComputed } from "@preact/signals";
 import i18next from "i18next";
+import { familyMode, get as gonGet } from "./gon";
 
 const STORAGE_KEY = "moltis-locale";
 let initPromise: Promise<void> | null = null;
@@ -51,6 +52,8 @@ function resolveSupportedLocale(value: string | null | undefined): string {
 }
 
 export function getPreferredLocale(): string {
+	const lang = familyMode() ? gonGet("lang") : null;
+	if (lang) return lang;
 	const stored = localStorage.getItem(STORAGE_KEY);
 	if (stored) {
 		return resolveSupportedLocale(stored);
