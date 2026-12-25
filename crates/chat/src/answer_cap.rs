@@ -142,6 +142,10 @@ impl LlmProvider for Capped {
         self.provider.supports_vision()
     }
 
+    fn counts_images(&self) -> bool {
+        self.provider.counts_images()
+    }
+
     fn tool_mode(&self) -> Option<ToolMode> {
         self.provider.tool_mode()
     }

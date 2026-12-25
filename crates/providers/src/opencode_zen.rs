@@ -184,6 +184,10 @@ impl LlmProvider for ZenProvider {
         self.inner.supports_vision()
     }
 
+    fn counts_images(&self) -> bool {
+        self.inner.counts_images()
+    }
+
     fn tool_mode(&self) -> Option<moltis_config::ToolMode> {
         self.inner.tool_mode()
     }

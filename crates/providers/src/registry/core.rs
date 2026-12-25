@@ -93,6 +93,10 @@ impl LlmProvider for RegistryModelProvider {
         self.inner.supports_vision()
     }
 
+    fn counts_images(&self) -> bool {
+        self.inner.counts_images()
+    }
+
     fn stream(
         &self,
         messages: Vec<ChatMessage>,

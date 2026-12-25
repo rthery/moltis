@@ -146,6 +146,11 @@ pub trait LlmProvider: Send + Sync {
         false
     }
 
+    /// Whether images take room in the prompt, as far as is known yet.
+    fn counts_images(&self) -> bool {
+        self.supports_vision()
+    }
+
     /// Configured tool mode for this provider, if any.
     ///
     /// Returns `None` when the provider has no explicit tool mode override

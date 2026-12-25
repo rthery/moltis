@@ -23,7 +23,10 @@ pub(super) fn link(session_key: &str, history: &mut [Value]) {
             continue;
         };
         // Tells apart two messages that had the same index, before and after a chat is shortened.
-        let at = message.get("created_at").and_then(Value::as_u64).unwrap_or(0);
+        let at = message
+            .get("created_at")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         let parts = message.get_mut("content").and_then(Value::as_array_mut);
         for (n, part) in parts.into_iter().flatten().enumerate() {
             if let Some(Value::String(url)) = part.pointer_mut("/image_url/url")
