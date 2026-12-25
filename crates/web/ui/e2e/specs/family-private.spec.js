@@ -99,7 +99,7 @@ test.describe("Family mode private chat", () => {
 
 		await say(page, "Read my health note");
 		await expect(page.locator("#messages .msg.assistant").last()).toContainText(MARKER, { timeout: 30_000 });
-		await expect(banner).toContainText("Private chat.");
+		await expect(banner).toContainText("Private chat, kept nowhere.");
 		expect(filesWith(PLAIN)).toEqual([]);
 		expect(await kept(page)).not.toContain(PLAIN);
 
@@ -129,7 +129,7 @@ test.describe("Family mode private chat", () => {
 		await page.locator('[data-provider="custom-splash"]').click();
 		await page.locator("#chatInput").fill(`Tell the other one ${MARKER}`);
 		await page.locator("#sendBtn").click();
-		await expect(page.locator("#messages")).toContainText("This chat holds private data", { timeout: 30_000 });
+		await expect(page.locator("#messages")).toContainText("This chat has private data", { timeout: 30_000 });
 
 		expect(filesWith(MARKER)).toEqual([]);
 		expect(await kept(page)).not.toContain(MARKER);

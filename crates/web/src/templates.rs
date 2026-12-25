@@ -5,7 +5,7 @@ use std::{collections::HashSet, path::Path};
 use {
     askama::Template,
     axum::{
-        http::StatusCode,
+        http::{HeaderMap, StatusCode},
         response::{Html, IntoResponse},
     },
     moltis_gateway::state::GatewayState,
@@ -103,6 +103,9 @@ pub(crate) struct GonData {
     family_mode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     family: Option<FamilyGon>,
+    /// The member's interface language, set on page requests in family mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lang: Option<&'static str>,
     #[cfg(feature = "vault")]
     vault_status: String,
 }
@@ -773,6 +776,7 @@ pub(crate) async fn build_gon_data(gw: &GatewayState) -> GonData {
         } else {
             None
         },
+        lang: None,
         #[cfg(feature = "vault")]
         vault_status: {
             if let Some(ref vault) = gw.vault {
@@ -861,11 +865,24 @@ struct IndexHtmlTemplate<'a> {
     share_image_alt: &'a str,
     routes: &'a SpaRoutes,
     family_mode: bool,
+    lang: &'a str,
 }
 
 /// Behind the Vesta front door every instance gets the family UI.
 pub(crate) fn family_mode() -> bool {
     moltis_auth::front_door::enabled()
+}
+
+/// Trusted like `x-vesta-user`: the auth gate lets only the front door's requests in.
+fn front_door_lang(headers: &HeaderMap, family_mode: bool) -> Option<&'static str> {
+    if !family_mode {
+        return None;
+    }
+    match headers.get("x-vesta-lang")?.as_bytes() {
+        b"en" => Some("en"),
+        b"fr" => Some("fr"),
+        _ => None,
+    }
 }
 
 #[derive(Template)]
@@ -897,6 +914,7 @@ struct SetupRequiredHtmlTemplate<'a> {
 #[derive(Template)]
 #[template(path = "error.html", escape = "html")]
 struct ErrorHtmlTemplate<'a> {
+    lang: &'a str,
     asset_prefix: &'a str,
     nonce: &'a str,
     page_title: &'a str,
@@ -1019,8 +1037,9 @@ pub(crate) fn is_known_spa_route(path: &str) -> bool {
 pub(crate) fn render_error_page(
     status: StatusCode,
     kind: ErrorPageKind,
-    _requested_path: Option<&str>,
+    headers: &HeaderMap,
 ) -> axum::response::Response {
+    let lang = front_door_lang(headers, family_mode()).unwrap_or("en");
     let asset_prefix = build_asset_prefix();
     let nonce = build_nonce();
     let (page_title, eyebrow, message) = match kind {
@@ -1033,6 +1052,7 @@ pub(crate) fn render_error_page(
     };
 
     let template = ErrorHtmlTemplate {
+        lang,
         asset_prefix: &asset_prefix,
         nonce: &nonce,
         page_title,
@@ -1070,6 +1090,7 @@ pub(crate) fn render_error_page(
 pub(crate) async fn render_spa_template(
     gateway: &GatewayState,
     template: SpaTemplate,
+    headers: &HeaderMap,
 ) -> axum::response::Response {
     let build_ts = if is_dev_assets() {
         "dev".to_owned()
@@ -1079,7 +1100,7 @@ pub(crate) async fn render_spa_template(
     let asset_prefix = build_asset_prefix();
     let nonce = build_nonce();
 
-    let gon =
+    let mut gon =
         match tokio::time::timeout(std::time::Duration::from_secs(10), build_gon_data(gateway))
             .await
         {
@@ -1089,10 +1110,11 @@ pub(crate) async fn render_spa_template(
                 return render_error_page(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     ErrorPageKind::InternalServerError,
-                    None,
+                    headers,
                 );
             },
         };
+    gon.lang = front_door_lang(headers, gon.family_mode);
 
     let body = match template {
         SpaTemplate::Index => {
@@ -1110,6 +1132,7 @@ pub(crate) async fn render_spa_template(
                 share_image_alt: &share_meta.image_alt,
                 routes: &SPA_ROUTES,
                 family_mode: gon.family_mode,
+                lang: gon.lang.unwrap_or("en"),
             };
             match template.render() {
                 Ok(html) => html,
@@ -1118,7 +1141,7 @@ pub(crate) async fn render_spa_template(
                     return render_error_page(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         ErrorPageKind::InternalServerError,
-                        None,
+                        headers,
                     );
                 },
             }
@@ -1140,7 +1163,7 @@ pub(crate) async fn render_spa_template(
                     return render_error_page(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         ErrorPageKind::InternalServerError,
-                        None,
+                        headers,
                     );
                 },
             }
@@ -1162,7 +1185,7 @@ pub(crate) async fn render_spa_template(
                     return render_error_page(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         ErrorPageKind::InternalServerError,
-                        None,
+                        headers,
                     );
                 },
             }
@@ -1178,7 +1201,7 @@ pub(crate) async fn render_spa_template(
                     return render_error_page(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         ErrorPageKind::InternalServerError,
-                        None,
+                        headers,
                     );
                 },
             }
@@ -1240,6 +1263,51 @@ pub(crate) async fn onboarding_completed(_gw: &GatewayState) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use {super::*, std::io::Write};
+
+    #[test]
+    fn front_door_lang_takes_only_en_and_fr_in_family_mode() {
+        let lang = |value: &'static str, family| {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-vesta-lang", axum::http::HeaderValue::from_static(value));
+            front_door_lang(&headers, family)
+        };
+        assert_eq!(lang("fr", true), Some("fr"));
+        assert_eq!(lang("en", true), Some("en"));
+        for value in ["de", "FR", "fr-FR", "", "\"><script>"] {
+            assert_eq!(lang(value, true), None, "{value}");
+        }
+        assert_eq!(front_door_lang(&HeaderMap::new(), true), None);
+        assert_eq!(lang("fr", false), None);
+    }
+
+    #[test]
+    fn index_and_error_templates_render_the_language() {
+        let index = IndexHtmlTemplate {
+            build_ts: "",
+            asset_prefix: "",
+            nonce: "",
+            gon_json: "{}",
+            share_title: "",
+            share_description: "",
+            share_site_name: "",
+            share_image_url: "",
+            share_image_alt: "",
+            routes: &SPA_ROUTES,
+            family_mode: true,
+            lang: "fr",
+        };
+        let html = index.render().unwrap();
+        assert!(html.contains("<html lang=\"fr\" data-family>"));
+        let error = ErrorHtmlTemplate {
+            lang: "fr",
+            asset_prefix: "",
+            nonce: "",
+            page_title: "",
+            eyebrow: "",
+            message: "",
+        };
+        assert!(error.render().unwrap().contains("<html lang=\"fr\">"));
+    }
 
     #[test]
     fn family_image_sources_lists_only_safe_https_origins() {

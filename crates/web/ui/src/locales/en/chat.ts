@@ -219,7 +219,7 @@ export default {
 	// ── Family welcome (Vesta) ───────────────────────────────
 	family: {
 		session: {
-			signedOut: "Signed out, sign in again. What you typed is kept.",
+			signedOut: "You're signed out. Sign in again, what you typed is kept.",
 			signIn: "Sign in",
 			restarting: "{{name}} is restarting. Reconnecting…",
 			reconnecting: "Reconnecting…",
@@ -243,7 +243,7 @@ export default {
 			today: { at: "Today at {{time}}", allDay: "All day today" },
 			tomorrow: { at: "Tomorrow at {{time}}", allDay: "All day tomorrow" },
 		},
-		nothing: "Nothing more planned today or tomorrow",
+		nothing: "Nothing more today or tomorrow",
 		moreOne: "1 more event by tomorrow evening",
 		more: "{{count}} more events by tomorrow evening",
 		unreadOne: "1 unread email",
@@ -284,7 +284,7 @@ export default {
 		usingProvider: "Using {{name}} for this one",
 		reconnect: {
 			title: "{{label}} is disconnected",
-			body: "{{name}} can't use {{label}} until you reconnect it. This happens after you sign out everywhere or turn it off in Settings.",
+			body: "{{name}} can't use {{label}} until you reconnect it.",
 			button: "Reconnect {{label}}",
 			busy: "Reconnecting\u2026",
 			done: "{{label}} is connected again.",
@@ -293,7 +293,7 @@ export default {
 		photos: {
 			photo: "Photo",
 			seeAll: "See all in {{app}}",
-			signedOut: "These photos can't be shown here. You may be signed out of {{app}}.",
+			signedOut: "These photos don't show here. You may be signed out of {{app}}.",
 			open: "Open {{app}} to see these photos",
 		},
 		tool: {
@@ -304,7 +304,7 @@ export default {
 			failed: "{{service}} didn't answer",
 			retry: "Try again",
 			denied: "{{title}} \u00b7 not allowed",
-			expired: "{{title}} \u00b7 no answer from you",
+			expired: "{{title}} · you didn't answer",
 			result: "Result",
 			error: "Error",
 		},
@@ -364,9 +364,9 @@ export default {
 		vestaSettings: "{{name}} settings",
 		penatesAccount: "Penates account",
 		signOut: "Sign out",
-		empty: "Your chats will show here.",
+		empty: "Your chats show up here.",
 		placeholder: "Ask {{name}}\u2026",
-		hint: "{{name}} can make mistakes, and asks before changing anything.",
+		hint: "{{name}} can be wrong. She asks before changing anything.",
 	},
 	// ── Family voice conversation ───────────────────────────
 	familyProvider: {
@@ -376,14 +376,13 @@ export default {
 		home: "Always on",
 		helper: "Bigger model, slower to start",
 		unreachable: "{{name}} isn't answering",
-		unreachableHint:
-			"It may be asleep, or Splash is closed on it. Wake it up and try again, or choose {{name}} next to the message.",
+		unreachableHint: "It may be asleep. Wake it up and try again, or choose {{name}} next to the message.",
 		think: "Think first",
 		thinkHint: "Better answers, slower",
 		asleep: "Asleep",
 	},
 	familyVoice: {
-		volumeHint: "Too quiet? Turn the volume up while I'm speaking.",
+		volumeHint: "Too quiet? Turn it up while I'm speaking.",
 		title: "Voice conversation",
 		start: "Talk",
 		starting: "Opening the microphone\u2026",
@@ -397,8 +396,8 @@ export default {
 		end: "End voice",
 		errorDenied: "The microphone is blocked. Allow it for this site in your browser, then try again.",
 		errorMicrophone: "Couldn't use the microphone. You can keep typing.",
-		errorSpeech: "Voice isn't answering right now. You can keep typing.",
-		errorConnection: "The connection dropped, so the voice conversation ended.",
+		errorSpeech: "My voice isn't working right now. You can keep typing.",
+		errorConnection: "The connection dropped. We can start again.",
 		muted: "Microphone off",
 		stop: "Stop speaking",
 		mute: "Mute the microphone",
@@ -407,17 +406,17 @@ export default {
 	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {
-		saving: "Saving to your memories\u2026",
+		offer: "Remember: \u201c{{fact}}\u201d",
+		saving: "Remembering…",
 		saved: "Saved to your memories",
-		failed: "Couldn't save to your memories",
+		failed: "I couldn't remember that",
 		undo: "Undo",
 		undone: "Memory removed",
 		undoFailed: "Couldn't undo",
 	},
 	// ── Private chat ─────────────────────────────────────────
 	privateChat: {
-		banner:
-			"Private chat. It is kept nowhere: it disappears when you delete it, after 30 minutes without a message, or when {{name}} restarts.",
-		refused: "This chat holds private data, which this model may not receive. Choose another one.",
+		banner: "Private chat, kept nowhere. It disappears when you delete it, after 30 minutes without a message, or when {{name}} restarts.",
+		refused: "This chat has private data that this model can't receive. Choose another one.",
 	},
 };

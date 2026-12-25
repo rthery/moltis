@@ -128,7 +128,7 @@ export function FamilyServicesSection(): VNode {
 					) : null}
 				</div>
 			)}
-			<p className="family-settings-caption">{t("settings:familyServices.footer")}</p>
+			<p className="family-settings-caption">{t("settings:familyServices.footer", { name: botName })}</p>
 		</div>
 	);
 }

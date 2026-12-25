@@ -14,7 +14,12 @@ use {
 use {
     super::*,
     crate::{
-        brief, memory_tools::install_agent_scoped_memory_tools, prompt::move_user_to_first_message,
+        brief,
+        dates::whole_text,
+        language::written_language,
+        memory_tools::{install_agent_scoped_memory_tools, memory_save_tool},
+        offer,
+        prompt::move_user_to_first_message,
     },
 };
 
@@ -103,7 +108,7 @@ impl LiveChatService {
 
         if !mcp_disabled {
             // Read ahead for a chat that starts with a greeting. Not warmed: most do not.
-            self.add_home_brief(&mut runtime_context, &persona.config, session_key, false)
+            self.add_home_brief(&mut runtime_context, &persona.config, session_key, None)
                 .await;
             runtime_context.host.at_home = None;
         }
@@ -199,14 +204,37 @@ impl LiveChatService {
         })
     }
 
-    /// Tells the model what is going on at home, in the family's instances only. `keep` when
-    /// the chat's first message is being sent.
+    /// What is said in place of the model to a message about an emergency, or after one, in the
+    /// family's instances only. A photo without a word comes after one too.
+    pub(super) async fn emergency_reply(
+        &self,
+        session_key: &str,
+        history: &[Value],
+        message: &moltis_agents::UserContent,
+        context: &PromptRuntimeContext,
+    ) -> Option<String> {
+        if !moltis_auth::front_door::enabled() {
+            return None;
+        }
+        let text = whole_text(message);
+        let french = |language| language != moltis_config::AnswerLanguage::En;
+        let languages = [
+            written_language(&text).map(french),
+            context.host.answer_language.map(french),
+        ];
+        let store = self.session_state_store.as_deref();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        crate::emergency::reply(session_key, store, history, &text, languages, now_ms).await
+    }
+
+    /// Tells the model what is going on at home, in the family's instances only. `opening` is
+    /// how the chat's first message starts it, `None` to read ahead.
     pub(super) async fn add_home_brief(
         &self,
         context: &mut PromptRuntimeContext,
         config: &moltis_config::MoltisConfig,
         session_key: &str,
-        keep: bool,
+        opening: Option<brief::Opening>,
     ) {
         let family = moltis_auth::front_door::enabled() && config.chat.compact_prompt;
         if !family || context.host.calendar.is_none() {
@@ -217,10 +245,11 @@ impl LiveChatService {
             .read()
             .await
             .clone_allowed_by(|name| brief::TOOLS.contains(&name));
-        let keep = keep && !moltis_common::private_chat::is_private(session_key);
+        let keep = opening.is_some() && !moltis_common::private_chat::is_private(session_key);
         context.host.at_home = self
             .home_brief
             .of(
+                opening.unwrap_or(brief::Opening::Hello),
                 session_key,
                 self.session_state_store.as_deref(),
                 keep,
@@ -246,6 +275,50 @@ impl LiveChatService {
         let now = brief::local_now(timezone.as_deref());
         let today = self.home_brief.fields(&session_key, &tools, now).await;
         serde_json::to_value(today).map_err(ServiceError::message)
+    }
+
+    /// Saves the fact offered with a reply. The text is the one kept here, never the caller's.
+    pub(super) async fn remember_impl(&self, params: Value) -> ServiceResult {
+        if !moltis_auth::front_door::enabled() {
+            return Err(ServiceError::message("not available"));
+        }
+        let run_id = params
+            .get("runId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServiceError::message("missing 'runId' parameter"))?;
+        let session_key = self.resolve_session_key_from_params(&params).await;
+        let store = self
+            .session_state_store
+            .as_deref()
+            .ok_or_else(|| ServiceError::message("not available"))?;
+        let entry = self.session_metadata.get(&session_key).await;
+        let persona = load_prompt_persona_for_session(&session_key, entry.as_ref(), None).await;
+        let memory = &persona.config.memory;
+        let save = self
+            .state
+            .memory_manager()
+            .and_then(|manager| {
+                memory_save_tool(
+                    manager,
+                    &resolve_prompt_agent_id(entry.as_ref()),
+                    memory.style,
+                    memory.agent_write_mode,
+                )
+            })
+            .ok_or_else(|| ServiceError::message("memory is off"))?;
+        let timezone = normalized_iana_timezone(params.get("_timezone").and_then(Value::as_str))
+            .or_else(default_user_prompt_timezone);
+        let today = prompt_today_for_timezone_at(chrono::Utc::now(), timezone.as_deref());
+        let tap = offer::tap(store, &session_key, run_id, async |fact| {
+            let content = offer::dated_note(&fact, &today);
+            let arguments = serde_json::json!({ "content": content, "_session_key": session_key });
+            save.execute(arguments).await.map(|_| content)
+        });
+        match tap.await.map_err(ServiceError::message)? {
+            offer::Tap::Saved(content) => Ok(serde_json::json!({ "content": content })),
+            offer::Tap::AlreadySaved => Ok(serde_json::json!({ "alreadySaved": true })),
+            offer::Tap::Unknown => Err(ServiceError::message("nothing to remember")),
+        }
     }
 
     /// Has the model read the system prompt, tools and calendar, so a local server answers the next turn from its cache.

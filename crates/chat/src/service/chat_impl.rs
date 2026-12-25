@@ -287,6 +287,10 @@ impl ChatService for LiveChatService {
             .clear(&session_key)
             .await
             .map_err(ServiceError::message)?;
+        if let Some(store) = self.session_state_store.as_deref() {
+            crate::offer::forget_offers(store, &session_key).await;
+        }
+        crate::emergency::forget_emergency(self.session_state_store.as_deref(), &session_key).await;
 
         // Reset client sequence tracking for this session. A cleared chat starts
         // a fresh sequence from the web UI.
@@ -329,6 +333,10 @@ impl ChatService for LiveChatService {
 
         if history.is_empty() {
             return Err("nothing to compact".into());
+        }
+        let store = self.session_state_store.as_deref();
+        if crate::emergency::is_open(&session_key, store, &history).await {
+            return Err("a chat about an emergency is not summarized".into());
         }
 
         // Dispatch BeforeCompaction hook.
@@ -1010,6 +1018,10 @@ impl ChatService for LiveChatService {
 
     async fn today(&self, params: Value) -> ServiceResult {
         self.today_impl(params).await
+    }
+
+    async fn remember(&self, params: Value) -> ServiceResult {
+        self.remember_impl(params).await
     }
 
     async fn refresh_prompt_memory(&self, params: Value) -> ServiceResult {

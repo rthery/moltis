@@ -153,6 +153,7 @@ export interface ChatPayload {
 	arguments?: Record<string, unknown>;
 	executionMode?: string;
 	success?: boolean;
+	rejected?: boolean;
 	result?: ToolResult;
 	error?: ChatError;
 	message?: string;
@@ -163,6 +164,8 @@ export interface ChatPayload {
 	seq?: number;
 	retryAfterMs?: number;
 	partialMessage?: PartialMessage;
+	/** Fact the reply offers to remember. */
+	rememberOffer?: string;
 	canContinue?: boolean;
 }
 

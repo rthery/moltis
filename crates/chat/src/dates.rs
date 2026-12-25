@@ -3,6 +3,8 @@
 //! time: the user and the calendar once, on the chat's first message, and each message with
 //! its own time.
 
+use std::borrow::Cow;
+
 use {
     chrono::{DateTime, Timelike, Utc},
     moltis_agents::{
@@ -88,6 +90,23 @@ pub(crate) fn user_text(content: &UserContent) -> Option<&str> {
             ContentPart::Text(text) => Some(text.as_str()),
             _ => None,
         }),
+    }
+}
+
+/// Every text of `content`, empty for a photo without a word.
+pub(crate) fn whole_text(content: &UserContent) -> Cow<'_, str> {
+    match content {
+        UserContent::Text(text) => Cow::Borrowed(text),
+        UserContent::Multimodal(parts) => {
+            let texts: Vec<&str> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::Text(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            Cow::Owned(texts.join("\n"))
+        },
     }
 }
 

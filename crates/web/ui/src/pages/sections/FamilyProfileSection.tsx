@@ -22,6 +22,13 @@ const LANGUAGES: [AnswerLanguage, string][] = [
 	["en", "answerEn"],
 ];
 
+type UiLanguage = "en" | "fr";
+
+const UI_LANGUAGES: [UiLanguage, string][] = [
+	["en", "langEn"],
+	["fr", "langFr"],
+];
+
 const THEMES: [string, string][] = [
 	["system", "themeAuto"],
 	["light", "themeLight"],
@@ -63,6 +70,7 @@ export function FamilyProfileSection(): VNode {
 	const [theme, setTheme] = useState(savedMode());
 	const [location, setLocationShown] = useState(locationOn() ? "on" : "off");
 	const [showArchived, setShowArchived] = useState(false);
+	const uiLanguage = gon.get("lang");
 	const mounted = useRef(true);
 
 	const archived = sessionStore.sessions.value.filter((s) => s.archived && isUserChat(s));
@@ -92,6 +100,19 @@ export function FamilyProfileSection(): VNode {
 			setLanguage(previous);
 			showToast(t("settings:familyProfile.saveFailed"), "error");
 		});
+	}
+
+	function pickUiLanguage(lang: UiLanguage, everywhere?: true): void {
+		fetch("/auth/lang", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ lang, everywhere }),
+		})
+			.then((res) => {
+				if (res.status !== 204) throw new Error(`HTTP ${res.status}`);
+				window.location.reload();
+			})
+			.catch(() => showToast(t("settings:familyProfile.uiLanguageFailed"), "error"));
 	}
 
 	function pickLocation(next: string): void {
@@ -156,6 +177,30 @@ export function FamilyProfileSection(): VNode {
 						{userName}
 					</span>
 				</div>
+				{uiLanguage ? (
+					<>
+						<div className="family-settings-row family-settings-row-control" data-profile-ui-language>
+							<div className="family-settings-text">
+								<div className="family-settings-label">{t("settings:familyProfile.uiLanguage")}</div>
+								<div className="family-settings-caption">{t("settings:familyProfile.uiLanguageHint")}</div>
+							</div>
+							<Seg
+								label={t("settings:familyProfile.uiLanguage")}
+								options={UI_LANGUAGES}
+								value={uiLanguage}
+								onPick={pickUiLanguage}
+							/>
+						</div>
+						<div className="family-settings-row family-settings-row-control">
+							<div className="family-settings-text">
+								<div className="family-settings-caption">{t("settings:familyProfile.uiEverywhereHint")}</div>
+							</div>
+							<button type="button" className="family-settings-btn" onClick={() => pickUiLanguage(uiLanguage, true)}>
+								{t("settings:familyProfile.uiEverywhere")}
+							</button>
+						</div>
+					</>
+				) : null}
 				<div className="family-settings-row family-settings-row-control">
 					<div className="family-settings-text">
 						<div className="family-settings-label">{t("settings:familyProfile.answerIn")}</div>

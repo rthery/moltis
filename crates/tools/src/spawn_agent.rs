@@ -1103,6 +1103,7 @@ async fn run_spawned_agent(
         None,
         None,
         AgentLoopLimits {
+            answer_on_last: false,
             max_iterations: Some(runtime_limits.max_iterations),
         },
     );

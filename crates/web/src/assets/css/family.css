@@ -309,6 +309,26 @@ html[data-family] .chat-messages-empty > .family-welcome {
 	background: var(--accent-subtle);
 }
 
+/* Offer to remember a fact, under a reply (PEN-683). */
+.family-offer {
+	margin: 4px 0 12px;
+}
+
+.family-offer .family-chip {
+	max-width: 100%;
+	height: auto;
+	min-height: 44px;
+	padding: 8px 16px;
+	border-radius: 22px;
+	overflow-wrap: anywhere;
+	text-align: left;
+}
+
+.family-offer .family-chip:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
 @media (max-width: 639.98px) {
 	.family-welcome {
 		padding: 16px;

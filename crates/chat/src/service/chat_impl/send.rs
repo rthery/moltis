@@ -20,7 +20,7 @@ use crate::{
     agent_loop::run_explicit_shell_command,
     brief,
     channels::deliver_channel_error,
-    dates::opening_text,
+    dates::{opening_text, user_text},
     message::{
         apply_message_received_rewrite, to_user_content, user_audio_path_from_params,
         user_documents_for_persistence, user_documents_from_params,
@@ -278,6 +278,9 @@ impl LiveChatService {
         // No turn runs on this chat while the permit is held.
         let closed = private_chat::is_closed(&session_key);
         if closed && !queued_replay {
+            // One kept by a turn that ended after the chat was gone.
+            let store = self.session_state_store.as_deref();
+            crate::emergency::forget_emergency(store, &session_key).await;
             private_chat::reuse_closed(&session_key);
         }
         let private = private_chat::is_private(&session_key);
@@ -926,9 +929,22 @@ impl LiveChatService {
             .as_ref()
             .map(|directory| directory.display().to_string());
         apply_request_runtime_context(&mut runtime_context.host, &params);
-        if !mcp_disabled && opening_text(&history, &user_content).is_some_and(brief::wanted) {
-            self.add_home_brief(&mut runtime_context, &persona.config, &session_key, true)
-                .await;
+        let emergency = self
+            .emergency_reply(&session_key, &history, &user_content, &runtime_context)
+            .await;
+        if runtime_context.host.calendar.is_some() {
+            brief::leave_hello_out(&mut history, user_text(&user_content));
+        }
+        if !mcp_disabled
+            && let Some(opening) = opening_text(&history, &user_content).and_then(brief::opening)
+        {
+            self.add_home_brief(
+                &mut runtime_context,
+                &persona.config,
+                &session_key,
+                Some(opening),
+            )
+            .await;
         }
         info!(
             session = %session_key,
@@ -1012,6 +1028,7 @@ impl LiveChatService {
         }
         let model_store = Arc::clone(&self.model_store);
         let session_store = Arc::clone(&self.session_store);
+        let session_state_store = self.session_state_store.clone();
         let session_metadata = Arc::clone(&self.session_metadata);
         let session_agent_id_clone = session_agent_id.clone();
         let session_key_clone = session_key.clone();
@@ -1033,7 +1050,11 @@ impl LiveChatService {
         let compact_threshold =
             compute_auto_compact_threshold(context_window, compaction_cfg.threshold_percent);
 
-        if private_context && !ephemeral && estimated_next_input >= compact_threshold {
+        if private_context
+            && !ephemeral
+            && emergency.is_none()
+            && estimated_next_input >= compact_threshold
+        {
             let pre_compact_msg_count = history.len();
             let pre_compact_total = token_usage
                 .current_request_input_tokens
@@ -1265,9 +1286,23 @@ impl LiveChatService {
                         &terminal_runs,
                         private_context,
                         hook_registry.clone(),
+                        emergency,
                     )
                     .await
                 } else {
+                    // A yes sent before the last answer was complete is not to its offer.
+                    let is_yes = emergency.is_none() && !ephemeral && !queued_replay;
+                    let accepted = if moltis_auth::front_door::enabled() && is_yes {
+                        crate::offer::accepted(
+                            session_state_store.as_ref(),
+                            &session_key_clone,
+                            &history,
+                            user_text(&user_content).unwrap_or_default(),
+                        )
+                        .await
+                    } else {
+                        None
+                    };
                     run_with_tools(
                         persona,
                         &state,
@@ -1300,6 +1335,8 @@ impl LiveChatService {
                         sender_name,
                         Some(tool_controls),
                         private_context,
+                        accepted,
+                        emergency,
                     )
                     .await
                 }
@@ -1366,7 +1403,20 @@ impl LiveChatService {
             // Claim terminal ownership before persistence so abort cannot turn
             // a committed assistant message into an aborted run.
             if let Some(mut assistant_output) = assistant_text {
-                let final_payload = assistant_output.final_broadcast.take();
+                let mut final_payload = assistant_output.final_broadcast.take();
+                if let Some(payload) = final_payload.as_mut() {
+                    crate::offer::keep(
+                        payload,
+                        session_state_store.as_deref().filter(|_| !ephemeral),
+                        &session_key_clone,
+                        &run_id_clone,
+                        async {
+                            let count = session_store.count(&session_key_clone).await;
+                            count.is_ok_and(|messages| messages > 0)
+                        },
+                    )
+                    .await;
+                }
                 let sent_content = assistant_output.text.clone();
                 let assistant_msg = (!ephemeral).then(|| {
                     build_persisted_assistant_message(

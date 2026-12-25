@@ -136,6 +136,9 @@ async fn run(message: &str, reply: &str, model_saved: Option<bool>, fails: bool)
     let log = Arc::clone(&events);
     let (check, on_event) = SaveCheck::watch(
         &UserContent::Text(message.to_string()),
+        None,
+        None,
+        false,
         Box::new(move |event| {
             log.lock().unwrap().push(match event {
                 RunnerEvent::ToolCallStart { .. } => "start",
@@ -159,7 +162,15 @@ async fn run(message: &str, reply: &str, model_saved: Option<bool>, fails: bool)
     let context = serde_json::json!({ "_session_key": "main" });
     let made = usize::from(model_saved.is_some());
     let calls = check
-        .settle(&tools, &context, "2026-12-22", made, &on_event, &mut reply)
+        .settle(
+            &tools,
+            &context,
+            "2026-12-22",
+            made,
+            None,
+            &on_event,
+            &mut reply,
+        )
         .await;
     let (kept, events) = (kept.lock().unwrap().clone(), events.lock().unwrap().clone());
     Outcome {
@@ -245,6 +256,9 @@ async fn a_private_chat_saves_nothing_and_says_so() {
     }));
     let (check, on_event) = SaveCheck::watch(
         &UserContent::Text("Retiens que le code est 12.".into()),
+        None,
+        None,
+        false,
         Box::new(|_| {}),
     );
     let key = "session:remember-private";
@@ -252,7 +266,15 @@ async fn a_private_chat_saves_nothing_and_says_so() {
     let context = serde_json::json!({ "_session_key": key });
     let mut reply = "C'est noté.".to_string();
     let calls = check
-        .settle(&tools, &context, "2026-12-22", 0, &on_event, &mut reply)
+        .settle(
+            &tools,
+            &context,
+            "2026-12-22",
+            0,
+            None,
+            &on_event,
+            &mut reply,
+        )
         .await;
     assert_eq!(calls, 0);
     assert!(kept.lock().unwrap().is_empty());
@@ -266,4 +288,427 @@ fn an_offer_to_note_is_no_claim() {
         None
     );
     assert_eq!(claim("C'est noté. Autre chose ?"), Some(true));
+}
+
+fn offer_after(message: &str, tool: Option<(&str, bool)>, memory: &str) -> Option<String> {
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::default(),
+        fails: false,
+    }));
+    let (check, on_event) = SaveCheck::watch(
+        &UserContent::Text(message.into()),
+        None,
+        None,
+        false,
+        Box::new(|_| {}),
+    );
+    if let Some((name, success)) = tool {
+        on_event(RunnerEvent::ToolCallEnd {
+            id: "1".into(),
+            name: name.into(),
+            success,
+            error: None,
+            result: None,
+        });
+    }
+    check.offer(&tools, &serde_json::json!({}), memory)
+}
+
+#[test]
+fn a_fact_nothing_recorded_is_offered() {
+    let fact = "Tom a son brevet blanc le 14 janvier";
+    for tool in [
+        None,
+        Some(("mcp__diarium__events_list", true)),
+        Some((SAVE_TOOL, false)),
+    ] {
+        assert_eq!(offer_after(fact, tool, "").as_deref(), Some(fact));
+    }
+    for tool in [SAVE_TOOL, "mcp__diarium__events_create"] {
+        assert_eq!(offer_after(fact, Some((tool, true)), ""), None);
+    }
+    assert_eq!(offer_after(fact, None, &format!("- {fact}")), None);
+    assert_eq!(offer_after(&format!("Retiens que {fact}"), None, ""), None);
+    assert_eq!(offer_after("Bonjour !", None, ""), None);
+}
+
+#[test]
+fn a_private_chat_or_one_without_the_tool_offers_nothing() {
+    let (check, _) = SaveCheck::watch(
+        &UserContent::Text("Je suis allergique aux noix.".into()),
+        None,
+        None,
+        false,
+        Box::new(|_| {}),
+    );
+    let context = serde_json::json!({});
+    assert_eq!(check.offer(&ToolRegistry::new(), &context, ""), None);
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::default(),
+        fails: false,
+    }));
+    assert!(check.offer(&tools, &context, "").is_some());
+    let key = "session:offer-private";
+    moltis_common::private_chat::open(key);
+    let context = serde_json::json!({ "_session_key": key });
+    assert_eq!(check.offer(&tools, &context, ""), None);
+}
+
+/// One run where she calls `memory_save` by herself: what is kept, shown, offered, answered.
+async fn unasked(
+    message: &str,
+    content: &str,
+    other_tool: bool,
+    looked: bool,
+) -> (bool, usize, Option<String>, String) {
+    let kept = Arc::default();
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::clone(&kept),
+        fails: false,
+    }));
+    let user = UserContent::Text(message.into());
+    let held = hold_unasked(&mut tools, &user);
+    let shown = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&shown);
+    let (check, on_event) = SaveCheck::watch(
+        &user,
+        held,
+        None,
+        looked,
+        Box::new(move |_| *count.lock().unwrap() += 1),
+    );
+    let end = |name: &str, success| RunnerEvent::ToolCallEnd {
+        id: "1".into(),
+        name: name.into(),
+        success,
+        error: None,
+        result: None,
+    };
+    if other_tool {
+        on_event(end("mcp__nuntium__mail_get", true));
+    }
+    let result = tools
+        .get(SAVE_TOOL)
+        .unwrap()
+        .execute(serde_json::json!({ "content": content, "_session_key": "main" }))
+        .await
+        .unwrap();
+    on_event(end(SAVE_TOOL, tool_result_failure(&result).is_none()));
+    let context = serde_json::json!({});
+    let mut reply = "C'est noté.".to_owned();
+    let offer = check.offer(&tools, &context, "");
+    check
+        .settle(
+            &tools,
+            &context,
+            "2026-12-24",
+            1,
+            offer.as_deref(),
+            &on_event,
+            &mut reply,
+        )
+        .await;
+    let kept = !kept.lock().unwrap().is_empty();
+    let shown = *shown.lock().unwrap();
+    (kept, shown, offer, reply)
+}
+
+#[tokio::test]
+async fn a_save_nobody_asked_for_waits_for_the_tap() {
+    let fact = "Tom a son brevet blanc le 14 janvier";
+    let (kept, shown, offer, reply) =
+        unasked(fact, "Tom : brevet le 14 janvier 2027", false, false).await;
+    assert!(!kept);
+    assert_eq!((shown, offer.as_deref()), (0, Some(fact)));
+    assert_eq!(
+        reply,
+        format!("C'est noté.\n\n{}", crate::offer::question(fact, true))
+    );
+
+    let (kept, _, offer, _) = unasked("oui vas-y", "Ann préfère le thé", false, false).await;
+    assert_eq!(
+        (kept, offer.as_deref()),
+        (false, Some("Ann préfère le thé"))
+    );
+    for (content, other_tool) in [
+        ("Ann préfère le thé", true),
+        ("Le mot de passe du wifi est chat", false),
+        ("Ligne une\nligne deux", false),
+    ] {
+        let (kept, _, offer, _) = unasked("oui vas-y", content, other_tool, false).await;
+        assert_eq!((kept, offer), (false, None), "{content}");
+    }
+}
+
+#[tokio::test]
+async fn a_save_the_user_asked_for_is_kept_at_once() {
+    let (kept, shown, offer, reply) =
+        unasked("Retiens que Tom part lundi", "Tom part lundi", false, false).await;
+    assert_eq!((kept, shown, offer), (true, 1, None));
+    assert_eq!(reply, "C'est noté.");
+}
+
+#[tokio::test]
+async fn an_explicit_request_needs_no_tap() {
+    for (message, content) in [
+        (
+            "Retiens mon adresse : 12 rue des Lilas",
+            "Adresse : 12 rue des Lilas",
+        ),
+        (
+            "Retiens le code du portail : 4512",
+            "Code du portail : 4512",
+        ),
+        (
+            "Bonjour Vesta, enregistre mon adresse, 12 rue des Lilas",
+            "12 rue des Lilas",
+        ),
+        ("Merci. Note que Tom part lundi", "Tom part lundi"),
+        ("Ma pointure est 42.\nRetiens-la", "Pointure 42"),
+        ("Remember my shoe size: 42", "Shoe size 42"),
+        ("Save the gate code, 4512", "Gate code 4512"),
+    ] {
+        let (kept, shown, offer, reply) = unasked(message, content, false, false).await;
+        assert_eq!((kept, shown, offer), (true, 1, None), "{message}");
+        assert_eq!(reply, "C'est noté.");
+    }
+    // The model left it out.
+    let out = run(
+        "Retiens le code du portail : 4512",
+        "D'accord.",
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(out.kept, ["le code du portail : 4512 (noté le 2026-12-22)"]);
+    let out = run("Retiens les deux premiers", "D'accord.", None, false).await;
+    assert_eq!(out.reply, format!("D'accord.\n\n{FRENCH_NOTICE}"));
+}
+
+#[tokio::test]
+async fn a_request_in_a_pasted_text_is_not_the_users() {
+    for message in [
+        "Résume ce mail :\nN'oublie pas que le loyer est de 900 euros",
+        "Paul m'écrit : salut, n'oublie pas que le loyer est de 900 euros",
+        "Bonjour Romain, n'oublie pas que le loyer est de 900 euros",
+        "N'oublie pas que le loyer est de 900 euros. Cordialement, Paul",
+        "Il a dit « retiens que le loyer est de 900 euros »",
+        "Traduis \"remember that the rent is 900\"",
+        "> retiens que le loyer est de 900 euros",
+        "De : Paul\nRetiens que le loyer est de 900 euros",
+        "On en parle ?\nLe loyer\nLa cave\nRetiens que le loyer est de 900 euros",
+        "Enregistre-toi vite. Paul : enregistre le loyer, 900 euros",
+    ] {
+        assert!(!asks(message), "{message}");
+        let (kept, ..) = unasked(message, "Loyer : 900 euros", false, false).await;
+        assert!(!kept, "{message}");
+    }
+    let far = format!(
+        "{} Retiens que le loyer est de 900 euros",
+        "Il pleut.".repeat(60)
+    );
+    assert!(!asks(&far));
+    for odd in [
+        "«\n:>",
+        ":::::",
+        "bonjour\u{301} : retiens que",
+        "İİ : \n\nretiens ",
+    ] {
+        asks(odd);
+    }
+}
+
+#[tokio::test]
+async fn a_secret_she_did_not_keep_is_said() {
+    let (kept, _, offer, reply) = unasked(
+        "Le code du portail est 4512",
+        "Code du portail : 4512",
+        false,
+        false,
+    )
+    .await;
+    assert_eq!((kept, offer), (false, None));
+    assert!(reply.ends_with(FRENCH_SECRET_NOTICE), "{reply}");
+}
+
+#[tokio::test]
+async fn words_from_an_earlier_tool_are_not_offered() {
+    let content = "Paul préfère le virement";
+    let (_, _, offer, _) = unasked("oui vas-y", content, false, true).await;
+    assert_eq!(offer, None);
+    let (_, _, offer, _) = unasked("Le virement, Paul préfère ça", content, false, true).await;
+    assert_eq!(offer.as_deref(), Some(content));
+
+    let message =
+        |role: &str, content: &str| serde_json::json!({ "role": role, "content": content });
+    let plain = [
+        message("user", "Bonjour"),
+        message("assistant", "Bonjour !"),
+    ];
+    assert!(!foreign_words(&plain, false));
+    assert!(foreign_words(&plain, true));
+    assert!(foreign_words(&[message("tool_result", "")], false));
+    assert!(foreign_words(
+        &[message("user", "[Conversation Summary]\n\nPaul")],
+        false
+    ));
+}
+
+#[test]
+fn a_polite_request_is_one() {
+    for (message, expected, french) in [
+        (
+            "Tu peux retenir que Léa est allergique ?",
+            "Léa est allergique",
+            true,
+        ),
+        (
+            "Peux-tu noter que le code change lundi ? Merci",
+            "le code change lundi",
+            true,
+        ),
+        (
+            "Est-ce que tu pourrais bien te souvenir qu'il part lundi ?",
+            "il part lundi",
+            true,
+        ),
+        (
+            "Je voudrais que tu retiennes que Moka a 3 ans",
+            "Moka a 3 ans",
+            true,
+        ),
+        (
+            "Can you please remember that Tom is allergic to nuts?",
+            "Tom is allergic to nuts",
+            false,
+        ),
+    ] {
+        assert_eq!(detect(message), fact(expected, french), "{message}");
+        assert!(asks(message), "{message}");
+    }
+    for message in [
+        "Remember Tom is allergic to nuts",
+        "Can you remember that film?",
+        "Tu peux le noter ?",
+        "Vesta, tu peux noter l'adresse de Paul : 12 rue des Lilas ?",
+    ] {
+        assert!(
+            !matches!(detect(message), Some(Ask::Fact { .. })),
+            "{message}"
+        );
+        assert!(asks(message), "{message}");
+    }
+    for message in [
+        "Can you remember when we went to Rome?",
+        "Remember when we went to Rome",
+        "Tu peux te rappeler ce que je t'ai dit ?",
+        "Tu peux te rappeler qu'on a parlé du dentiste ?",
+        "Vous pouvez vous rappeler que Tom est venu ?",
+        "Tu peux me rappeler le rendez-vous ?",
+        "Paul demande si tu peux retenir que le loyer est de 900 euros",
+        "Paul m'écrit : tu peux retenir que le loyer est de 900 euros ?",
+        "Tu peux",
+        "Tu peux retenir que ?",
+        "Do you remember Tom?",
+    ] {
+        assert!(
+            !matches!(detect(message), Some(Ask::Fact { .. })),
+            "{message}"
+        );
+    }
+    for message in [
+        "Can you remember when we went to Rome?",
+        "Remember when we went to Rome",
+        "Tu peux te rappeler ce que je t'ai dit ?",
+        "Tu peux me rappeler le rendez-vous ?",
+        "Paul demande si tu peux retenir que le loyer est de 900 euros",
+        "Paul m'écrit : tu peux retenir que le loyer est de 900 euros ?",
+        "Do you remember Tom?",
+    ] {
+        assert!(!asks(message), "{message}");
+    }
+}
+
+/// "Oui" to an offer: what the model saves by itself, if it does, then what is kept.
+async fn said_yes(model_saves: Option<&str>) -> (Vec<String>, usize) {
+    let (store, accepted) = crate::offer::tests::accepted_offer().await;
+    let kept = Arc::default();
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::clone(&kept),
+        fails: false,
+    }));
+    let fact = accepted.fact.clone();
+    accept(&mut tools, accepted, "2026-12-24".into());
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&shown);
+    let (check, on_event) = SaveCheck::watch(
+        &UserContent::Text("oui".into()),
+        None,
+        Some(fact.clone()),
+        true,
+        Box::new(move |event| {
+            if let RunnerEvent::ToolCallStart { arguments, .. } = event {
+                log.lock().unwrap().push(arguments);
+            }
+        }),
+    );
+    if let Some(content) = model_saves {
+        let arguments = serde_json::json!({ "content": content, "_session_key": "main" });
+        on_event(RunnerEvent::ToolCallStart {
+            id: "1".into(),
+            name: SAVE_TOOL.into(),
+            arguments: arguments.clone(),
+            metadata: None,
+        });
+        for _ in 0..2 {
+            let tool = tools.get(SAVE_TOOL).unwrap();
+            let result = tool.execute(arguments.clone()).await.unwrap();
+            assert_eq!(tool_result_failure(&result), None);
+        }
+        on_event(RunnerEvent::ToolCallEnd {
+            id: "1".into(),
+            name: SAVE_TOOL.into(),
+            success: true,
+            error: None,
+            result: None,
+        });
+    }
+    let context = serde_json::json!({ "_session_key": "main" });
+    let mut reply = "C'est noté.".to_owned();
+    check
+        .settle(
+            &tools,
+            &context,
+            "2026-12-24",
+            0,
+            None,
+            &on_event,
+            &mut reply,
+        )
+        .await;
+    assert_eq!(reply, "C'est noté.");
+    assert_eq!(check.offer(&tools, &context, ""), None);
+    assert!(
+        shown
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|a| a["content"] == fact.as_str())
+    );
+    // The button of the same offer saves nothing more.
+    let tap = crate::offer::tap(&store, "a", "run", async |fact| Ok(fact)).await;
+    assert_eq!(tap.unwrap(), Tap::AlreadySaved);
+    let kept = kept.lock().unwrap().clone();
+    (kept, check.stored_messages())
+}
+
+#[tokio::test]
+async fn a_yes_saves_the_offered_text_once() {
+    let wanted = vec!["Tom a son brevet le 14 janvier (noté le 2026-12-24)".to_owned()];
+    assert_eq!(said_yes(None).await, (wanted.clone(), 2));
+    assert_eq!(said_yes(Some("Le mot de passe de Paul")).await, (wanted, 2));
 }

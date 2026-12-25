@@ -107,7 +107,7 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(page.locator("#newSessionBtn")).toBeHidden();
 		await expect(page.locator("#chatInput")).toHaveAttribute("placeholder", "Ask e2e-bot\u2026");
 		await expect(page.locator(".family-composer-hint")).toHaveText(
-			"e2e-bot can make mistakes, and asks before changing anything.",
+			"e2e-bot can be wrong. She asks before changing anything.",
 		);
 		await expect(page.locator("#attachBtn")).toBeHidden();
 	});
@@ -458,6 +458,23 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(page.locator("#messages")).not.toContainText("$ mcp__");
 	});
 
+	test("the answer after a rejected tool call is shown", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await expectRpcOk(page, "chat.clear", {});
+		const answer = (text, messageIndex) => ({
+			event: "chat",
+			payload: { sessionKey: "main", runId: `e2e-${messageIndex}`, state: "final", text, messageIndex },
+		});
+		const rejected = { success: false, rejected: true, error: { detail: "missing field" } };
+		await expectRpcOk(page, "system-event", toolEvent("tool_call_end", "e2e-rejected", rejected));
+		// Nothing of a rejected call is stored: the answer comes right after the question.
+		await expectRpcOk(page, "system-event", answer("First answer", 1));
+		await expect(page.locator("#messages .msg.assistant").last()).toContainText("First answer");
+		await expectRpcOk(page, "system-event", answer("Second answer", 3));
+		await expect(page.locator("#messages .msg.assistant").last()).toContainText("Second answer");
+	});
+
 	test("a failed MCP tool call says the service didn't answer, Try again refills", async ({ page }) => {
 		await page.goto("/chats/main");
 		await waitForChatRendered(page);
@@ -497,8 +514,8 @@ test.describe("Family mode (Vesta front door)", () => {
 		[
 			"expired",
 			"nobody answered the approval request for",
-			"Photos search \u00b7 no answer from you",
-			"Photos search \u00b7 sans r\u00e9ponse de votre part",
+			"Photos search \u00b7 you didn't answer",
+			"Photos search \u00b7 tu n'as pas r\u00e9pondu",
 		],
 	]) {
 		for (const [lang, text] of [
@@ -769,7 +786,7 @@ test.describe("Family mode memories", () => {
 		await openMemories(page);
 		await page.goto("/settings/memory");
 		await expect(page.locator(".family-memory-empty")).toHaveText(
-			"Nothing saved yet. Say \u201cremember that\u2026\u201d in a chat.",
+			"Nothing yet. Say \u201cremember that\u2026\u201d in a chat.",
 		);
 		await expect(page.locator(".family-memory-row")).toHaveCount(0);
 		const main = page.locator("body");
@@ -797,7 +814,7 @@ test.describe("Family mode memories", () => {
 		await expectRpcOk(page, "memory.restore", { text: content });
 		await expectRpcOk(page, "system-event", memoryEvent("tool_call_start", { arguments: { content } }));
 		const line = page.locator("#tool-e2e-mem-e2e-mem-save");
-		await expect(line.locator(".family-tool-label")).toHaveText("Saving to your memories\u2026");
+		await expect(line.locator(".family-tool-label")).toHaveText("Remembering\u2026");
 		await expectRpcOk(page, "system-event", memoryEvent("tool_call_end", { success: true, result: { saved: true } }));
 		await expect(line.locator(".family-tool-label")).toHaveText("Saved to your memories");
 		await expect(line.locator(".family-tool-icon-ok")).toBeVisible();
@@ -1044,7 +1061,7 @@ test.describe("Family mode connected services", () => {
 	test("Connected services says so when the front door does not answer", async ({ page }) => {
 		await mockFrontDoor(page, [], { failList: true });
 		await page.goto("/settings/mcp");
-		await expect(page.locator(".family-services-empty")).toHaveText("Couldn't load your services. Try again later.");
+		await expect(page.locator(".family-services-empty")).toHaveText("Your services didn't load. Try again later.");
 	});
 
 	const authEvent = (state, toolCallId, extra = {}) => ({
@@ -1167,5 +1184,79 @@ test.describe("Family mode location", () => {
 		await expect(page.getByText("Your browser refused.")).toBeVisible();
 		await expect(choice(page, "Off")).toHaveAttribute("aria-pressed", "true");
 		expect(calls).toEqual([]);
+	});
+});
+
+test.describe("Family mode interface language", () => {
+	test.use({ locale: "en-US" });
+
+	const sendLang = (context, baseURL, lang) =>
+		context.addCookies([{ name: "e2e_vesta_lang", value: lang, url: baseURL }]);
+	const row = (page) => page.locator("[data-profile-ui-language]");
+	const langPost = (page) => page.waitForRequest((r) => r.url().endsWith("/auth/lang") && r.method() === "POST");
+
+	test("fr from the front door beats the browser and the stored locale, from the first render", async ({
+		page,
+		context,
+		baseURL,
+	}) => {
+		await sendLang(context, baseURL, "fr");
+		await page.addInitScript(() => {
+			localStorage.setItem("moltis-locale", "en");
+			window.__sawEnglish = false;
+			new MutationObserver(() => {
+				const placeholder = document.getElementById("chatInput")?.getAttribute("placeholder");
+				const text = `${placeholder} ${document.getElementById("pageContent")?.textContent}`;
+				if (/Ask e2e-bot|Good (morning|afternoon|evening)/.test(text)) window.__sawEnglish = true;
+			}).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+		});
+		await page.goto("/chats/main");
+		await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+		await expect(page.locator(".family-welcome-title")).toHaveText(/^(Bonjour|Bonsoir)/);
+		expect(await page.evaluate(() => window.__sawEnglish)).toBe(false);
+	});
+
+	test("without the header the stored locale applies and no interface language is offered", async ({ page }) => {
+		await page.addInitScript(() => localStorage.setItem("moltis-locale", "fr"));
+		await page.goto("/settings/profile");
+		await expect(page.locator(".family-settings-title")).toHaveText("Profil");
+		await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+		await expect(row(page)).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Utiliser cette langue partout" })).toHaveCount(0);
+	});
+
+	test("choosing a language posts it to the front door and reloads", async ({ page, context, baseURL }) => {
+		await sendLang(context, baseURL, "en");
+		await page.goto("/settings/profile");
+		await expect(row(page).getByRole("button")).toHaveText(["English", "Français"]);
+		const post = langPost(page);
+		await row(page).getByRole("button", { name: "Français", exact: true }).click();
+		expect((await post).postDataJSON()).toEqual({ lang: "fr" });
+		await expect(page.locator(".family-settings-title")).toHaveText("Profil");
+
+		const everywhere = langPost(page);
+		const reloaded = page.waitForEvent("load");
+		await page.getByRole("button", { name: "Utiliser cette langue partout" }).click();
+		expect((await everywhere).postDataJSON()).toEqual({ lang: "fr", everywhere: true });
+		await reloaded;
+		await expect(page.locator(".family-settings-title")).toHaveText("Profil");
+		expect(await page.evaluate(() => localStorage.getItem("moltis-locale"))).toBeNull();
+	});
+
+	test("a refused language change shows an error", async ({ page, context, baseURL }) => {
+		await sendLang(context, baseURL, "en");
+		await page.route("**/auth/lang", (route) => route.fulfill({ status: 503 }));
+		await page.goto("/settings/profile");
+		await row(page).getByRole("button", { name: "Français", exact: true }).click();
+		await expect(page.getByText("The language did not change. Try again.", { exact: true })).toBeVisible();
+		await expect(page.locator(".family-settings-title")).toHaveText("Profile");
+	});
+
+	test("the theme button keeps the other preferences", async ({ page, context, baseURL }) => {
+		await context.addCookies([{ name: "penates_prefs", value: "lang=fr&icons=latin&extra=1", url: baseURL }]);
+		await page.goto("/settings/profile");
+		await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }).click();
+		const cookie = (await context.cookies()).find((c) => c.name === "penates_prefs");
+		expect(cookie?.value).toBe("theme=dark&lang=fr&icons=latin&extra=1");
 	});
 });

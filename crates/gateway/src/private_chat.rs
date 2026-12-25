@@ -139,6 +139,7 @@ mod tests {
         pool: sqlx::SqlitePool,
         store: Arc<SessionStore>,
         metadata: Arc<SqliteSessionMetadata>,
+        state: SessionStateStore,
         sessions: Arc<dyn SessionService>,
         gate: PrivateChatGate,
     }
@@ -164,8 +165,14 @@ mod tests {
             Arc::clone(&metadata),
             Arc::clone(&sessions),
         );
+        let state = SessionStateStore::new(pool.clone());
+        state
+            .set("session:told", "__emergency", "alarm", "{}")
+            .await
+            .unwrap();
         Setup {
             dir,
+            state,
             pool,
             store,
             metadata,
@@ -215,6 +222,10 @@ mod tests {
         assert_eq!(s.leaks(), Vec::<std::path::PathBuf>::new());
         assert_eq!(s.store.read(key).await.unwrap().len(), 1);
 
+        let told = json!({"role": "assistant", "content": "Call 15 or 112 right now. Stay on the line: they will tell you what to do. If it is not an emergency, tell me and I will answer you."});
+        moltis_chat::copy_emergency(Some(&s.state), "session:told", key, &[told]).await;
+        assert!(moltis_chat::had_emergency(None, key, &[]).await);
+
         assert!(s.sessions.fork(json!({"key": key})).await.is_err());
         assert!(s.sessions.share_create(json!({"key": key})).await.is_err());
         let rename = json!({"key": key, "label": "marker"});
@@ -228,6 +239,7 @@ mod tests {
         assert_eq!(s.leaks(), Vec::<std::path::PathBuf>::new());
 
         s.sessions.delete(json!({"key": key})).await.unwrap();
+        assert!(!moltis_chat::had_emergency(None, key, &[]).await);
         assert!(s.metadata.get(key).await.is_none());
         assert!(s.store.read(key).await.unwrap().is_empty());
         assert_eq!(s.leaks(), Vec::<std::path::PathBuf>::new());
