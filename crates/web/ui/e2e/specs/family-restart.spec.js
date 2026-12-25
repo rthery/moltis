@@ -166,6 +166,34 @@ test.describe("Family mode: the server restarts", () => {
 		expect(await stored(page)).not.toContain("vesta_unsent");
 	});
 
+	test("an answer that ends while the chat is loaded again stays", async ({ page }) => {
+		await newChat(page);
+		await say(page, "before");
+		const answer = page.locator("#messages .msg.assistant", { hasText: "sent while away" });
+		const back = restart(page, { down: 1_000 });
+		await cut(page);
+		let held = 0;
+		// As when the server has not written the answer yet.
+		await page.route(/\/api\/sessions\/.*history/, async (route) => {
+			if (held++) return route.continue();
+			await expect(answer).toBeVisible({ timeout: 30_000 });
+			const response = await route.fetch();
+			const body = await response.json();
+			body.history = body.history.filter(
+				(m) => !(m.role === "assistant" && JSON.stringify(m).includes("sent while away")),
+			);
+			await route.fulfill({ response, json: body });
+		});
+		await page.locator("#chatInput").fill("sent while away");
+		await page.locator("#chatInput").press("Enter");
+		await back;
+		await connected(page);
+		await expect.poll(() => held, { timeout: 30_000 }).toBeGreaterThan(0);
+		await page.waitForTimeout(2_000);
+		await expect(answer).toHaveCount(1);
+		await expect(users(page, "sent while away")).toHaveCount(1);
+	});
+
 	test("a message sent during the cut leaves after the tab was closed", async ({ page, context }) => {
 		await newChat(page);
 		const address = page.url();

@@ -12,7 +12,7 @@ import { prefetchChannels } from "./pages/ChannelsPage";
 import { fetchProjects } from "./projects";
 import { currentPage, currentPrefix, mount } from "./router";
 import { addSessionSendError, fetchSessions } from "./sessions";
-import { type ChatAtCut, refreshOpenChat } from "./sessions/session-switch";
+import { type ChatAtCut, chatNow, refreshOpenChat } from "./sessions/session-switch";
 import * as S from "./state";
 import { sessionStore } from "./stores/session-store";
 import type { ConnectOptions } from "./ws-connect";
@@ -176,7 +176,7 @@ const connectOpts: ConnectOptions = {
 		const activeS = sessionStore.activeSession.value;
 		if (familyMode()) {
 			if (wasConnected && activeS) {
-				cutChat = { key: activeS.key, answering: activeS.replying.value, private: activeS.private };
+				cutChat = chatNow(activeS.key, activeS.replying.value, activeS.private);
 			}
 			setComposerStopButton(false);
 			showReconnecting();
