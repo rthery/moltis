@@ -1,7 +1,7 @@
 // ── Vesta: photos made small enough for one request (PEN-732) ──
 
-/** The gateway drops a larger request without an answer (crates/protocol, MAX_PAYLOAD_BYTES). */
-const MAX_REQUEST_BYTES = 524_288;
+/** The gateway drops a larger request without an answer. It says how much it takes when it connects. */
+let maxRequestBytes = 524_288;
 /** The fields around the text and the photos. */
 const FIELDS_BYTES = 4_096;
 /** Longest side in pixels and JPEG quality, best first. */
@@ -14,12 +14,27 @@ const STEPS = [
 	[512, 0.6],
 ] as const;
 
+export function setMaxRequestBytes(bytes: number | undefined): void {
+	if (bytes && bytes > FIELDS_BYTES) maxRequestBytes = bytes;
+}
+
+/** What the models take. Safari reads HEIC and turns it into a JPEG here, the others cannot. */
+const SENT_AS_IS = /^image\/(jpeg|png|webp|gif)$/;
+
+/** A photo that this browser cannot open, nor the model. */
+export async function isUnreadablePhoto(file: File): Promise<boolean> {
+	if (SENT_AS_IS.test(file.type) || !(file.type.startsWith("image/") || /\.hei[cf]$/i.test(file.name))) return false;
+	const bitmap = await createImageBitmap(file).catch(() => null);
+	bitmap?.close();
+	return !bitmap;
+}
+
 export function requestBytes(params: unknown): number {
 	return new TextEncoder().encode(JSON.stringify(params)).length;
 }
 
 export function fitsRequest(params: unknown): boolean {
-	return requestBytes(params) + FIELDS_BYTES <= MAX_REQUEST_BYTES;
+	return requestBytes(params) + FIELDS_BYTES <= maxRequestBytes;
 }
 
 interface Photo {
@@ -56,12 +71,13 @@ export async function fitPhotos<T extends Photo>(
 	photos: readonly T[],
 	text: string,
 ): Promise<{ fitted: T[]; asFiles: T[] }> {
-	let left = MAX_REQUEST_BYTES - FIELDS_BYTES - requestBytes(text) - 64 * photos.length;
+	let left = maxRequestBytes - FIELDS_BYTES - requestBytes(text) - 64 * photos.length;
 	const urls = new Map<T, string>();
 	const bySize = [...photos].sort((a, b) => a.dataUrl.length - b.dataUrl.length);
 	for (const [index, photo] of bySize.entries()) {
 		const budget = left / (bySize.length - index);
-		const url = photo.dataUrl.length <= budget ? photo.dataUrl : await shrink(photo.file, budget);
+		const asIs = SENT_AS_IS.test(photo.file.type) && photo.dataUrl.length <= budget;
+		const url = asIs ? photo.dataUrl : await shrink(photo.file, budget);
 		if (!url) continue;
 		urls.set(photo, url);
 		left -= url.length;

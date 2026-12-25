@@ -990,7 +990,12 @@ test.describe("Family mode: more than one request can hold", () => {
 		return before;
 	}
 
-	const request = () => JSON.parse(frames.find((frame) => frame.includes('"chat.send"'))).params;
+	// Playwright may tell of a large frame after the server has answered it.
+	const request = async () => {
+		const sent = () => frames.find((frame) => frame.includes('"chat.send"'));
+		await expect.poll(() => Boolean(sent())).toBe(true);
+		return JSON.parse(sent()).params;
+	};
 
 	test("large photos are made smaller", async ({ page }) => {
 		const files = [
@@ -1003,7 +1008,7 @@ test.describe("Family mode: more than one request can hold", () => {
 		const before = await send(page, "what is on these", files);
 		await expect.poll(() => model.times("what is on these"), { timeout: 30_000 }).toBe(1);
 		expect(opened).toBe(before);
-		const images = request().content.filter((part) => part.type === "image_url");
+		const images = (await request()).content.filter((part) => part.type === "image_url");
 		expect(images).toHaveLength(3);
 		expect(images[2].image_url.url).toContain(files[2].buffer.toString("base64"));
 		const sizes = await page.evaluate(
@@ -1026,17 +1031,16 @@ test.describe("Family mode: more than one request can hold", () => {
 		await expect(users(page, "what is on these").locator("img")).toHaveCount(3);
 	});
 
-	test("one the browser cannot read is sent as a file", async ({ page }) => {
-		const file = { name: "raw.heic", mimeType: "image/heic", buffer: Buffer.alloc(700_000, 7) };
-		const before = await send(page, "what is on this", [file]);
-		await expect.poll(() => model.times("what is on this"), { timeout: 30_000 }).toBe(1);
-		expect(opened).toBe(before);
-		await expect(users(page, "what is on this")).toContainText("raw.heic");
-		expect(request()._document_files).toHaveLength(1);
+	test("one the browser cannot open is refused with a reason", async ({ page }) => {
+		const file = { name: "raw.heic", mimeType: "image/heic", buffer: Buffer.alloc(70_000, 7) };
+		await page.locator("#attachInput").setInputFiles([file, NOTE]);
+		await expect(page.getByText("I can't open raw.heic. Save it as a JPEG")).toBeVisible();
+		await expect(page.locator(".media-preview-item")).toHaveCount(1);
+		await expect(page.locator(".media-preview-item")).toContainText("note.txt");
 	});
 
 	test("a text that is too long comes back to the box", async ({ page }) => {
-		const before = await send(page, `too long ${"é".repeat(300_000)}`);
+		const before = await send(page, `too long ${"é".repeat(2_200_000)}`);
 		await expect(page.locator("[data-chat-send-error]")).toContainText("too long");
 		await expect(page.locator("#chatInput")).toHaveValue(/^too long é/);
 		expect(opened).toBe(before);

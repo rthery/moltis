@@ -246,6 +246,11 @@ impl LiveChatService {
                     .await;
                 p
             },
+            TurnAdmission::Full => {
+                return Err(
+                    "too many messages are waiting: send this one after the next answer".into(),
+                );
+            },
             TurnAdmission::Queued(position) => {
                 let queue_mode = message_queue_mode;
                 info!(

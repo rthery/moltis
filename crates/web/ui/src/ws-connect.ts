@@ -42,6 +42,7 @@ interface HelloPayload {
 	};
 	/** `vestaUser`: whose Vesta answers, behind the front door. */
 	extensions?: { vestaUser?: string };
+	policy?: { maxPayload?: number };
 	[key: string]: unknown;
 }
 

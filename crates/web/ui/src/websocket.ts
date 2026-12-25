@@ -4,6 +4,7 @@ import { chatAddMsg, setComposerStopButton } from "./chat-ui";
 import { eventListeners } from "./events";
 import { PAGE_USER } from "./family-drafts";
 import { resendUnsent } from "./family-outbox";
+import { setMaxRequestBytes } from "./family-photos-fit";
 import { sessionResumed, showReconnecting } from "./family-session";
 import { familyMode } from "./gon";
 import { sendRpc } from "./helpers";
@@ -97,6 +98,7 @@ function dispatchFrame(frame: WsFrame): void {
 const connectOpts: ConnectOptions = {
 	onFrame: dispatchFrame as ConnectOptions["onFrame"],
 	refused: (hello) => {
+		setMaxRequestBytes(hello.policy?.maxPayload);
 		const user = hello.extensions?.vestaUser;
 		if (!(familyMode() && user) || user === PAGE_USER) return false;
 		// Someone else signed in on this device: nothing of this page goes to their Vesta.

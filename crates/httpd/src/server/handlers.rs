@@ -138,6 +138,13 @@ pub(super) async fn ws_upgrade_handler(
     let header_identity =
         websocket_header_authenticate(&headers, state.gateway.credential_store.as_ref(), is_local)
             .await;
+    // A little over the limit is still answered; far over it, nothing is buffered.
+    let ws = if moltis_auth::front_door::enabled() {
+        let most = 2 * moltis_protocol::MAX_MEMBER_PAYLOAD_BYTES;
+        ws.max_message_size(most).max_frame_size(most)
+    } else {
+        ws
+    };
     ws.on_upgrade(move |socket| {
         handle_connection(
             socket,

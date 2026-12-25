@@ -198,7 +198,14 @@ function resetSwitchViewState(): void {
 
 function ensureSessionInClientStore(key: string, entry: SessionMeta, projectId?: string): unknown {
 	const existing = sessionStore.getByKey(key);
-	if (existing) return existing;
+	if (existing) {
+		// A private chat that ended is a new one on the server, its versions start again.
+		if (entry.key && existing.private && !entry.private) {
+			existing.version = 0;
+			existing.update(entry);
+		}
+		return existing;
+	}
 
 	const created: SessionMeta = { ...entry, key };
 	if (projectId && !created.projectId) created.projectId = projectId;

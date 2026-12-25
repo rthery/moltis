@@ -2,10 +2,12 @@
 // Handles drag-and-drop file upload, clipboard paste, and
 // attachment preview strip above the chat input area.
 
+import { isUnreadablePhoto } from "./family-photos-fit";
 import { familyMode } from "./gon";
 import { documentIcon, formatDocSize } from "./helpers";
 import { t } from "./i18n";
 import * as S from "./state";
+import { showToast } from "./ui";
 
 export interface UploadedDocumentFile {
 	display_name: string;
@@ -204,6 +206,10 @@ async function handleFiles(files: FileList | File[]): Promise<void> {
 	// The input empties its own list while the first one is read.
 	for (const file of [...files]) {
 		if (file.size > MAX_FILE_SIZE) continue;
+		if (familyMode() && (await isUnreadablePhoto(file))) {
+			showToast(t("chat:family.session.photoFormat", { name: file.name }));
+			continue;
+		}
 		try {
 			const dataUrl = isImageFile(file) ? await readFileAsDataUrl(file) : undefined;
 			addAttachment(file, dataUrl);

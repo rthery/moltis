@@ -144,6 +144,18 @@ test.describe("Family mode private chat", () => {
 	test("a restart ends it, and its unsent words go nowhere", async ({ page }) => {
 		test.setTimeout(120_000);
 		model = await startModel();
+		// The page hears nothing of the chat being made anew, and gets the list after it.
+		let deaf = false;
+		await page.routeWebSocket(/\/ws/, (ws) => {
+			const server = ws.connectToServer();
+			server.onMessage((message) => {
+				if (!(deaf && String(message).includes('"event":"session"'))) ws.send(message);
+			});
+		});
+		await page.route(/\/api\/sessions(\?.*)?$/, async (route) => {
+			if (deaf) await new Promise((resolve) => setTimeout(resolve, 1500));
+			await route.continue();
+		});
 		await page.goto("/chats/main");
 		await waitForChatRendered(page);
 		await createSession(page);
@@ -154,6 +166,7 @@ test.describe("Family mode private chat", () => {
 		await expect(banner).toContainText("Private chat", { timeout: 30_000 });
 		await expect(page.locator("#sendBtn")).toHaveAttribute("data-mode", "send");
 
+		deaf = true;
 		const back = page.request.get("/__e2e__/restart?signal=SIGTERM&down=1000", { timeout: 60_000 });
 		await expect.poll(() => page.evaluate(() => window.__moltis_state.connected)).toBe(false);
 		const input = page.locator("#chatInput");

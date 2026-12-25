@@ -3,7 +3,7 @@ use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 use {
     axum::extract::ws::{Message, WebSocket},
     futures::{SinkExt, stream::StreamExt},
-    tokio::sync::mpsc,
+    tokio::sync::{Semaphore, SemaphorePermit, mpsc},
     tracing::{debug, info, warn},
 };
 
@@ -11,8 +11,9 @@ use {
     moltis_gateway::auth::{AuthIdentity, AuthMethod},
     moltis_protocol::{
         ConnectParams, ConnectParamsV4, ErrorShape, EventFrame, Features, GatewayFrame,
-        HANDSHAKE_TIMEOUT_MS, HelloAuth, HelloOk, KNOWN_EVENTS, MAX_PAYLOAD_BYTES,
-        PROTOCOL_VERSION, Policy, ResponseFrame, ServerInfo, error_codes, roles, scopes,
+        HANDSHAKE_TIMEOUT_MS, HelloAuth, HelloOk, KNOWN_EVENTS, MAX_MEMBER_PAYLOAD_BYTES,
+        MAX_PAYLOAD_BYTES, PROTOCOL_VERSION, Policy, ResponseFrame, ServerInfo, error_codes, roles,
+        scopes,
     },
 };
 
@@ -56,6 +57,27 @@ fn resolve_connection_role(
         ));
     }
     Ok(requested.unwrap_or(roles::OPERATOR).to_string())
+}
+
+/// What the large requests being handled may weigh together, in KB.
+const LARGE_REQUESTS_KB: usize = 16 * 1024;
+static LARGE_REQUESTS: Semaphore = Semaphore::const_new(LARGE_REQUESTS_KB);
+
+/// `Err` when too much is being handled already. Small requests are not counted.
+fn reserve(budget: &Semaphore, bytes: usize) -> Result<Option<SemaphorePermit<'_>>, ErrorShape> {
+    if bytes <= MAX_PAYLOAD_BYTES {
+        return Ok(None);
+    }
+    u32::try_from(bytes.div_ceil(1024))
+        .ok()
+        .and_then(|kb| budget.try_acquire_many(kb).ok())
+        .map(Some)
+        .ok_or_else(|| {
+            ErrorShape::new(
+                error_codes::RATE_LIMITED,
+                "too much is being sent at once: try again in a moment",
+            )
+        })
 }
 
 fn validate_node_identity(
@@ -879,6 +901,12 @@ pub async fn handle_connection(
         }
     };
 
+    let max_payload = if front_door {
+        MAX_MEMBER_PAYLOAD_BYTES
+    } else {
+        MAX_PAYLOAD_BYTES
+    };
+
     // Build HelloOk with auth info.
     let hello_auth = HelloAuth {
         device_token: String::new(),
@@ -908,7 +936,10 @@ pub async fn handle_connection(
         snapshot: serde_json::json!({}),
         canvas_host_url: None,
         auth: Some(hello_auth),
-        policy: Policy::default(),
+        policy: Policy {
+            max_payload,
+            ..Policy::default()
+        },
         // Whose Vesta this is: a page opened by someone else reloads.
         extensions: moltis_auth::front_door::get()
             .map(|front_door| ("vestaUser".to_owned(), front_door.owner().into()))
@@ -1091,11 +1122,11 @@ pub async fn handle_connection(
         };
 
         // Enforce payload size limit.
-        if text.len() > MAX_PAYLOAD_BYTES {
+        if text.len() > max_payload {
             warn!(conn_id = %conn_id, size = text.len(), "ws: payload too large");
             let err = EventFrame::new(
                 "error",
-                serde_json::json!({ "code": error_codes::PAYLOAD_TOO_LARGE, "message": "payload too large", "maxBytes": MAX_PAYLOAD_BYTES }),
+                serde_json::json!({ "code": error_codes::PAYLOAD_TOO_LARGE, "message": "payload too large", "maxBytes": max_payload }),
                 state.next_seq(),
             );
             #[allow(clippy::unwrap_used)] // serializing known-valid struct
@@ -1134,6 +1165,17 @@ pub async fn handle_connection(
                         "ws: received request frame"
                     );
                 }
+                let reserved = match reserve(&LARGE_REQUESTS, text.len()) {
+                    Ok(reserved) => reserved,
+                    Err(error) => {
+                        warn!(conn_id = %conn_id, size = text.len(), "ws: too many large requests");
+                        #[allow(clippy::unwrap_used)] // serializing known-valid struct
+                        let refused =
+                            serde_json::to_string(&ResponseFrame::err(&req.id, error)).unwrap();
+                        let _ = client_tx.try_send(refused);
+                        continue;
+                    },
+                };
                 let ctx = MethodContext {
                     request_id: req.id.clone(),
                     method: req.method.clone(),
@@ -1155,6 +1197,7 @@ pub async fn handle_connection(
                 let rpc_state = Arc::clone(&state);
                 tokio::spawn(async move {
                     let response = rpc_methods.dispatch(ctx).await;
+                    drop(reserved);
                     if rpc_state.ws_request_logs {
                         info!(
                             conn_id = %rpc_conn_id,
@@ -1466,5 +1509,19 @@ mod tests {
             .unwrap();
 
         assert_eq!(signature, "signed-nonce");
+    }
+
+    #[test]
+    fn large_requests_share_one_budget() {
+        let budget = Semaphore::const_new(LARGE_REQUESTS_KB);
+        let large = MAX_MEMBER_PAYLOAD_BYTES;
+        let held: Vec<_> = (0..4).map(|_| reserve(&budget, large).unwrap()).collect();
+        assert_eq!(
+            reserve(&budget, large).unwrap_err().code,
+            error_codes::RATE_LIMITED
+        );
+        assert!(reserve(&budget, MAX_PAYLOAD_BYTES).unwrap().is_none());
+        drop(held);
+        assert!(reserve(&budget, large).unwrap().is_some());
     }
 }

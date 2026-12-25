@@ -225,6 +225,7 @@ export default {
 			lostFile: "附加的文件未保留，请重新添加。",
 			lostFiles: "附加的 {{count}} 个文件未保留，请重新添加。",
 			tooLong: "消息太长，无法发送。请缩短，或将文字作为文件附加。",
+			photoFormat: "无法打开 {{name}}。请将照片存为 JPEG 后重新添加。",
 			filesWait: "连接恢复后才能发送文件。您的消息已保留。",
 			commandsWait: "连接恢复后才能运行命令。您的命令已保留。",
 			cut: "{{name}} 在回答前重启了。请再问一次。",

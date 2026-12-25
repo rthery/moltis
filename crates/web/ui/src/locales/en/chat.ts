@@ -227,6 +227,7 @@ export default {
 			lostFile: "A file was attached and is not kept. Add it again.",
 			lostFiles: "{{count}} files were attached and are not kept. Add them again.",
 			tooLong: "This message is too long to send. Make it shorter, or attach the text as a file.",
+			photoFormat: "I can't open {{name}}. Save it as a JPEG and add it again.",
 			filesWait: "Files can be sent once the connection is back. Your message is kept.",
 			commandsWait: "Commands can be run once the connection is back. Yours is kept.",
 			cut: "{{name}} restarted before answering. Ask again to get the answer.",

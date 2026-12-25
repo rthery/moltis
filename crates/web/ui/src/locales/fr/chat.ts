@@ -228,6 +228,7 @@ export default {
 			lostFile: "Un fichier était joint et n'est pas conservé. Ajoute-le à nouveau.",
 			lostFiles: "{{count}} fichiers étaient joints et ne sont pas conservés. Ajoute-les à nouveau.",
 			tooLong: "Ce message est trop long. Raccourcis-le, ou joins le texte dans un fichier.",
+			photoFormat: "Je ne peux pas ouvrir {{name}}. Enregistre la photo en JPEG et ajoute-la à nouveau.",
 			filesWait: "Les fichiers partiront une fois la connexion revenue. Ton message est conservé.",
 			commandsWait: "Les commandes partiront une fois la connexion revenue. La tienne est conservée.",
 			cut: "{{name}} a redémarré avant de répondre. Repose la question pour avoir la réponse.",
