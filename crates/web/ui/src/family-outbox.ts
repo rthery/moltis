@@ -130,7 +130,8 @@ async function attempt(id: string, message: OutgoingParams): Promise<RpcResponse
 			const res = await sendRpc<SentPayload>("chat.send", message, timeoutMs);
 			if (res.error?.code === "DISCONNECTED") return null;
 			if (res.error?.code === "TIMEOUT") {
-				if (left > 1) continue;
+				// Behind what has not left yet, the same again would only wait longer.
+				if (left > 1 && !S.ws?.bufferedAmount) continue;
 				// Perhaps received: only the same id, on a connection that answers, can tell.
 				dropConnection();
 				return null;

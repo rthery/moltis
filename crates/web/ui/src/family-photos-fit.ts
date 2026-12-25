@@ -4,6 +4,9 @@
 let maxRequestBytes = 524_288;
 /** The fields around the text and the photos. */
 const FIELDS_BYTES = 4_096;
+/** What the photos of a message aim for: enough to read a letter, and quick to send from a phone. */
+const MESSAGE_BYTES = 2_097_152;
+const PHOTO_BYTES = 1_048_576;
 /** Longest side in pixels and JPEG quality, best first. */
 const STEPS = [
 	[2048, 0.85],
@@ -71,11 +74,12 @@ export async function fitPhotos<T extends Photo>(
 	photos: readonly T[],
 	text: string,
 ): Promise<{ fitted: T[]; asFiles: T[] }> {
-	let left = maxRequestBytes - FIELDS_BYTES - requestBytes(text) - 64 * photos.length;
+	const room = maxRequestBytes - FIELDS_BYTES - requestBytes(text) - 64 * photos.length;
+	let left = Math.min(room, MESSAGE_BYTES);
 	const urls = new Map<T, string>();
 	const bySize = [...photos].sort((a, b) => a.dataUrl.length - b.dataUrl.length);
 	for (const [index, photo] of bySize.entries()) {
-		const budget = left / (bySize.length - index);
+		const budget = Math.min(PHOTO_BYTES, left / (bySize.length - index));
 		const asIs = SENT_AS_IS.test(photo.file.type) && photo.dataUrl.length <= budget;
 		const url = asIs ? photo.dataUrl : await shrink(photo.file, budget);
 		if (!url) continue;

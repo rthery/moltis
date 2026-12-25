@@ -498,11 +498,30 @@ function appendHtmlContent(el: HTMLElement, htmlContent: string): void {
 	el.appendChild(textDiv);
 }
 
+const shownPhotos = new Map<string, HTMLImageElement>();
+
+/** Draws the chat again with `draw`, which takes the photos on screen instead of loading them again. */
+export function keepingPhotos(draw: () => void): void {
+	for (const photo of S.chatMsgBox?.querySelectorAll<HTMLImageElement>(".msg-image-thumb") || []) {
+		if (photo.loading === "lazy" && photo.naturalWidth) shownPhotos.set(photo.getAttribute("src") || "", photo);
+	}
+	try {
+		draw();
+	} finally {
+		shownPhotos.clear();
+	}
+}
+
 export function appendImageAttachments(el: HTMLElement, images: ImageAttachment[]): void {
 	if (images.length === 0) return;
 	const thumbRow = document.createElement("div");
 	thumbRow.className = "msg-image-row";
 	for (const img of images) {
+		const shown = shownPhotos.get(img.dataUrl);
+		if (shown) {
+			thumbRow.appendChild(shown);
+			continue;
+		}
 		const thumb = document.createElement("img");
 		thumb.className = "msg-image-thumb";
 		if (!img.dataUrl.startsWith("data:")) {

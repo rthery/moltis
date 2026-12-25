@@ -22,12 +22,14 @@ pub(super) fn link(session_key: &str, history: &mut [Value]) {
         let Some(index) = super::history_index(message) else {
             continue;
         };
+        // Tells apart two messages that had the same index, before and after a chat is shortened.
+        let at = message.get("created_at").and_then(Value::as_u64).unwrap_or(0);
         let parts = message.get_mut("content").and_then(Value::as_array_mut);
         for (n, part) in parts.into_iter().flatten().enumerate() {
             if let Some(Value::String(url)) = part.pointer_mut("/image_url/url")
                 && kind(url).is_some()
             {
-                *url = format!("/api/sessions/{key}/photos/{index}/{n}");
+                *url = format!("/api/sessions/{key}/photos/{index}/{n}?at={at}");
             }
         }
     }
@@ -61,7 +63,7 @@ mod tests {
         let photo = |url: &str| json!({ "type": "image_url", "image_url": { "url": url } });
         let stored = vec![
             json!({ "role": "assistant", "content": "" }),
-            json!({ "role": "user", "content": [
+            json!({ "role": "user", "created_at": 5, "content": [
                 { "type": "text", "text": "look" },
                 photo("data:image/png;base64,AQID"),
                 photo("data:image/svg+xml;base64,AQID"),
@@ -73,7 +75,7 @@ mod tests {
             shown[0]
                 .pointer("/content/1/image_url/url")
                 .and_then(Value::as_str),
-            Some("/api/sessions/session%3Aa/photos/1/1")
+            Some("/api/sessions/session%3Aa/photos/1/1?at=5")
         );
         assert_eq!(
             shown[0].pointer("/content/2"),

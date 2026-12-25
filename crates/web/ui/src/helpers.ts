@@ -320,13 +320,31 @@ export function newId(): string {
 			);
 }
 
+/** A connection that takes nothing for this long is taken for dead. */
+const STALLED_MS = 30_000;
+/** A request this large may still be on its way once it has left the browser. */
+const UPLOAD_BYTES = 262_144;
+/** Bytes given to each connection so far. */
+const given = new WeakMap<WebSocket, number>();
+const uploads = new Set<string>();
+
+/** Sends, and returns how far the connection must get to have sent it. */
+function give(ws: WebSocket, frame: string): number {
+	const before = ws.bufferedAmount;
+	ws.send(frame);
+	const end = (given.get(ws) || 0) + Math.max(0, ws.bufferedAmount - before);
+	given.set(ws, end);
+	return end;
+}
+
 export function sendRpc<T = unknown>(
 	method: string,
 	params: unknown,
 	timeout?: number | { timeoutMs?: number },
 ): Promise<RpcResponse<T>> {
 	return new Promise((resolve) => {
-		if (!S.ws || S.ws.readyState !== WebSocket.OPEN) {
+		const { ws } = S;
+		if (!ws || ws.readyState !== WebSocket.OPEN) {
 			resolve({
 				ok: false,
 				error: {
@@ -342,9 +360,33 @@ export function sendRpc<T = unknown>(
 		const id = nextId();
 		const requestedTimeoutMs = typeof timeout === "number" ? timeout : timeout?.timeoutMs;
 		const requestTimeoutMs = rpcTimeoutMs(requestedTimeoutMs);
-		const timer = setTimeout(() => {
+		const before = [...uploads];
+		const sent = () => (given.get(ws) || 0) - ws.bufferedAmount;
+		let end = 0;
+		let seen = 0;
+		let left = false;
+		// The time to answer counts from when the request, and any upload before it, is out.
+		const isOnItsWay = (): boolean => {
+			if (before.some((upload) => S.pending[upload])) return true;
+			const now = sent();
+			if (now >= end) {
+				const justLeft = !left;
+				left = true;
+				return justLeft;
+			}
+			const moved = now > seen;
+			seen = now;
+			return moved;
+		};
+		const wait = () => (left ? requestTimeoutMs : Math.min(requestTimeoutMs, STALLED_MS));
+		const expire = (): void => {
 			if (S.pending[id]) {
+				if (isOnItsWay()) {
+					timer = setTimeout(expire, wait());
+					return;
+				}
 				delete S.pending[id];
+				uploads.delete(id);
 				const message = `${localizedRpcErrorMessage({ code: "TIMEOUT", message: "RPC request timed out" })} (${method})`;
 				console.warn("RPC request timed out", { method, timeoutMs: requestTimeoutMs });
 				resolve({
@@ -355,12 +397,19 @@ export function sendRpc<T = unknown>(
 					},
 				} as unknown as RpcResponse<T>);
 			}
-		}, requestTimeoutMs);
+		};
+		let timer: ReturnType<typeof setTimeout>;
 		S.pending[id] = ((res: RpcResponse) => {
 			clearTimeout(timer);
+			uploads.delete(id);
 			resolve(res as RpcResponse<T>);
 		}) as (value: RpcResponse) => void;
-		S.ws.send(JSON.stringify({ type: "req", id: id, method: method, params: params }));
+		const frame = JSON.stringify({ type: "req", id: id, method: method, params: params });
+		if (frame.length > UPLOAD_BYTES) uploads.add(id);
+		end = give(ws, frame);
+		seen = sent();
+		left = seen >= end;
+		timer = setTimeout(expire, wait());
 	});
 }
 

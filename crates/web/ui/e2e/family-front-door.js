@@ -4,6 +4,7 @@ const { spawn } = require("node:child_process");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
+const { Transform } = require("node:stream");
 
 const listenPort = Number(process.env.MOLTIS_E2E_FAMILY_PORT);
 const identity = {
@@ -13,6 +14,28 @@ const identity = {
 let gatewayPort = 0;
 let gateway = null;
 let restarting = false;
+
+/** For family-restart.spec.js: a phone's connection, in bytes per second each way. 0 is no limit. */
+let speed = 0;
+const freeAt = { up: 0, down: 0 };
+
+/** Everything going the same way shares the connection. */
+function slowed(way) {
+	return new Transform({
+		highWaterMark: 16_384,
+		transform(chunk, _encoding, done) {
+			if (!speed) return done(null, chunk);
+			freeAt[way] = Math.max(freeAt[way], Date.now()) + (chunk.length / speed) * 1000;
+			setTimeout(done, freeAt[way] - Date.now(), null, chunk);
+		},
+	});
+}
+
+function setSpeed(req, res) {
+	speed = Number(new URL(req.url, "http://localhost").searchParams.get("bytes"));
+	freeAt.up = freeAt.down = 0;
+	res.writeHead(204).end();
+}
 
 // The member's language is kept in a test cookie; without it no header is sent, like an older front door.
 function headersFor(req) {
@@ -37,6 +60,7 @@ function setLang(req, res) {
 // Host is forwarded untouched so the gateway's same-origin check still applies.
 function forwardRequest(req, res) {
 	if (req.url.startsWith("/__e2e__/restart")) return restart(req, res);
+	if (req.url.startsWith("/__e2e__/speed")) return setSpeed(req, res);
 	if (req.method === "POST" && req.url === "/auth/lang") return setLang(req, res);
 	const upstream = http.request(
 		{
@@ -49,7 +73,7 @@ function forwardRequest(req, res) {
 		(reply) => {
 			res.writeHead(reply.statusCode, reply.rawHeaders);
 			reply.on("error", () => res.destroy());
-			reply.pipe(res);
+			reply.pipe(slowed("down")).pipe(res);
 		},
 	);
 	upstream.on("error", () => {
@@ -68,7 +92,8 @@ function forwardUpgrade(req, socket, head) {
 		}
 		upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
 		upstream.write(head);
-		upstream.pipe(socket).pipe(upstream);
+		upstream.pipe(slowed("down")).pipe(socket);
+		socket.pipe(slowed("up")).pipe(upstream);
 	});
 	upstream.on("error", () => socket.destroy());
 	socket.on("error", () => upstream.destroy());

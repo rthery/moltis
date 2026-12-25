@@ -968,7 +968,8 @@ test.describe("Family mode: more than one request can hold", () => {
 		await newChat(page);
 	});
 
-	test.afterEach(async () => {
+	test.afterEach(async ({ page }) => {
+		await page.request.get("/__e2e__/speed?bytes=0");
 		await model?.stop();
 		model = null;
 	});
@@ -1000,8 +1001,8 @@ test.describe("Family mode: more than one request can hold", () => {
 	}
 
 	// Playwright may tell of a large frame after the server has answered it.
-	const request = async () => {
-		const sent = () => frames.find((frame) => frame.includes('"chat.send"'));
+	const request = async (text = "") => {
+		const sent = () => frames.find((frame) => frame.includes('"chat.send"') && frame.includes(text));
 		await expect.poll(() => Boolean(sent())).toBe(true);
 		return JSON.parse(sent()).params;
 	};
@@ -1043,6 +1044,59 @@ test.describe("Family mode: more than one request can hold", () => {
 		await expect(shown).toHaveCount(3);
 		const widths = () => shown.evaluateAll((all) => all.map((img) => img.naturalWidth));
 		await expect.poll(async () => (await widths()).every((width) => width >= 40)).toBe(true);
+	});
+
+	test("a slow connection carries five photos, another chat and a reconnection", async ({ page }) => {
+		test.setTimeout(150_000);
+		const files = [];
+		for (let i = 0; i < 5; i++) files.push(await photo(page, `${i}.jpg`, 2000, 1500));
+		let loads = 0;
+		page.on("request", (sent) => {
+			if (sent.url().includes("/photos/")) loads++;
+		});
+		const late = [];
+		page.on("console", (line) => {
+			if (line.text().includes("timed out")) late.push(line.text());
+		});
+		await say(page, "short one");
+		const first = await page.evaluate(() => window.__moltis_state.activeSessionKey);
+		const before = opened;
+		await page.request.get("/__e2e__/speed?bytes=125000");
+		await send(page, "five on a phone", files);
+		await expect(users(page, "five on a phone")).toHaveCount(1);
+		await createSession(page);
+		await page.locator("#chatInput").fill("typed meanwhile");
+		await expect.poll(() => model.times("five on a phone"), { timeout: 60_000 }).toBe(1);
+		expect(opened).toBe(before);
+		expect(late).toEqual([]);
+		const { content } = await request("five on a phone");
+		const images = content.filter((part) => part.type === "image_url");
+		expect(images).toHaveLength(5);
+		expect(images.reduce((sum, part) => sum + part.image_url.url.length, 0)).toBeLessThan(2_100_000);
+
+		const shown = users(page, "five on a phone").locator("img");
+		const loaded = () => shown.evaluateAll((all) => all.every((img) => img.complete && img.naturalWidth > 0));
+		const reconnect = async () => {
+			await expect(shown).toHaveCount(5);
+			await expect.poll(loaded, { timeout: 60_000 }).toBe(true);
+			loads = 0;
+			const history = page.waitForResponse((response) => response.url().includes("/history?"));
+			await page.evaluate(() => window.__moltis_state.ws.close());
+			await cut(page);
+			await connected(page);
+			expect((await (await history).body()).length).toBeLessThan(20_000);
+		};
+		await page.evaluate((chat) => window.__moltis_modules.sessions.switchSession(chat), first);
+		await reconnect();
+		await expect.poll(loaded).toBe(true);
+		expect(loads).toBe(0);
+		await page.reload();
+		await waitForChatRendered(page);
+		await reconnect();
+		await say(page, "and now");
+		await expect.poll(loaded).toBe(true);
+		expect(loads).toBe(0);
+		expect(model.times("five on a phone")).toBe(1);
 	});
 
 	test("a model without vision answers, and the photo stays for the others", async ({ page }) => {

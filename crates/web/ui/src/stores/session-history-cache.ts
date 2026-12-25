@@ -163,8 +163,17 @@ export function getSessionHistory(key: string): HistoryMessage[] | null {
 	return history;
 }
 
+/** The photos sent from this page stay as they are here: the server gives addresses to load them from. */
+function withOwnPhotos(message: HistoryMessage, before: HistoryMessage[]): HistoryMessage {
+	const { content, role, run_id } = message;
+	if (role !== "user" || !run_id || !Array.isArray(content)) return message;
+	const own = before.find((msg) => msg.role === "user" && msg.run_id === run_id)?.content;
+	return Array.isArray(own) && own.length === content.length ? { ...message, content: own } : message;
+}
+
 export function replaceSessionHistory(key: string, history: unknown[]): HistoryMessage[] {
-	const next = Array.isArray(history) ? history.map((msg) => normalizeMessage(msg)) : [];
+	const before = historyByKey.get(key) || [];
+	const next = Array.isArray(history) ? history.map((msg) => withOwnPhotos(normalizeMessage(msg), before)) : [];
 	historyByKey.set(key, next);
 	evicted.delete(key);
 	bumpRevision(key);

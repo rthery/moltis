@@ -3,6 +3,7 @@
 import {
 	chatAddMsg,
 	isChatAtBottom,
+	keepingPhotos,
 	removeThinking,
 	setComposerStopButton,
 	updateCommandInputUI,
@@ -331,7 +332,7 @@ function renderInPlace(
 	document.getElementById("queuedMessages")?.classList.add("hidden");
 	S.setStreamEl(null);
 	S.setStreamText("");
-	renderHistory(key, history, null, thinkingText, total, !follow);
+	keepingPhotos(() => renderHistory(key, history, null, thinkingText, total, !follow));
 	const name = gon.get("identity")?.name || "Vesta";
 	const last = history[history.length - 1];
 	const answered = last?.role === "assistant" && Boolean(last.content);
