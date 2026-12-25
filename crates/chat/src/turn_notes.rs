@@ -1,9 +1,10 @@
 //! The notes a message is sent with: recalled memories, how to answer a spoken turn, and the
-//! dates it names. They are stored with the message, so that it is sent again word for word.
+//! dates it names. The last two are stored with the message, so that it is sent again word for
+//! word. Memories are not: one that is forgotten must not come back.
 
-use std::sync::Arc;
 #[cfg(feature = "metrics")]
 use std::time::Instant;
+use std::{sync::Arc, time::Duration};
 
 use {
     moltis_agents::{UserContent, prompt::PromptRuntimeContext},
@@ -23,7 +24,30 @@ use crate::{
     types::{PromptPersona, ReplyMedium, today_in},
 };
 
-/// The notes of a new message, `None` when it needs none.
+/// Longest a search of the memories may hold a message up.
+const SEARCH_TIME: Duration = Duration::from_secs(2);
+
+/// The notes of a new message.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TurnNotes {
+    /// For this turn only.
+    recalled: Option<String>,
+    /// Stored with the message.
+    pub(crate) stored: Option<String>,
+}
+
+impl TurnNotes {
+    /// All of them, for the turn of the message.
+    pub(crate) fn sent(&self) -> Option<String> {
+        join_notes(&[self.recalled.as_deref(), self.stored.as_deref()])
+    }
+}
+
+/// `search`, or `None` past `limit`.
+async fn within<T>(limit: Duration, search: impl Future<Output = T>) -> Option<T> {
+    tokio::time::timeout(limit, search).await.ok()
+}
+
 pub(crate) async fn turn_notes(
     state: &Arc<dyn ChatRuntime>,
     persona: &PromptPersona,
@@ -34,7 +58,7 @@ pub(crate) async fn turn_notes(
     context: &PromptRuntimeContext,
     private_context: bool,
     is_emergency: bool,
-) -> Option<String> {
+) -> TurnNotes {
     let recalled = if private_context && !is_emergency && persona.config.memory.enable_prefetch {
         recalled_memories(state, persona, user_content, session_key).await
     } else {
@@ -43,11 +67,10 @@ pub(crate) async fn turn_notes(
     let dates = private_context
         .then(|| dates_named(user_content, history, context))
         .flatten();
-    join_notes(&[
-        recalled.as_deref(),
-        conversation_note(reply_medium),
-        dates.as_deref(),
-    ])
+    TurnNotes {
+        recalled,
+        stored: join_notes(&[conversation_note(reply_medium), dates.as_deref()]),
+    }
 }
 
 fn join_notes(notes: &[Option<&str>]) -> Option<String> {
@@ -92,7 +115,13 @@ async fn recalled_memories(
     let prefetch_start = Instant::now();
 
     let limit = persona.config.memory.prefetch_limit.clamp(1, 10);
-    match manager.search(query, limit).await {
+    let Some(found) = within(SEARCH_TIME, manager.search(query, limit)).await else {
+        #[cfg(feature = "metrics")]
+        record_prefetch_metric("error", prefetch_start);
+        warn!("memory prefetch took too long");
+        return None;
+    };
+    match found {
         Ok(results) if !results.is_empty() => {
             #[cfg(feature = "metrics")]
             record_prefetch_metric("hit", prefetch_start);
@@ -135,6 +164,24 @@ mod tests {
             Some("a\n\nb")
         );
         assert_eq!(join_notes(&[None, None]), None);
+    }
+
+    #[test]
+    fn a_recalled_memory_is_sent_but_not_stored() {
+        let notes = TurnNotes {
+            recalled: Some("[Memory.]".into()),
+            stored: Some("[Spoken.]".into()),
+        };
+        assert_eq!(notes.sent().as_deref(), Some("[Memory.]\n\n[Spoken.]"));
+        assert_eq!(notes.stored.as_deref(), Some("[Spoken.]"));
+        assert_eq!(TurnNotes::default().sent(), None);
+    }
+
+    #[tokio::test]
+    async fn a_stuck_search_is_given_up() {
+        let limit = Duration::from_millis(5);
+        assert_eq!(within(limit, std::future::pending::<()>()).await, None);
+        assert_eq!(within(limit, async { 1 }).await, Some(1));
     }
 
     #[test]

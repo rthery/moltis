@@ -32,7 +32,7 @@ use crate::{
     },
     run_with_tools::run_with_tools,
     streaming::run_streaming,
-    turn_notes::turn_notes,
+    turn_notes::{TurnNotes, turn_notes},
     types::*,
 };
 
@@ -1130,7 +1130,7 @@ impl LiveChatService {
         }
 
         let notes = if stream_only {
-            None
+            TurnNotes::default()
         } else {
             turn_notes(
                 &self.state,
@@ -1145,11 +1145,12 @@ impl LiveChatService {
             )
             .await
         };
+        let sent_notes = notes.sent();
         if let PersistedMessage::User {
             turn_notes: stored, ..
         } = &mut user_msg
         {
-            stored.clone_from(&notes);
+            stored.clone_from(&notes.stored);
         }
 
         // Persist the user message now that we know it won't be queued.
@@ -1313,7 +1314,7 @@ impl LiveChatService {
                         &model_id,
                         &tool_registry,
                         &user_content,
-                        notes.as_deref(),
+                        sent_notes.as_deref(),
                         &provider_name,
                         &history,
                         &session_key_clone,

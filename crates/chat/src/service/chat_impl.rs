@@ -54,6 +54,18 @@ use super::{
     *,
 };
 
+/// What the UI gets of a chat: no empty answer, which is stored for the model only, and no notes
+/// for the model.
+fn shown(mut messages: Vec<Value>) -> Vec<Value> {
+    messages.retain(assistant_message_is_visible);
+    for message in &mut messages {
+        if let Some(message) = message.as_object_mut() {
+            message.remove("turn_notes");
+        }
+    }
+    messages
+}
+
 #[async_trait]
 impl ChatService for LiveChatService {
     async fn send(&self, params: Value) -> ServiceResult {
@@ -265,13 +277,7 @@ impl ChatService for LiveChatService {
             .read(&session_key)
             .await
             .map_err(ServiceError::message)?;
-        // Filter out empty assistant messages — they are kept in storage for LLM
-        // history coherence but should not be shown in the UI.
-        let visible: Vec<Value> = messages
-            .into_iter()
-            .filter(assistant_message_is_visible)
-            .collect();
-        Ok(serde_json::json!(visible))
+        Ok(serde_json::json!(shown(messages)))
     }
 
     async fn inject(&self, _params: Value) -> ServiceResult {
@@ -1124,5 +1130,22 @@ impl ChatService for LiveChatService {
             "thinkingText": thinking_text,
             "toolCalls": tool_calls,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_notes_for_the_model_are_not_shown() {
+        let messages = serde_json::json!([
+            {"role": "user", "content": "Bonjour", "turn_notes": "[Spoken.]"},
+            {"role": "assistant", "content": ""},
+        ]);
+        let shown = shown(serde_json::from_value(messages).unwrap_or_default());
+        assert_eq!(shown, [
+            serde_json::json!({"role": "user", "content": "Bonjour"})
+        ]);
     }
 }
