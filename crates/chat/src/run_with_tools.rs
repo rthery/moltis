@@ -1126,6 +1126,18 @@ pub(crate) async fn run_with_tools(
         }
     }));
 
+    // Inside the guards, which hold text back until it ends.
+    let provider = if moltis_auth::front_door::enabled() {
+        let language = user_text(user_content)
+            .and_then(crate::language::written_language)
+            .or(prompt_runtime_context.and_then(|context| context.host.answer_language));
+        crate::answer_cap::cap(
+            provider,
+            language != Some(moltis_config::AnswerLanguage::En),
+        )
+    } else {
+        provider
+    };
     let provider = match (user_text(user_content), prompt_runtime_context) {
         _ if is_told => provider,
         (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
