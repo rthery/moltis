@@ -3,7 +3,7 @@
 import { scrollChatToBottom, setComposerStopButton, showStatusInComposer } from "./chat-ui";
 import { onEvent } from "./events";
 import { type FamilyIconName, familyIconEl } from "./family-chats";
-import { SIGNED_OUT_EVENT, showSignedOut } from "./family-session";
+import { CONNECTED_EVENT, SIGNED_OUT_EVENT, showSignedOut } from "./family-session";
 import { warmPrompt } from "./family-warm";
 import { familyMode, get } from "./gon";
 import { sendRpc } from "./helpers";
@@ -143,6 +143,7 @@ class VoicePanel {
 
 	private snapshot: VoiceSnapshot | null = null;
 	private noSound = false;
+	private ready = false;
 
 	constructor(actions: PanelActions) {
 		this.root.id = "familyVoice";
@@ -178,14 +179,21 @@ class VoicePanel {
 		this.end.focus();
 	}
 
-	remove(): void {
+	/** True when the focus was on one of its buttons. */
+	remove(): boolean {
+		const focused = this.root.contains(document.activeElement);
 		this.root.remove();
 		this.hint.remove();
 		this.heard.remove();
 		delete this.composer?.dataset.voice;
 		showStatusInComposer(null);
-		const session = sessionStore.activeSession.value;
-		setComposerStopButton(session?.replying.value === true);
+		setComposerStopButton(sessionStore.activeSession.value?.replying.value === true);
+		return focused;
+	}
+
+	/** The microphone is open. */
+	opened(): void {
+		this.ready = true;
 	}
 
 	update(snapshot: VoiceSnapshot): void {
@@ -196,7 +204,9 @@ class VoicePanel {
 			localStorage.setItem(VOLUME_HINT_SEEN, "1");
 			hint = t("chat:familyVoice.volumeHint");
 		}
-		this.stop.hidden = !(snapshot.canInterrupt && (state === "thinking" || state === "speaking"));
+		const stoppable = snapshot.canInterrupt && (state === "thinking" || state === "speaking");
+		if (!stoppable && this.stop === document.activeElement) this.mute.focus();
+		this.stop.hidden = !stoppable;
 		if (this.mute.getAttribute("aria-pressed") !== String(muted)) {
 			this.mute.setAttribute("aria-pressed", String(muted));
 			this.mute.replaceChildren(familyIconEl(muted ? "micOff" : "mic"));
@@ -204,7 +214,9 @@ class VoicePanel {
 		}
 		this.root.toggleAttribute("data-hearing", snapshot.hearing);
 		this.showHeard(snapshot.hearing || state === "transcribing");
-		this.show(muted && state === "listening" ? "muted" : state, hint);
+		if (state !== "listening") this.show(state, hint);
+		else if (this.ready) this.show(muted ? "muted" : state, hint);
+		else this.show("starting", hint);
 	}
 
 	level(rms: number): void {
@@ -282,6 +294,7 @@ class VoiceSession {
 				this.capture.endpointer.guarded = guarded;
 			},
 			changed: (snapshot) => this.changed(snapshot),
+			left: (text) => void sendSpokenTurn(text, null, this.sessionKey).catch(() => undefined),
 			saying: (text) => this.unsaid.add(text, this.player.beganAt),
 			failed: (reason, error) => this.fail(reason, error),
 			firstSound: (ms) => console.debug(`[voice] first sound ${Math.round(ms)} ms after the end of the turn`),
@@ -299,7 +312,9 @@ class VoiceSession {
 			this.fail("microphone", error);
 			return;
 		}
-		if (!this.over) this.conversation.start();
+		if (this.over) return;
+		this.panel.opened();
+		this.conversation.start();
 	}
 
 	end(): void {
@@ -310,10 +325,10 @@ class VoiceSession {
 		this.capture.close();
 		this.player.close();
 		for (const cleanup of this.cleanups) cleanup();
-		this.unsaid.clear();
+		this.unsaid.reset();
 		setVoiceForTyped(null);
-		this.panel.remove();
-		button?.focus();
+		// Someone typing keeps their place.
+		if (this.panel.remove()) button?.focus();
 	}
 
 	private mount(): void {
@@ -339,7 +354,7 @@ class VoiceSession {
 
 	private changed(snapshot: VoiceSnapshot): void {
 		this.state = snapshot.state;
-		if (!snapshot.canInterrupt && snapshot.state !== "approval") this.unsaid.clear();
+		if (!snapshot.canInterrupt && snapshot.state !== "approval") this.unsaid.reset();
 		this.panel.update(snapshot);
 	}
 
@@ -462,7 +477,15 @@ function showNotice(text: string): void {
 	const retry = el("button", "family-voice-retry");
 	retry.type = "button";
 	retry.textContent = t("chat:familyVoice.retry");
+	retry.disabled = !S.connected;
 	retry.addEventListener("click", startVoice);
+	window.addEventListener(
+		CONNECTED_EVENT,
+		() => {
+			retry.disabled = false;
+		},
+		{ once: true },
+	);
 	notice.append(words, retry);
 	document.getElementById("chatComposer")?.insertAdjacentElement("beforebegin", notice);
 	document.getElementById("chatInput")?.addEventListener("input", clearNotice, { once: true });

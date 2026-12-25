@@ -341,9 +341,16 @@ html[data-family] .chat-composer[data-voice] .chat-composer-textarea::placeholde
 
 /* Only what the conversation needs stays in the box. */
 html[data-family] .chat-composer[data-voice] :is(.chat-composer-tools, .token-bar, .family-provider, .family-voice-btn),
-html[data-family] .chat-composer[data-voice]:has(.chat-composer-textarea:placeholder-shown) #sendBtn,
-html[data-family] .chat-composer[data-voice]:not(:has(.chat-composer-textarea:placeholder-shown)) :is(.family-voice-stop, .family-voice-mute) {
+html[data-family] .chat-composer[data-voice]:has(.chat-composer-textarea:placeholder-shown) #sendBtn {
 	display: none !important;
+}
+
+/* The words take the place of the drawing on a phone. */
+@media (max-width: 767px) {
+	.chat-composer[data-voice]:not(:has(.chat-composer-textarea:placeholder-shown)) .family-voice-sign {
+		width: 8px;
+		visibility: hidden;
+	}
 }
 
 .chat-composer[data-voice] :is(.chat-composer-footer, .family-voice-control) {
@@ -557,6 +564,11 @@ html[data-family] .chat-composer[data-voice]:not(:has(.chat-composer-textarea:pl
 	color: var(--text);
 	font: 500 14px/20px var(--font-body);
 	cursor: pointer;
+}
+
+.family-voice-retry:disabled {
+	color: var(--muted);
+	cursor: default;
 }
 
 .family-voice-retry:focus-visible {

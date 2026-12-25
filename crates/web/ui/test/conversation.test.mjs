@@ -359,3 +359,48 @@ test("a muted microphone hears nothing, and the answer goes on", async () => {
 	c.conversation.mute(false);
 	assert.equal(c.log.deaf, false);
 });
+
+test("a typed message still waiting when the conversation ends is handed over", async () => {
+	const left = [];
+	const c = setup({ transcribe: () => Promise.reject(new Error("down")), left: (text) => left.push(text) });
+	c.conversation.speech("start", null);
+	c.conversation.speech("end", new ArrayBuffer(0));
+	c.conversation.typed("Et à Lyon ?");
+	await settled();
+	assert.deepEqual(c.log.failed, ["speech"]);
+	assert.deepEqual(left, ["Et à Lyon ?"]);
+	assert.deepEqual(c.log.sent, []);
+});
+
+test("the voice of Vesta is not sent when the microphone is turned off meanwhile", async () => {
+	let transcript;
+	let first = true;
+	const c = setup({
+		transcribe: () => {
+			if (!first) return new Promise((resolve) => (transcript = resolve));
+			first = false;
+			return Promise.resolve({ text: "Quel temps fait-il ?", language: "fr" });
+		},
+	});
+	await c.say("");
+	await c.run({ state: "delta", runId: "run-1", text: "Il fait beau aujourd'hui à Paris. " });
+	c.conversation.speech("start", null);
+	c.conversation.speech("end", new ArrayBuffer(0));
+	c.conversation.mute(true);
+	transcript({ text: "Il fait beau aujourd'hui à Paris", language: "fr" });
+	await settled();
+	assert.deepEqual(c.log.sent, ["Quel temps fait-il ?"]);
+	assert.deepEqual(c.log.aborted, []);
+});
+
+test("a sound that began before a typed message does not take its place", async () => {
+	const c = await speaking();
+	c.conversation.speech("start", null);
+	c.conversation.typed("Et à Lyon ?");
+	c.conversation.speech("end", new ArrayBuffer(0));
+	await settled();
+	assert.equal(c.log.sent.at(-1), "Et à Lyon ?");
+	assert.equal(c.log.sent.length, 2);
+	await c.say("Et à Nantes ?");
+	assert.equal(c.log.sent.at(-1), "Et à Nantes ?");
+});

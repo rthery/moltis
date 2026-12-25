@@ -11,6 +11,7 @@ const ID = "familySessionBanner";
 const QUIET_MS = 1_000;
 
 export const SIGNED_OUT_EVENT = "vesta:signed-out";
+export const CONNECTED_EVENT = "vesta:connected";
 
 let signedOut = false;
 let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -91,4 +92,5 @@ export function sessionResumed(): void {
 	clearTimeout(quiet);
 	quiet = undefined;
 	if (!signedOut) document.getElementById(ID)?.remove();
+	window.dispatchEvent(new CustomEvent(CONNECTED_EVENT));
 }

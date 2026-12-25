@@ -35,7 +35,7 @@ export class Unsaid {
 
 	constructor(private readonly box: () => HTMLElement | null) {}
 
-	/** A new answer begins. */
+	/** No answer is being spoken. */
 	reset(): void {
 		this.sayings.length = 0;
 		this.heard = 0;
@@ -64,7 +64,7 @@ export class Unsaid {
 		});
 	}
 
-	clear(): void {
+	private clear(): void {
 		cancelAnimationFrame(this.frame);
 		this.frame = 0;
 		if (typeof Highlight !== "undefined") CSS.highlights.delete(NAME);

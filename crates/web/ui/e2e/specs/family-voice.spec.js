@@ -380,6 +380,56 @@ test.describe("Family voice conversation", () => {
 		expect(await page.evaluate(() => CSS.highlights.has("vesta-unsaid"))).toBe(false);
 	});
 
+	test("stopping an answer leaves no grey text, and typing keeps the buttons", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [], answer: () => TWO, clipSeconds: () => 2 });
+		await open(page);
+		await page.setViewportSize({ width: 375, height: 667 });
+		await talk(page).click();
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+		await control(page, "Mute the microphone").click();
+		const input = page.locator("#chatInput");
+		await input.fill("Et demain ?");
+		await input.press("Enter");
+		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
+		await input.fill("Et après ?");
+		await expect(control(page, "Turn the microphone on")).toBeVisible();
+		const send = await page.locator("#sendBtn").boundingBox();
+		const end = await control(page, "End voice").boundingBox();
+		expect((await input.boundingBox()).width).toBeGreaterThan(80);
+		expect(send.x + send.width).toBeLessThanOrEqual(375);
+		expect(end.x + end.width).toBeLessThanOrEqual(375);
+		await expect.poll(() => unsaid(page)).toContain("Prends");
+		await control(page, "Stop speaking").click();
+		await expect(panel(page)).toHaveAttribute("data-state", "muted");
+		await page.waitForTimeout(2_500);
+		expect(await unsaid(page)).toBe("");
+		await input.focus();
+		await page.keyboard.press("Escape");
+		await expect(panel(page)).toHaveCount(0);
+		await expect(input).toBeFocused();
+		await expect(input).toHaveValue("Et après ?");
+	});
+
+	test("it does not say it listens before the microphone is open", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [], answer });
+		await open(page);
+		await page.evaluate(() => {
+			const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+			navigator.mediaDevices.getUserMedia = async (wanted) => {
+				await new Promise((allow) => {
+					window.allowMicrophone = allow;
+				});
+				return ask(wanted);
+			};
+		});
+		await talk(page).click();
+		await control(page, "Mute the microphone").click();
+		await control(page, "Turn the microphone on").click();
+		await expect(panel(page)).toHaveAttribute("data-state", "starting");
+		await page.evaluate(() => window.allowMicrophone());
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+	});
+
 	for (const [width, height] of [
 		[375, 667],
 		[1280, 800],
