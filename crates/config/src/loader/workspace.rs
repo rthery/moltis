@@ -156,7 +156,7 @@ pub fn save_answer_language(language: Option<AnswerLanguage>) -> crate::Result<(
         std::fs::create_dir_all(parent)?;
     }
     let raw = serde_json::to_vec(&prefs)?;
-    std::fs::write(path, raw)?;
+    atomic_write(&path, raw)?;
     Ok(())
 }
 
@@ -275,7 +275,7 @@ fn write_default_soul() -> crate::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&path, DEFAULT_SOUL)?;
+    atomic_write(&path, DEFAULT_SOUL)?;
     debug!(path = %path.display(), "wrote default SOUL.md");
     Ok(())
 }
@@ -377,12 +377,12 @@ pub fn save_soul(soul: Option<&str>) -> crate::Result<PathBuf> {
     }
     match soul.map(str::trim) {
         Some(content) if !content.is_empty() => {
-            std::fs::write(&path, content)?;
+            atomic_write(&path, content)?;
         },
         _ => {
             // Write an empty file rather than deleting so `load_soul()`
             // distinguishes "user cleared soul" from "file never existed".
-            std::fs::write(&path, "")?;
+            atomic_write(&path, "")?;
         },
     }
     Ok(path)
@@ -398,10 +398,10 @@ pub fn save_soul_for_agent(agent_id: &str, soul: Option<&str>) -> crate::Result<
     let path = dir.join("SOUL.md");
     match soul.map(str::trim) {
         Some(content) if !content.is_empty() => {
-            std::fs::write(&path, content)?;
+            atomic_write(&path, content)?;
         },
         _ => {
-            std::fs::write(&path, "")?;
+            atomic_write(&path, "")?;
         },
     }
     Ok(path)
@@ -439,7 +439,7 @@ pub fn save_identity(identity: &AgentIdentity) -> crate::Result<PathBuf> {
         "---\n{}\n---\n\n# IDENTITY.md\n\nThis file is managed by Moltis settings.\n",
         yaml
     );
-    std::fs::write(&path, content)?;
+    atomic_write(&path, content)?;
     Ok(path)
 }
 
@@ -455,7 +455,7 @@ pub fn save_identity_for_agent(agent_id: &str, identity: &AgentIdentity) -> crat
     if !has_values {
         // Write an empty sentinel so load_identity_for_agent won't fall back
         // to a stale root IDENTITY.md on upgraded installs.
-        std::fs::write(&path, "")?;
+        atomic_write(&path, "")?;
         return Ok(path);
     }
 
@@ -471,7 +471,7 @@ pub fn save_identity_for_agent(agent_id: &str, identity: &AgentIdentity) -> crat
     }
 
     let content = format!("---\n{}\n---\n", yaml_lines.join("\n"));
-    std::fs::write(&path, content)?;
+    atomic_write(&path, content)?;
     Ok(path)
 }
 

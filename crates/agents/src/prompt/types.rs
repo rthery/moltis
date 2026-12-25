@@ -207,7 +207,8 @@ Write for speech, not for reading:\n\
 pub const CONVERSATION_NOTE: &str = "\
 [The user is talking with you out loud, through speech recognition that can mishear. \
 Your answer is read aloud: start with the answer itself, in one to three spoken sentences. \
-Plain sentences only, without Markdown, lists, links or emojis, and numbers the way they are said. \
+Plain sentences only, without Markdown, lists, links or emojis. Write every \
+number in digits, like 35, never in words. \
 If you did not understand, ask one short question.]";
 
 /// Maximum number of characters from each workspace file (`AGENTS.md`, `TOOLS.md`) injected into the prompt.
