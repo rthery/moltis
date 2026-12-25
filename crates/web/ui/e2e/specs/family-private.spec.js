@@ -151,7 +151,7 @@ test.describe("Family mode private chat", () => {
 		await page.locator(".family-provider-btn").click();
 		await page.locator('[data-provider="custom-macbook"]').click();
 		await say(page, "Read my health note");
-		await expect(banner).toContainText("Private chat.", { timeout: 30_000 });
+		await expect(banner).toContainText("Private chat", { timeout: 30_000 });
 		await expect(page.locator("#sendBtn")).toHaveAttribute("data-mode", "send");
 
 		const back = page.request.get("/__e2e__/restart?signal=SIGTERM&down=1000", { timeout: 60_000 });
