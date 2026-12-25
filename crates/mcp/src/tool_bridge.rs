@@ -147,6 +147,7 @@ pub struct McpToolBridge {
     closed_world: bool,
     private: bool,
     prepared: Option<String>,
+    checked: bool,
     ask: AskRule,
     title: Option<String>,
     confirm: Option<String>,
@@ -187,6 +188,7 @@ impl McpToolBridge {
             closed_world: tool_def.is_closed_world(),
             private: tool_def.is_private(),
             prepared: tool_def.prepared_argument().map(str::to_owned),
+            checked: tool_def.is_checked(),
             ask: AskRule::from_meta(tool_def.meta.as_ref()),
             title: tool_def.display_title().map(str::to_owned),
             confirm: tool_def.confirm_template().map(str::to_owned),
@@ -271,6 +273,19 @@ impl McpToolBridge {
     /// The argument whose files the server describes before the approval (`penates/prepare`).
     pub fn prepared_argument(&self) -> Option<&str> {
         self.prepared.as_deref()
+    }
+
+    /// Whether the server may object to a call before its approval (`penates/check`).
+    pub fn is_checked(&self) -> bool {
+        self.checked
+    }
+
+    /// Why the server objects to `params`, from its unlisted `<tool>.check`. This helps the
+    /// model and protects nothing: a check that fails objects to nothing.
+    pub async fn objection(&self, params: serde_json::Value) -> Option<String> {
+        let name = format!("{}.check", self.original_name);
+        let answer = self.call(&name, params).await.ok()?;
+        answer.get("refuse")?.as_str().map(str::to_owned)
     }
 
     /// `params` with the size and version of each file named in `argument`, from the server's
