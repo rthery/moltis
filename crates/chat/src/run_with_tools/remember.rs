@@ -30,9 +30,6 @@ const FRENCH_NOTICE: &str =
     "Je n'ai rien enregistré. Dites « Retiens que… » suivi de l'information à garder.";
 const ENGLISH_NOTICE: &str =
     "Nothing was saved. Say \"Remember that…\" followed by what I should keep.";
-/// Instead of the notice when the answer comes with an offer: a yes to it saves the offer.
-const FRENCH_OFFER_NOTICE: &str = "Rien n'est encore enregistré. Je le retiens ?";
-const ENGLISH_OFFER_NOTICE: &str = "Nothing is saved yet. Should I remember it?";
 const FRENCH_PRIVATE_NOTICE: &str =
     "Je n'ai rien enregistré : cette discussion est privée et n'est pas conservée.";
 const ENGLISH_PRIVATE_NOTICE: &str = "Nothing was saved: this chat is private and is not kept.";
@@ -281,9 +278,7 @@ const KEEPS: &[(&str, bool)] = &[
     ("mémoriser", true),
     ("enregistrer", true),
     ("te souvenir", true),
-    ("te rappeler", true),
     ("vous souvenir", true),
-    ("vous rappeler", true),
     ("garder en mémoire", true),
     ("garder en tête", true),
     ("ne pas oublier", true),
@@ -817,7 +812,7 @@ impl SaveCheck {
         context: &Value,
         today: &str,
         tool_calls_made: usize,
-        offered: bool,
+        offered: Option<&str>,
         on_event: &OnRunnerEvent,
         reply: &mut String,
     ) -> usize {
@@ -873,13 +868,16 @@ impl SaveCheck {
             },
         };
         reply.push_str("\n\n");
-        reply.push_str(match (french, in_private_chat(context)) {
+        let private = in_private_chat(context);
+        if let Some(fact) = offered.filter(|_| !private && !secret) {
+            reply.push_str(&crate::offer::question(fact, french));
+            return calls;
+        }
+        reply.push_str(match (french, private) {
             (true, true) => FRENCH_PRIVATE_NOTICE,
             (false, true) => ENGLISH_PRIVATE_NOTICE,
             (true, false) if secret => FRENCH_SECRET_NOTICE,
             (false, false) if secret => ENGLISH_SECRET_NOTICE,
-            (true, false) if offered => FRENCH_OFFER_NOTICE,
-            (false, false) if offered => ENGLISH_OFFER_NOTICE,
             (true, false) => FRENCH_NOTICE,
             (false, false) => ENGLISH_NOTICE,
         });

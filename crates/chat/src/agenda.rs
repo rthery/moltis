@@ -19,8 +19,8 @@ use {
     futures::StreamExt,
     moltis_agents::{
         model::{
-            AgentToolControls, ChatMessage, CompletionResponse, LlmProvider, StreamEvent,
-            TrackedStreamEvent, UserContent,
+            AgentToolControls, ChatMessage, CompletionResponse, ContentPart, LlmProvider,
+            StreamEvent, TrackedStreamEvent, UserContent,
         },
         runner::tool_result::persisted_tool_result_failure,
         tool_registry::ToolRegistry,
@@ -362,10 +362,16 @@ fn only_rest(
 ) -> Vec<ChatMessage> {
     let after = messages.split_off((turn + 1).min(messages.len()));
     if let Some(ChatMessage::User { content, .. }) = messages.last_mut() {
-        *content = UserContent::Text(match content {
-            UserContent::Text(text) => text.replace(question, rest),
-            UserContent::Multimodal(_) => rest.to_owned(),
-        });
+        match content {
+            UserContent::Text(text) => *text = text.replace(question, rest),
+            UserContent::Multimodal(parts) => {
+                for part in parts {
+                    if let ContentPart::Text(text) = part {
+                        *text = text.replace(question, rest);
+                    }
+                }
+            },
+        }
     }
     let mut dropped: Vec<String> = Vec::new();
     for message in after {
@@ -388,6 +394,8 @@ fn only_rest(
             } if !dropped.contains(tool_call_id) => {
                 messages.push(message);
             },
+            // What the user added while she worked. The runner's own prompts are user messages.
+            ChatMessage::System { .. } => messages.push(message),
             _ => {},
         }
     }

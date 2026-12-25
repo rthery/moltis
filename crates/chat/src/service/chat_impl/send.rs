@@ -1253,17 +1253,19 @@ impl LiveChatService {
                     )
                     .await
                 } else {
-                    let accepted = if moltis_auth::front_door::enabled() && !ephemeral {
-                        crate::offer::accepted(
-                            session_state_store.as_ref(),
-                            &session_key_clone,
-                            &history,
-                            user_text(&user_content).unwrap_or_default(),
-                        )
-                        .await
-                    } else {
-                        None
-                    };
+                    // A yes sent before the last answer was complete is not to its offer.
+                    let accepted =
+                        if moltis_auth::front_door::enabled() && !ephemeral && !queued_replay {
+                            crate::offer::accepted(
+                                session_state_store.as_ref(),
+                                &session_key_clone,
+                                &history,
+                                user_text(&user_content).unwrap_or_default(),
+                            )
+                            .await
+                        } else {
+                            None
+                        };
                     run_with_tools(
                         persona,
                         &state,

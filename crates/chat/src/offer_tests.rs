@@ -197,7 +197,7 @@ fn answered(text: &str) -> Vec<Value> {
 pub(crate) async fn accepted_offer() -> (Arc<SessionStateStore>, Accepted) {
     let store = Arc::new(store().await);
     keep(&mut payload(), Some(&store), "a", "run", async { true }).await;
-    let history = answered("Bonne chance ! Veux-tu que je le retienne ?");
+    let history = answered(&format!("Bonne chance !\n\n{}", question(FACT, true)));
     let accepted = accepted(Some(&store), "a", &history, "Oui, s'il te plaît !").await;
     (store, accepted.unwrap())
 }
@@ -206,7 +206,9 @@ pub(crate) async fn accepted_offer() -> (Arc<SessionStateStore>, Accepted) {
 async fn a_yes_is_to_her_offer_only() {
     let (store, offer) = accepted_offer().await;
     assert_eq!(offer.fact, FACT);
-    let asked = answered("Tu veux que je note ça ? 🙂");
+    let asked = answered(&format!("Bonne chance !\n\n{}", question(FACT, true)));
+    let english = answered(&format!("Good luck!\n\n{}", question(FACT, false)));
+    assert!(question(FACT, true).contains(FACT));
     let yes = async |key, history: &[Value], message| {
         accepted(Some(&store), key, history, message)
             .await
@@ -232,6 +234,7 @@ async fn a_yes_is_to_her_offer_only() {
     ] {
         assert!(!yes("a", &asked, message).await, "{message}");
     }
+    assert!(yes("a", &english, "yes").await);
     // Another chat, an older answer, another question.
     assert!(!yes("b", &asked, "oui").await);
     let mut later = asked.clone();
@@ -240,8 +243,19 @@ async fn a_yes_is_to_her_offer_only() {
     for text in [
         "Bonne chance !",
         "Je le note ? Il révise bien ?",
+        "Tu veux que je note ça ?",
+        "Veux-tu que je te note quelques conseils ?",
         "Veux-tu que je le note dans ton agenda ?",
         "Je le note, ou je t'aide à réviser ?",
+        "Je garde le même ton ?",
+        "Je retiens « Léa aime le thé » ?",
+        "Should I keep going?",
+        "Should I remember it?",
+        "Do you want me to save the recipe?",
+        "Shall I note some tips for the exam?",
+        "Do you remember when he starts?",
+        &format!("{} Et sinon, ça va ?", question(FACT, true)),
+        &question("Léa aime le thé", true),
         "",
         "?",
     ] {
@@ -251,4 +265,15 @@ async fn a_yes_is_to_her_offer_only() {
     // Saved already, by a tap.
     assert_eq!(tapped(&store, "a", "run").await, Tap::Saved(FACT.into()));
     assert!(!yes("a", &asked, "oui").await);
+}
+
+#[test]
+fn a_long_fact_is_cut_in_the_question() {
+    let asked = question(&"très\nlongue ".repeat(100), true);
+    assert!(
+        asked.len() < 200 && asked.contains("… »") && !asked.contains('\n'),
+        "{asked}"
+    );
+    let asked = question(&"é".repeat(5000), false);
+    assert!(asked.len() < 200 && asked.contains("…”"), "{asked}");
 }

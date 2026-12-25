@@ -340,6 +340,27 @@ fn the_model_is_only_asked_the_rest() {
     }
 }
 
+#[test]
+fn a_picture_and_what_the_user_added_stay() {
+    let mut messages = turned_down();
+    messages[1] = ChatMessage::user_multimodal(vec![
+        ContentPart::Text(format!("(lundi) {TURNED}")),
+        ContentPart::Image {
+            media_type: "image/png".into(),
+            data: "cGhvdG8=".into(),
+        },
+    ]);
+    messages.push(ChatMessage::system("[Steering note] en kWh"));
+    let shown = format!(
+        "{:?}",
+        only_rest(messages, 1, TURNED, &rest(TURNED).unwrap())
+    );
+    for kept in ["cGhvdG8=", "(lundi) On a consommé combien", "en kWh"] {
+        assert!(shown.contains(kept), "{kept}: {shown}");
+    }
+    assert!(!shown.contains("aujourd'hui"), "{shown}");
+}
+
 #[tokio::test]
 async fn an_answer_that_repeats_itself_is_cut() {
     let endless = || {

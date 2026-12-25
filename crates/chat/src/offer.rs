@@ -688,42 +688,8 @@ pub(crate) async fn tap<F: Future<Output = anyhow::Result<String>>>(
     Ok(Tap::Saved(content))
 }
 
-/// In a question of hers that offers to keep something.
-const KEEPING: &[&str] = &[
-    "note",
-    "noter",
-    "retienne",
-    "retenir",
-    "retiens",
-    "enregistre",
-    "enregistrer",
-    "mémorise",
-    "mémoriser",
-    "mémoire",
-    "souvienne",
-    "garde",
-    "garder",
-    "remember",
-    "save",
-    "keep",
-    "memory",
-];
-/// Her question is about something else, or about two things.
-const ELSEWHERE: &[&str] = &[
-    "agenda",
-    "calendrier",
-    "calendar",
-    "événement",
-    "event",
-    "rappel",
-    "reminder",
-    "liste",
-    "list",
-    "mail",
-    "message",
-    "ou",
-    "or",
-];
+/// Longest part of a fact shown in the question.
+const MAX_ASKED: usize = 120;
 const YES: &[&str] = &[
     "oui",
     "ouais",
@@ -765,7 +731,7 @@ impl Accepted {
     }
 }
 
-/// The offer `message` accepts: a bare yes, right after she asked whether to keep something,
+/// The offer `message` accepts: a bare yes, right after an answer that ends on our [`question`],
 /// while the offer of that very answer still waits.
 pub(crate) async fn accepted(
     store: Option<&Arc<SessionStateStore>>,
@@ -774,9 +740,10 @@ pub(crate) async fn accepted(
     message: &str,
 ) -> Option<Accepted> {
     let last = history.last().filter(|last| last["role"] == "assistant")?;
-    if !says_yes(message) || !asks_to_keep(crate::dates::stored_text(&last["content"])?) {
+    if !says_yes(message) {
         return None;
     }
+    let reply = crate::dates::stored_text(&last["content"])?.trim_end();
     let (store, run_id) = (store?, last["run_id"].as_str()?);
     let fact = match store.get(session_key, NAMESPACE, run_id).await {
         Ok(fact) => fact.filter(|fact| fact != SAVED)?,
@@ -785,6 +752,12 @@ pub(crate) async fn accepted(
             return None;
         },
     };
+    if ![true, false]
+        .iter()
+        .any(|&french| reply.ends_with(&question(&fact, french)))
+    {
+        return None;
+    }
     Some(Accepted {
         store: Arc::clone(store),
         session_key: session_key.to_owned(),
@@ -809,19 +782,28 @@ fn says_yes(message: &str) -> bool {
         })
 }
 
-/// Whether `reply` ends by asking to keep something, and only that.
-pub(crate) fn asks_to_keep(reply: &str) -> bool {
-    let reply = plain(reply);
-    let Some(asked) = reply
-        .trim_end_matches(|c: char| c != '?' && !c.is_alphanumeric())
-        .strip_suffix('?')
-    else {
-        return false;
-    };
-    let last = asked.rsplit(['.', '!', '?', '\n']).next().unwrap_or(asked);
-    let last = words(last);
-    last.iter().any(|word| KEEPING.contains(word))
-        && !last.iter().any(|word| ELSEWHERE.contains(word))
+/// What an answer ends on when its offer waits. A yes counts right after these words only, so
+/// they show what it would save.
+pub(crate) fn question(fact: &str, french: bool) -> String {
+    let mut shown = String::with_capacity(fact.len().min(MAX_ASKED) + '…'.len_utf8());
+    for word in fact.split_whitespace() {
+        if shown.len() + word.len() >= MAX_ASKED {
+            if shown.is_empty() {
+                shown.extend(word.chars().take(MAX_ASKED / 4));
+            }
+            shown.push('…');
+            break;
+        }
+        if !shown.is_empty() {
+            shown.push(' ');
+        }
+        shown.push_str(word);
+    }
+    if french {
+        format!("Rien n'est encore enregistré. Je retiens « {shown} » ?")
+    } else {
+        format!("Nothing is saved yet. Should I remember “{shown}”?")
+    }
 }
 
 /// The fact as it is written to memory.

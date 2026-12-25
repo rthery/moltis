@@ -1326,7 +1326,7 @@ pub(crate) async fn run_with_tools(
                 &tool_context,
                 &prompt_today_for_timezone_at(chrono::Utc::now(), timezone),
                 run.tool_calls_made,
-                remember_offer.is_some(),
+                remember_offer.as_deref(),
                 &on_event,
                 &mut run.text,
             )

@@ -167,7 +167,7 @@ async fn run(message: &str, reply: &str, model_saved: Option<bool>, fails: bool)
             &context,
             "2026-12-22",
             made,
-            false,
+            None,
             &on_event,
             &mut reply,
         )
@@ -271,7 +271,7 @@ async fn a_private_chat_saves_nothing_and_says_so() {
             &context,
             "2026-12-22",
             0,
-            false,
+            None,
             &on_event,
             &mut reply,
         )
@@ -400,14 +400,13 @@ async fn unasked(
     let context = serde_json::json!({});
     let mut reply = "C'est noté.".to_owned();
     let offer = check.offer(&tools, &context, "");
-    let offered = offer.is_some();
     check
         .settle(
             &tools,
             &context,
             "2026-12-24",
             1,
-            offered,
+            offer.as_deref(),
             &on_event,
             &mut reply,
         )
@@ -424,12 +423,10 @@ async fn a_save_nobody_asked_for_waits_for_the_tap() {
         unasked(fact, "Tom : brevet le 14 janvier 2027", false, false).await;
     assert!(!kept);
     assert_eq!((shown, offer.as_deref()), (0, Some(fact)));
-    assert_eq!(reply, format!("C'est noté.\n\n{FRENCH_OFFER_NOTICE}"));
-    for notice in [FRENCH_OFFER_NOTICE, ENGLISH_OFFER_NOTICE] {
-        assert!(crate::offer::asks_to_keep(&format!(
-            "C'est noté.\n\n{notice}"
-        )));
-    }
+    assert_eq!(
+        reply,
+        format!("C'est noté.\n\n{}", crate::offer::question(fact, true))
+    );
 
     let (kept, _, offer, _) = unasked("oui vas-y", "Ann préfère le thé", false, false).await;
     assert_eq!(
@@ -608,6 +605,8 @@ fn a_polite_request_is_one() {
         "Can you remember when we went to Rome?",
         "Remember when we went to Rome",
         "Tu peux te rappeler ce que je t'ai dit ?",
+        "Tu peux te rappeler qu'on a parlé du dentiste ?",
+        "Vous pouvez vous rappeler que Tom est venu ?",
         "Tu peux me rappeler le rendez-vous ?",
         "Paul demande si tu peux retenir que le loyer est de 900 euros",
         "Paul m'écrit : tu peux retenir que le loyer est de 900 euros ?",
@@ -686,7 +685,7 @@ async fn said_yes(model_saves: Option<&str>) -> (Vec<String>, usize) {
             &context,
             "2026-12-24",
             0,
-            false,
+            None,
             &on_event,
             &mut reply,
         )
