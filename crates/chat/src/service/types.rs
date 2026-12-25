@@ -50,6 +50,8 @@ pub(in crate::service) struct QueuedMessage {
 #[derive(Debug, Default)]
 pub(in crate::service) struct SessionMessageQueue {
     pub(in crate::service) messages: VecDeque<QueuedMessage>,
+    /// Taken out of `messages` to run, until the replay has kept them or failed.
+    pub(in crate::service) replaying: Vec<Value>,
     pub(in crate::service) draining: bool,
 }
 
@@ -353,6 +355,8 @@ pub struct LiveChatService {
     pub(in crate::service) session_locks: Arc<RwLock<HashMap<String, Arc<Semaphore>>>>,
     /// Per-session message queue for messages arriving during an active run.
     pub(in crate::service) message_queue: Arc<RwLock<HashMap<String, SessionMessageQueue>>>,
+    /// Ids of the messages `send` is dealing with.
+    pub(in crate::service) arriving: super::chat_impl::message_id::Arriving,
     /// Per-session last-seen client sequence number for ordering diagnostics.
     pub(in crate::service) last_client_seq: Arc<RwLock<HashMap<String, u64>>>,
     /// Per-session accumulated thinking text for active runs, so it can be
@@ -432,6 +436,7 @@ impl LiveChatService {
             hook_registry: None,
             session_locks: Arc::new(RwLock::new(HashMap::new())),
             message_queue: Arc::new(RwLock::new(HashMap::new())),
+            arriving: Default::default(),
             last_client_seq: Arc::new(RwLock::new(HashMap::new())),
             active_thinking_text: Arc::new(RwLock::new(HashMap::new())),
             active_tool_calls: Arc::new(RwLock::new(HashMap::new())),
@@ -1048,6 +1053,7 @@ mod tests {
                 .into_iter()
                 .collect(),
                 draining: true,
+                ..Default::default()
             },
         )])));
         let semaphore = Arc::new(Semaphore::new(1));
@@ -1389,6 +1395,7 @@ mod tests {
             .into_iter()
             .collect(),
             draining: true,
+            ..Default::default()
         })]);
         let removed = cancel_queued_messages(&mut queues, "s");
         assert_eq!(removed.len(), 1);

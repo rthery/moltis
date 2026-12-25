@@ -1,8 +1,15 @@
 //! An id the page gives each message, so that one sent again after a cut runs once.
 
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, PoisonError},
+};
+
 use {serde_json::Value, uuid::Uuid};
 
 use moltis_service_traits::ServiceError;
+
+use crate::service::types::{QueuedMessage, SessionMessageQueue};
 
 const MESSAGE_ID: &str = "_message_id";
 
@@ -21,6 +28,83 @@ pub(super) fn is_kept(history: &[Value], id: &str) -> bool {
     history
         .iter()
         .any(|message| message["role"] == "user" && message["run_id"] == id)
+}
+
+pub(super) fn ids(messages: &[QueuedMessage]) -> Vec<Value> {
+    messages
+        .iter()
+        .filter_map(|message| message.params.get(MESSAGE_ID).cloned())
+        .collect()
+}
+
+/// Ids of the messages between their arrival and the queue or the history.
+#[derive(Clone, Default)]
+pub(in crate::service) struct Arriving(Arc<Mutex<HashSet<String>>>);
+
+impl Arriving {
+    fn ids(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Until the returned guard is dropped.
+    pub(super) fn enter(&self, params: &Value) -> Option<Arrival> {
+        let id = parse(params).ok()??;
+        self.ids().insert(id.clone()).then(|| Arrival {
+            arriving: self.clone(),
+            id,
+        })
+    }
+}
+
+pub(super) struct Arrival {
+    arriving: Arriving,
+    id: String,
+}
+
+impl Drop for Arrival {
+    fn drop(&mut self) {
+        self.arriving.ids().remove(&self.id);
+    }
+}
+
+fn is_queued(queue: &SessionMessageQueue, id: &str) -> bool {
+    queue
+        .messages
+        .iter()
+        .filter_map(|message| message.params.get(MESSAGE_ID))
+        .chain(&queue.replaying)
+        .any(|queued| queued == id)
+}
+
+impl crate::service::LiveChatService {
+    /// `kept` in the history, `waiting` to run, or null when it never came.
+    pub(super) async fn find_message(
+        &self,
+        session_key: &str,
+        id: &str,
+    ) -> Result<Value, ServiceError> {
+        // In the order a message goes through them, so that none slips by.
+        let arriving = self.arriving.ids().contains(id);
+        let waiting = arriving
+            || self
+                .message_queue
+                .read()
+                .await
+                .get(session_key)
+                .is_some_and(|queue| is_queued(queue, id));
+        let history = self
+            .session_store
+            .read_by_run_id(session_key, id)
+            .await
+            .map_err(ServiceError::message)?;
+        Ok(if is_kept(&history, id) {
+            "kept".into()
+        } else if waiting {
+            "waiting".into()
+        } else {
+            Value::Null
+        })
+    }
 }
 
 pub(super) fn duplicate() -> Value {
@@ -56,6 +140,18 @@ mod tests {
             &[json!({ "role": "user", "run_id": ID }), answer],
             ID
         ));
+    }
+
+    #[test]
+    fn an_arrival_ends_with_its_guard_and_a_copy_does_not_end_it() {
+        let arriving = Arriving::default();
+        let first = arriving.enter(&json!({ MESSAGE_ID: ID }));
+        assert!(first.is_some());
+        assert!(arriving.enter(&json!({ MESSAGE_ID: ID })).is_none());
+        assert!(arriving.ids().contains(ID));
+        drop(first);
+        assert!(arriving.ids().is_empty());
+        assert!(arriving.enter(&json!({ "text": "no id" })).is_none());
     }
 
     #[test]

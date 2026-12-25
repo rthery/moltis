@@ -30,12 +30,12 @@ const ordinary = new Set<string>();
 const inMemory = new Map<string, Draft>();
 let closed = false;
 
-function member(): string {
-	return encodeURIComponent(get("family")?.user?.trim() || "");
-}
+/** Whose page this is, whoever signs in later from another tab. */
+export const PAGE_USER = get("family")?.user;
+const OWNER = encodeURIComponent(PAGE_USER?.trim() || "");
 
 function draftKey(chat: string): string {
-	return `${DRAFT}${member()}:${chat}`;
+	return `${DRAFT}${OWNER}:${chat}`;
 }
 
 /** False when the storage is full or off. */
@@ -51,7 +51,7 @@ function store(key: string, value: string): boolean {
 
 /** Known not to be private: only then may its words stay on the device. */
 export function isOrdinary(chat: string): boolean {
-	return !privateHere.has(chat) && (ordinary.has(chat) || localStorage.getItem(NEW_CHAT + member()) === chat);
+	return !privateHere.has(chat) && (ordinary.has(chat) || localStorage.getItem(NEW_CHAT + OWNER) === chat);
 }
 
 /** The server lists the chat as an ordinary one. */
@@ -102,13 +102,13 @@ export function dropDraft(chat: string): void {
 }
 
 export function listUnsent(): readonly Unsent[] {
-	const list = parse<Unsent[]>(localStorage.getItem(UNSENT + member()));
+	const list = parse<Unsent[]>(localStorage.getItem(UNSENT + OWNER));
 	return Array.isArray(list) ? list.filter(isKept) : [];
 }
 
 function writeUnsent(list: readonly Unsent[]): boolean {
-	if (list.length) return store(UNSENT + member(), JSON.stringify(list));
-	localStorage.removeItem(UNSENT + member());
+	if (list.length) return store(UNSENT + OWNER, JSON.stringify(list));
+	localStorage.removeItem(UNSENT + OWNER);
 	return true;
 }
 
@@ -121,7 +121,7 @@ export function addUnsent(message: Unsent): boolean {
 }
 
 function notNewAnymore(chat: string): void {
-	if (localStorage.getItem(NEW_CHAT + member()) === chat) localStorage.removeItem(NEW_CHAT + member());
+	if (localStorage.getItem(NEW_CHAT + OWNER) === chat) localStorage.removeItem(NEW_CHAT + OWNER);
 }
 
 export function dropUnsent(id: string): void {
@@ -132,12 +132,12 @@ export function dropUnsent(id: string): void {
 
 export function rememberNewChat(chat: string): void {
 	ordinary.add(chat);
-	store(NEW_CHAT + member(), chat);
+	store(NEW_CHAT + OWNER, chat);
 }
 
 /** The new chat that still holds a draft: it is in no list yet. */
 export function unsentNewChat(): string | null {
-	const chat = localStorage.getItem(NEW_CHAT + member());
+	const chat = localStorage.getItem(NEW_CHAT + OWNER);
 	return chat && readDraft(chat) ? chat : null;
 }
 
@@ -162,16 +162,16 @@ export function forgetChat(chat: string): void {
 export function forgetMember(): void {
 	closed = true;
 	inMemory.clear();
-	const drafts = `${DRAFT}${member()}:`;
+	const drafts = `${DRAFT}${OWNER}:`;
 	for (const key of Object.keys(localStorage)) if (key.startsWith(drafts)) localStorage.removeItem(key);
-	localStorage.removeItem(UNSENT + member());
-	localStorage.removeItem(NEW_CHAT + member());
+	localStorage.removeItem(UNSENT + OWNER);
+	localStorage.removeItem(NEW_CHAT + OWNER);
 	for (const key of UNNAMED) localStorage.removeItem(key);
 }
 
 /** At start: drops what is too old, and all that another member left on a shared device. */
 export function claimDevice(): void {
-	const mine = [`${DRAFT}${member()}:`, UNSENT + member(), NEW_CHAT + member()];
+	const mine = [`${DRAFT}${OWNER}:`, UNSENT + OWNER, NEW_CHAT + OWNER];
 	const isMine = (key: string): boolean => key.startsWith(mine[0]) || key === mine[1] || key === mine[2];
 	for (const key of Object.keys(localStorage)) {
 		if ([DRAFT, UNSENT, NEW_CHAT].some((prefix) => key.startsWith(prefix)) && !isMine(key)) {
@@ -183,7 +183,7 @@ export function claimDevice(): void {
 			if (!(Array.isArray(list) && list.some(isKept))) localStorage.removeItem(key);
 		}
 	}
-	if (localStorage.getItem(MEMBER) === member()) return;
+	if (localStorage.getItem(MEMBER) === OWNER) return;
 	for (const key of UNNAMED) localStorage.removeItem(key);
-	store(MEMBER, member());
+	store(MEMBER, OWNER);
 }

@@ -700,6 +700,11 @@ export function renderHistory(
 	});
 	S.setChatBatchLoading(false);
 	if (S.chatMsgBox) highlightCodeBlocks(S.chatMsgBox);
+	// An answer that began while the history was on its way goes on after it.
+	const last = history[history.length - 1];
+	const isKept = last?.role === "assistant" && last.run_id === sessionStore.getByKey(key)?.activeRunId.value;
+	if (S.streamEl && !isKept) S.chatMsgBox?.appendChild(S.streamEl);
+	else S.setStreamEl(null);
 	const historyTailIndex = computeHistoryTailIndex(history);
 	syncHistoryState(key, history, historyTailIndex, totalCountHint);
 

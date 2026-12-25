@@ -186,6 +186,18 @@ export function unparkAttachments(chat: string, count: number): void {
 	renderPreview();
 }
 
+/** Puts the files of an unsent message back in its chat. Returns how many the chat has then. */
+export function returnAttachments(chat: string, files: readonly PendingAttachment[], open: boolean): number {
+	if (!open) {
+		const all = [...files, ...(parked.get(chat) || [])];
+		if (all.length) parked.set(chat, all);
+		return all.length;
+	}
+	pendingAttachments = [...files, ...pendingAttachments];
+	showFiles();
+	return pendingAttachments.length;
+}
+
 async function handleFiles(files: FileList | File[]): Promise<void> {
 	for (const file of files) {
 		if (file.size > MAX_FILE_SIZE) continue;

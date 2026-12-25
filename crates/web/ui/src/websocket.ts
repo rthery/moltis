@@ -2,9 +2,10 @@
 
 import { chatAddMsg, setComposerStopButton } from "./chat-ui";
 import { eventListeners } from "./events";
+import { PAGE_USER } from "./family-drafts";
 import { resendUnsent } from "./family-outbox";
 import { sessionResumed, showReconnecting } from "./family-session";
-import { familyMode, get } from "./gon";
+import { familyMode } from "./gon";
 import { sendRpc } from "./helpers";
 import { clearLogsAlert, updateLogsAlert } from "./logs-alert";
 import { fetchModels } from "./models";
@@ -95,14 +96,14 @@ function dispatchFrame(frame: WsFrame): void {
 
 const connectOpts: ConnectOptions = {
 	onFrame: dispatchFrame as ConnectOptions["onFrame"],
-	onConnected: async (hello) => {
+	refused: (hello) => {
 		const user = hello.extensions?.vestaUser;
-		if (familyMode() && user && user !== get("family")?.user) {
-			// Someone else signed in on this device: nothing of this page goes to their Vesta.
-			S.setConnected(false);
-			window.location.reload();
-			return;
-		}
+		if (!(familyMode() && user) || user === PAGE_USER) return false;
+		// Someone else signed in on this device: nothing of this page goes to their Vesta.
+		window.location.reload();
+		return true;
+	},
+	onConnected: async (hello) => {
 		const isReconnect = hasConnectedOnce;
 		hasConnectedOnce = true;
 		setStatus("connected", "");
