@@ -36,6 +36,8 @@ test.use({
 	permissions: ["microphone"],
 });
 
+const TWO = { deltas: ["Demain, il fera beau. ", "Prends quand même un pull. "] };
+
 function answer(user) {
 	if (user.includes("Lyon")) return { deltas: ["À Lyon, il ", "pleuvra."] };
 	if (user.includes("album")) return { deltas: ["Je crée l'album. "], hang: true };
@@ -187,6 +189,35 @@ test.describe("Family voice conversation", () => {
 			.click();
 		await expect.poll(() => server.log.streamed[0].cut).toBe(true);
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+	});
+
+	for (const wrong of ["refused", "too many", "empty", "early", "wav"]) {
+		test(`a stream that goes wrong before it is heard is asked again whole: ${wrong}`, async ({ page }) => {
+			server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer: () => TWO, breaks: () => wrong });
+			if (wrong === "too many")
+				await page.route("**/speech", (route) => route.fulfill({ status: 429, json: { ok: false } }));
+			await open(page);
+			await talk(page).click();
+			await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
+			await expect(panel(page)).toHaveAttribute("data-state", "listening", { timeout: 15_000 });
+			const said = server.log.whole.filter((text) => text !== "OK.");
+			expect(said).toEqual(["Demain, il fera beau.", "Prends quand même un pull."]);
+		});
+	}
+
+	test("a stream cut while it is heard goes on with the next sentence", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, {
+			heard: [FIRST],
+			answer: () => TWO,
+			clipSeconds: () => 2,
+			breaks: (text) => (text.startsWith("Demain") ? "late" : null),
+		});
+		await open(page);
+		await talk(page).click();
+		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
+		await expect(panel(page)).toHaveAttribute("data-state", "listening", { timeout: 15_000 });
+		expect(server.log.streamed.map((s) => s.text)).toEqual(["Demain, il fera beau.", "Prends quand même un pull."]);
+		expect(server.log.whole.filter((text) => text !== "OK.")).toEqual([]);
 	});
 
 	test("an Android phone is told once to turn the volume up", async ({ page }) => {

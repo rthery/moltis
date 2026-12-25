@@ -21,6 +21,13 @@ function speechSamples(seconds, volume = 0.3) {
 	return samples;
 }
 
+function rawSamples(seconds) {
+	const samples = speechSamples((seconds * STREAM_RATE) / RATE, 0.05);
+	const bytes = Buffer.alloc(samples.length * 2);
+	for (let i = 0; i < samples.length; i++) bytes.writeInt16LE(Math.round(samples[i] * 32_767), i * 2);
+	return bytes;
+}
+
 function wav(samples) {
 	const out = Buffer.alloc(44 + samples.length * 2);
 	out.write("RIFF", 0);
@@ -69,10 +76,11 @@ function readBody(req) {
 /**
  * `heard` holds the transcripts to return, in order; the last one repeats.
  * `answer(text)` returns `{ deltas, hang }` for a user message, `clipSeconds(text)` the length of a spoken clip, and
- * `cost` the seconds it takes to make one second of a streamed one.
+ * `cost` the seconds it takes to make one second of a streamed one. `breaks(text)` tells how a stream goes wrong:
+ * "refused", "empty", "early" (before it can start playing), "late", or "wav" for another kind of sound.
  */
-function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4, cost = 0 }) {
-	const log = { transcribed: [], spoken: [], streamed: [], chats: [] };
+function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4, cost = 0, breaks = () => null }) {
+	const log = { transcribed: [], spoken: [], streamed: [], whole: [], chats: [] };
 	let next = 0;
 
 	async function transcribe(req, res) {
@@ -87,13 +95,16 @@ function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4, co
 	async function speak(req, res) {
 		const body = JSON.parse((await readBody(req)).toString());
 		log.spoken.push(body.input);
-		if (body.stream) return stream(body, res);
+		const wrong = body.stream ? breaks(body.input) : null;
+		if (wrong === "refused") return res.writeHead(500).end();
+		if (body.stream && wrong !== "wav") return stream(body, res, wrong);
+		if (!body.stream) log.whole.push(body.input);
 		res.writeHead(200, { "content-type": "audio/wav" });
 		res.end(wav(speechSamples(clipSeconds(body.input), 0.05)));
 	}
 
 	/** Raw samples, in pieces that cut some of them in two. */
-	async function stream(body, res) {
+	async function stream(body, res, wrong) {
 		if (body.response_format !== "pcm") return res.writeHead(400).end();
 		const seconds = clipSeconds(body.input);
 		const entry = { text: body.input, startedAt: Date.now(), endedAt: null, cut: false };
@@ -102,12 +113,13 @@ function startFakeVoiceServer(port, { heard, answer, clipSeconds = () => 0.4, co
 			entry.cut = !entry.endedAt;
 		});
 		res.writeHead(200, { "content-type": "audio/pcm" });
-		const samples = speechSamples((seconds * STREAM_RATE) / RATE, 0.05);
-		const bytes = Buffer.alloc(samples.length * 2);
-		for (let i = 0; i < samples.length; i++) bytes.writeInt16LE(Math.round(samples[i] * 32_767), i * 2);
+		const bytes = rawSamples(seconds);
 		const piece = PIECE_S * STREAM_RATE * 2 + 1;
+		if (wrong === "empty") return res.end();
+		const last = { early: piece, late: bytes.length * 0.8 }[wrong] ?? Number.POSITIVE_INFINITY;
 		for (let at = 0; at < bytes.length && !res.destroyed; at += piece) {
 			if (cost) await new Promise((resolve) => setTimeout(resolve, PIECE_S * cost * 1000));
+			if (at >= last) return setTimeout(() => res.destroy(), 300);
 			res.write(bytes.subarray(at, at + piece));
 		}
 		if (res.destroyed) return;

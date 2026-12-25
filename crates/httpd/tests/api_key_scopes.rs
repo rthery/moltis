@@ -929,6 +929,16 @@ async fn a_sentence_is_streamed_to_a_writer_only() {
         assert!(!resp.text().await.unwrap().contains("no voice for"));
     }
 
+    // Streams and whole clips share the places.
+    let places = &moltis_gateway::voice::SPEECH_PLACES;
+    let held = places
+        .acquire_many(places.available_permits() as u32)
+        .await
+        .unwrap();
+    let busy = say("Bonjour").bearer_auth(&cluster.write_key).send().await;
+    assert_eq!(busy.unwrap().status(), 429);
+    drop(held);
+
     // Only the page's own fields: a caller cannot pick another provider.
     let resp = client
         .post(&url)

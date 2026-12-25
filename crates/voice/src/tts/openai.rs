@@ -8,7 +8,10 @@ use {
     anyhow::{Context, Result, anyhow},
     async_trait::async_trait,
     futures::{StreamExt, TryStreamExt},
-    reqwest::Client,
+    reqwest::{
+        Client,
+        header::{CONTENT_TYPE, HeaderValue},
+    },
     secrecy::{ExposeSecret, Secret},
     serde::Serialize,
 };
@@ -155,6 +158,28 @@ impl OpenAiTts {
     }
 }
 
+/// Whether an answer is 24 kHz mono samples. One that does not say is trusted.
+fn is_raw_speech(content_type: Option<&HeaderValue>) -> bool {
+    let Some(content_type) = content_type else {
+        return true;
+    };
+    let mut parts = content_type.to_str().unwrap_or_default().split(';');
+    let kind = parts.next().unwrap_or_default().trim();
+    ["audio/pcm", "audio/x-pcm", "application/octet-stream"]
+        .iter()
+        .any(|raw| kind.eq_ignore_ascii_case(raw))
+        && parts
+            .filter_map(|part| part.split_once('='))
+            .all(|(name, value)| {
+                let value = value.trim().trim_matches('"');
+                match name.trim().to_ascii_lowercase().as_str() {
+                    "rate" => value == "24000",
+                    "channels" => value == "1",
+                    _ => true,
+                }
+            })
+}
+
 #[async_trait]
 impl TtsProvider for OpenAiTts {
     fn id(&self) -> &'static str {
@@ -205,16 +230,21 @@ impl TtsProvider for OpenAiTts {
         true
     }
 
-    async fn synthesize_stream(&self, request: SynthesizeRequest) -> Result<AudioStream> {
+    async fn synthesize_stream(&self, request: SynthesizeRequest) -> Result<Option<AudioStream>> {
         // OpenAI streams without being asked; local servers use this field.
         let stream = (self.base_url != API_BASE).then_some(true);
         let response = self
             .request(&request, Self::response_format(AudioFormat::Pcm), stream)
             .await?;
-        Ok(response
-            .bytes_stream()
-            .map_err(|e| anyhow!(e).context("speech stream cut"))
-            .boxed())
+        if !is_raw_speech(response.headers().get(CONTENT_TYPE)) {
+            return Ok(None);
+        }
+        Ok(Some(
+            response
+                .bytes_stream()
+                .map_err(|e| anyhow!(e).context("speech stream cut"))
+                .boxed(),
+        ))
     }
 }
 
@@ -385,6 +415,7 @@ mod tests {
             .synthesize_stream(request)
             .await
             .unwrap()
+            .unwrap()
             .try_collect()
             .await
             .unwrap();
@@ -392,5 +423,33 @@ mod tests {
 
         let refused = provider.synthesize_stream(SynthesizeRequest::default());
         assert!(refused.await.is_err(), "a 404 is an error, not sound");
+    }
+
+    #[tokio::test]
+    async fn another_kind_of_sound_is_not_played_as_raw_samples() {
+        for (kind, raw) in [
+            ("audio/pcm", true),
+            ("audio/PCM; rate=24000; channels=1", true),
+            ("application/octet-stream", true),
+            ("audio/pcm;rate=16000", false),
+            ("audio/pcm;rate=24000;channels=2", false),
+            ("audio/L16;rate=24000", false),
+            ("audio/wav", false),
+            ("audio/mpeg", false),
+            ("application/json", false),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(path("/audio/speech"))
+                .respond_with(ResponseTemplate::new(200).set_body_raw([1, 2], kind))
+                .mount(&server)
+                .await;
+            let provider = OpenAiTts::with_defaults(None, Some(server.uri()), None, None);
+            let stream = provider
+                .synthesize_stream(SynthesizeRequest::default())
+                .await
+                .unwrap();
+            assert_eq!(stream.is_some(), raw, "{kind}");
+        }
+        assert!(is_raw_speech(None));
     }
 }

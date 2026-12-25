@@ -1186,14 +1186,7 @@ pub(super) fn register(reg: &mut MethodRegistry) {
             "tts.convert",
             Box::new(|ctx| {
                 Box::pin(async move {
-                    let mut params = ctx.params.clone();
-
-                    crate::voice_persona::resolve_into_params(&ctx.state.services, &mut params)
-                        .await;
-                    ctx.state
-                        .services
-                        .tts
-                        .convert(params)
+                    crate::voice::whole_speech(&ctx.state.services, ctx.params.clone())
                         .await
                         .map_err(ErrorShape::from)
                 })

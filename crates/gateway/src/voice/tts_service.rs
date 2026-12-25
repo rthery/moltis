@@ -17,9 +17,12 @@ use moltis_voice::{
 use crate::services::{ServiceError, ServiceResult, SpeechStream, TtsService};
 
 use super::{
-    is_local_endpoint, load_voice_config, private_speech_refusal, resolve_openai_key,
-    resolve_openai_tts_base_url,
+    SPEECH_PLACES, is_local_endpoint, load_voice_config, private_speech_refusal,
+    resolve_openai_key, resolve_openai_tts_base_url,
 };
+
+/// How long a whole clip waits for one of the `SPEECH_PLACES`.
+const PLACE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Live TTS service that delegates to voice providers.
 /// Reads fresh config on each operation to pick up changes.
@@ -207,7 +210,20 @@ impl LiveTtsService {
     }
 }
 
-/// `TtsService::convert_stream` in the voice of the session's persona.
+/// `TtsService::convert` in the voice of the session's persona, once there is a place.
+pub async fn whole_speech(
+    services: &crate::services::GatewayServices,
+    mut params: Value,
+) -> ServiceResult {
+    let _place = tokio::time::timeout(PLACE_WAIT, SPEECH_PLACES.acquire())
+        .await
+        .map_err(|_| ServiceError::message("too much speech at once"))?;
+    crate::voice_persona::resolve_into_params(services, &mut params).await;
+    services.tts.convert(params).await
+}
+
+/// `TtsService::convert_stream` in the voice of the session's persona. The caller holds one of
+/// the `SPEECH_PLACES` for as long as the stream lives.
 pub async fn stream_speech(
     services: &crate::services::GatewayServices,
     mut params: Value,
@@ -583,6 +599,9 @@ impl TtsService for LiveTtsService {
                 warn!(%provider, error = %prepared.loggable(&e), "speech stream refused");
                 ServiceError::message(format!("TTS synthesis failed: {e}"))
             })?;
+        let Some(stream) = stream else {
+            return Ok(None);
+        };
         let stream = stream.map_err(move |e| {
             warn!(%provider, error = %loggable(private, &e), "speech stream cut");
             ServiceError::message(e)
@@ -770,5 +789,22 @@ api_key = "k"
         // Result depends on whether TTS is enabled and configured
         // We just verify it returns a proper result (ok or error)
         let _ = result;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn whole_clips_wait_for_a_place_like_streams() {
+        let services = crate::services::GatewayServices::noop();
+        let refusal = async || {
+            whole_speech(&services, json!({ "text": "Bonjour" }))
+                .await
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(refusal().await, "tts not available");
+        let all = SPEECH_PLACES.available_permits() as u32;
+        let held = SPEECH_PLACES.acquire_many(all).await.unwrap();
+        assert_eq!(refusal().await, "too much speech at once");
+        drop(held);
+        assert_eq!(refusal().await, "tts not available");
     }
 }

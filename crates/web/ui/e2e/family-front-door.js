@@ -24,6 +24,7 @@ function forwardRequest(req, res) {
 		},
 		(reply) => {
 			res.writeHead(reply.statusCode, reply.rawHeaders);
+			reply.on("error", () => res.destroy());
 			reply.pipe(res);
 		},
 	);

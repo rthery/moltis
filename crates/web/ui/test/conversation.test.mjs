@@ -38,6 +38,7 @@ function setup(overrides = {}) {
 		},
 		abort: async (runId) => log.aborted.push(runId),
 		synthesize: async (text) => text,
+		wholeClip: async () => assert.fail("nothing broke"),
 		approvalNotice: (language) => `notice:${language}`,
 		speaker,
 		setDeaf: (deaf) => {
@@ -230,6 +231,71 @@ test("a dead speech server ends the conversation once", async () => {
 	await answering.run({ state: "delta", runId: "run-1", text: "Bonjour à toi. " });
 	await answering.run({ state: "final", runId: "run-1" });
 	assert.deepEqual(answering.log.failed, ["speech"]);
+});
+
+/** Streams that break in the first sentence, before or after it is heard. */
+function breaking(heard, wholeClip) {
+	const c = setup({
+		synthesize: async (text) => ({ text }),
+		wholeClip: async (text) => {
+			c.log.whole.push(text);
+			return wholeClip();
+		},
+	});
+	c.log.whole = [];
+	const play = c.speaker.play;
+	c.speaker.play = async function (audio, began) {
+		if (audio.text !== "Un matin calme.") return play.call(this, audio, began);
+		if (heard) began();
+		throw new Error("cut");
+	};
+	return c;
+}
+
+const TWO = { state: "delta", runId: "run-1", text: "Un matin calme. Un soir plus calme. " };
+
+test("a stream broken before it is heard is asked again whole", async () => {
+	const clip = new ArrayBuffer(8);
+	const c = breaking(false, () => clip);
+	await c.say("Raconte");
+	await c.run(TWO);
+	assert.deepEqual(c.log.whole, ["Un matin calme."]);
+	assert.deepEqual(c.log.spoken, [clip, { text: "Un soir plus calme." }]);
+	assert.deepEqual(c.log.failed, []);
+	assert.equal(c.log.snapshot.state, "speaking");
+});
+
+test("a stream broken once heard goes on with the next sentence", async () => {
+	const c = breaking(true, () => assert.fail("it would be said twice"));
+	await c.say("Raconte");
+	await c.run(TWO);
+	await c.run({ state: "final", runId: "run-1" });
+	assert.deepEqual(c.log.spoken, [{ text: "Un soir plus calme." }]);
+	assert.deepEqual(c.log.failed, []);
+	await c.finishPlaying();
+	assert.equal(c.log.snapshot.state, "listening");
+});
+
+test("a whole clip that fails too ends the conversation with a notice", async () => {
+	const c = breaking(false, () => {
+		throw new Error("down");
+	});
+	await c.say("Raconte");
+	await c.run(TWO);
+	assert.deepEqual(c.log.failed, ["speech"]);
+});
+
+test("an answer stopped while its stream breaks is not asked again", async () => {
+	let cut;
+	const c = breaking(false, () => assert.fail("nobody waits for it"));
+	c.speaker.play = () => new Promise((_, reject) => (cut = reject));
+	await c.say("Raconte");
+	await c.run(TWO);
+	c.conversation.tap();
+	cut(new Error("cut"));
+	await settled();
+	assert.deepEqual(c.log.whole, []);
+	assert.deepEqual(c.log.failed, []);
 });
 
 test("a message that cannot be sent goes back to listening", async () => {

@@ -58,6 +58,7 @@ export class Player {
 		const generation = this.generation;
 		const buffer = await this.context.decodeAudioData(audio);
 		if (generation !== this.generation) return;
+		if (buffer.length === 0) throw new Error("empty clip");
 		this.queue(buffer);
 		began();
 	}
@@ -116,6 +117,7 @@ export class Player {
 				flush();
 			}
 			if (generation !== this.generation) return;
+			if (!started && waiting.length === 0) throw new Error("empty speech stream");
 			pace.done();
 			flush();
 		} catch (error) {

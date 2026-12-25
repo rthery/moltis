@@ -12,20 +12,15 @@ use {
         response::{IntoResponse, Response},
     },
     futures::StreamExt,
-    moltis_gateway::{auth::AuthIdentity, services::ServiceError},
+    moltis_gateway::{auth::AuthIdentity, services::ServiceError, voice::SPEECH_PLACES},
     serde::{Deserialize, Serialize},
-    tokio::sync::Semaphore,
 };
 
 /// Room for `MAX_CHARS` characters, escaped.
 pub const MAX_BODY: usize = 16 * 1024;
 /// The page sends one sentence at a time, cut well below this.
 const MAX_CHARS: usize = 1_000;
-/// Sentences spoken at once, for everyone.
-const MAX_STREAMS: usize = 6;
 const CONTENT_TYPE: &str = "audio/pcm;rate=24000";
-
-static STREAMS: Semaphore = Semaphore::const_new(MAX_STREAMS);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -72,7 +67,7 @@ pub async fn session_speech(
     if request.text.chars().count() > MAX_CHARS {
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "SPEECH_TOO_LONG");
     }
-    let Ok(permit) = STREAMS.try_acquire() else {
+    let Ok(permit) = SPEECH_PLACES.try_acquire() else {
         return refuse(StatusCode::TOO_MANY_REQUESTS, "SPEECH_BUSY");
     };
 

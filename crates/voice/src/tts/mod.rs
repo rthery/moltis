@@ -184,7 +184,8 @@ pub trait TtsProvider: Send + Sync {
     }
 
     /// Convert text to speech, giving the sound as it is made. The request's format is ignored.
-    async fn synthesize_stream(&self, _request: SynthesizeRequest) -> Result<AudioStream> {
+    /// `None` when the answer is another kind of sound.
+    async fn synthesize_stream(&self, _request: SynthesizeRequest) -> Result<Option<AudioStream>> {
         anyhow::bail!("{} does not stream speech", self.name())
     }
 }

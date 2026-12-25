@@ -24,7 +24,7 @@ class FakeAudio {
 	close = async () => undefined;
 	createBuffer(_channels, length, rate) {
 		const data = new Float32Array(length);
-		return { duration: length / rate, getChannelData: () => data };
+		return { length, duration: length / rate, getChannelData: () => data };
 	}
 	createBufferSource() {
 		const source = { connect: () => undefined, stop: () => undefined };
@@ -170,6 +170,32 @@ test("a cut stream is an error, unless the answer was stopped", async () => {
 	player.stop();
 	await stopped.cut();
 	await quiet;
+});
+
+test("a stream or a clip without sound is an error", async () => {
+	const { log, player, play, audio } = setup();
+	const empty = stream(20);
+	const failing = assert.rejects(play(empty.speech), /empty/);
+	await empty.end();
+	await failing;
+	audio.decodeAudioData = async () => audio.createBuffer(1, 0, RATE);
+	await assert.rejects(play(new ArrayBuffer(44)), /empty/);
+	assert.equal(log.began, 0);
+	assert.equal(player.playing, false);
+});
+
+test("a sentence cut after its start plays what came, and frees the player", async () => {
+	const { log, player, play, audio } = setup();
+	const s = stream(20);
+	const failing = assert.rejects(play(s.speech), /cut/);
+	await s.seconds(1.5);
+	assert.equal(log.began, 1);
+	await s.cut();
+	await failing;
+	assert.equal(player.playing, true);
+	audio.advance(5);
+	assert.equal(player.playing, false);
+	assert.equal(log.idle, 1);
 });
 
 test("the next answer uses the speed of the last one", () => {

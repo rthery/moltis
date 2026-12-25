@@ -44,6 +44,8 @@ export interface Ports {
 	send(text: string, language: string | null): Promise<string | undefined>;
 	abort(runId: string): Promise<unknown>;
 	synthesize(text: string, language: string | null, signal: AbortSignal): Promise<ArrayBuffer | SpeechStream>;
+	/** The same as one clip, for a stream that broke before it was heard. */
+	wholeClip(text: string, language: string | null): Promise<ArrayBuffer>;
 	/** What to say when a tool waits for a tap. */
 	approvalNotice(language: string | null): string;
 	speaker: Speaker;
@@ -310,9 +312,7 @@ export class Conversation {
 		turn.pumping = true;
 		try {
 			for (let text = turn.queue.shift(); text; text = turn.queue.shift()) {
-				const audio = await this.ports.synthesize(text, this.language, turn.speech.signal);
-				if (this.closed || turn !== this.turn) return;
-				await this.ports.speaker.play(audio, () => this.began(turn, text));
+				await this.speak(turn, text);
 				if (this.closed || turn !== this.turn) return;
 			}
 		} catch (error) {
@@ -322,6 +322,27 @@ export class Conversation {
 			turn.pumping = false;
 		}
 		this.settle();
+	}
+
+	private async speak(turn: Turn, text: string): Promise<void> {
+		let heard = false;
+		const began = (): void => {
+			heard = true;
+			this.began(turn, text);
+		};
+		const language = this.language;
+		const audio = await this.ports.synthesize(text, language, turn.speech.signal);
+		if (this.closed || turn !== this.turn) return;
+		try {
+			await this.ports.speaker.play(audio, began);
+		} catch (error) {
+			if (audio instanceof ArrayBuffer) throw error;
+			// What was heard is not said twice: the answer goes on with its next sentence.
+			if (heard || this.closed || turn !== this.turn) return;
+			const clip = await this.ports.wholeClip(text, language);
+			if (this.closed || turn !== this.turn) return;
+			await this.ports.speaker.play(clip, began);
+		}
 	}
 
 	private began(turn: Turn, text: string): void {

@@ -216,6 +216,7 @@ class VoiceSession {
 			send: (text, language) => sendSpokenTurn(text, language, this.sessionKey),
 			abort: (runId) => sendRpc("chat.abort", { runId, sessionKey: this.sessionKey }),
 			synthesize: (text, language, signal) => this.synthesize(text, language, signal),
+			wholeClip: (text, language) => wholeClip(this.sessionKey, text, language),
 			approvalNotice: (language) => APPROVAL_NOTICE[spokenLanguage(language)],
 			speaker: this.player,
 			setDeaf: (deaf) => this.capture.setDeaf(deaf),
