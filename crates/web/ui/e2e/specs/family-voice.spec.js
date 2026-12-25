@@ -51,6 +51,12 @@ function warmed(chat) {
 }
 
 const panel = (page) => page.getByRole("region", { name: "Voice conversation" });
+const box = (page) => page.locator("#chatComposer");
+const control = (page, name) => panel(page).getByRole("button", { name, exact: true });
+
+/** The part of the answer in grey, not heard yet. */
+const unsaid = (page) =>
+	page.evaluate(() => [...(CSS.highlights.get("vesta-unsaid") ?? [])].map((range) => range.toString()).join(""));
 const talk = (page) => page.getByRole("button", { name: "Talk", exact: true });
 
 /** Records every state the panel goes through, and the microphone tracks. */
@@ -97,12 +103,13 @@ test.describe("Family voice conversation", () => {
 		await open(page);
 		await talk(page).click();
 		await expect(panel(page)).toBeVisible();
-		await expect(page.locator("#chatComposer")).toBeHidden();
+		await expect(page.locator("#chatInput")).toBeVisible();
 
 		const messages = page.locator("#messages");
 		await expect(messages.locator(".msg.user")).toHaveText([FIRST], { timeout: 15_000 });
 		await expect(panel(page)).toHaveAttribute("data-state", "speaking");
-		await expect(panel(page).getByText("Talk or tap here to interrupt.")).toBeVisible();
+		await expect(page.locator("#chatInput")).toHaveAttribute("placeholder", "Speaking");
+		await expect(control(page, "Stop speaking")).toBeVisible();
 
 		await expect(messages.locator(".msg.user")).toHaveText([FIRST, SECOND], { timeout: 15_000 });
 		await expect(messages.locator(".msg.assistant").last()).toContainText("À Lyon, il pleuvra.");
@@ -134,7 +141,7 @@ test.describe("Family voice conversation", () => {
 		await expect(page.locator("#messages audio")).toHaveCount(0);
 		await expect(page.locator('#messages [title="Voice it"]')).toHaveCount(0);
 
-		await panel(page).getByRole("button", { name: "End" }).click();
+		await control(page, "End voice").click();
 		await expect(panel(page)).toHaveCount(0);
 		await expect(page.locator("#chatInput")).toBeVisible();
 		await expect(talk(page)).toBeFocused();
@@ -171,9 +178,7 @@ test.describe("Family voice conversation", () => {
 		await open(page);
 		await talk(page).click();
 		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
-		await panel(page)
-			.getByRole("button", { name: /Speaking/ })
-			.click();
+		await control(page, "Stop speaking").click();
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
 	});
 
@@ -184,9 +189,7 @@ test.describe("Family voice conversation", () => {
 		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
 		expect(server.log.streamed).toHaveLength(1);
 		expect(server.log.streamed[0].endedAt).toBeNull();
-		await panel(page)
-			.getByRole("button", { name: /Speaking/ })
-			.click();
+		await control(page, "Stop speaking").click();
 		await expect.poll(() => server.log.streamed[0].cut).toBe(true);
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
 	});
@@ -228,7 +231,7 @@ test.describe("Family voice conversation", () => {
 		await open(page);
 		await talk(page).click();
 		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
-		await expect(panel(page)).toContainText("Turn the volume up");
+		await expect(page.locator(".family-voice-hint")).toContainText("Turn the volume up");
 		expect(await page.evaluate(() => localStorage.getItem("vesta_voice_volume_hint"))).toBe("1");
 	});
 
@@ -246,7 +249,8 @@ test.describe("Family voice conversation", () => {
 		});
 		await expect(panel(page)).toHaveAttribute("data-state", "approval");
 		await expect(page.locator("#approval-voice-1")).toBeVisible();
-		await expect(panel(page).getByRole("button", { name: /Waiting for your OK/ })).toBeDisabled();
+		await expect(page.locator("#chatInput")).toHaveAttribute("placeholder", "Waiting for your tap");
+		await expect(control(page, "Stop speaking")).toBeHidden();
 		await expect.poll(() => server.log.spoken).toContain("J'ai besoin de ton accord. Touche ton choix sur l'écran.");
 		await page.evaluate(() => document.getElementById("approval-voice-1").classList.add("is-resolved"));
 		await expect(panel(page)).not.toHaveAttribute("data-state", "approval");
@@ -259,7 +263,9 @@ test.describe("Family voice conversation", () => {
 		await expect(panel(page)).toHaveCount(0);
 		await expect(page.locator("#chatInput")).toBeVisible();
 		expect((await trackStates(page)).every((state) => state === "ended")).toBe(true);
-		await page.locator("#chatInput").fill("Bonjour");
+		server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer });
+		await page.getByRole("button", { name: "Try again" }).click();
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
 		await expect(page.getByRole("alert")).toHaveCount(0);
 	});
 
@@ -329,22 +335,74 @@ test.describe("Family voice conversation", () => {
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
 		await page.waitForTimeout(500);
 		await expect(panel(page)).toHaveCount(1);
-		await expect(page.locator("#chatComposer")).toBeHidden();
-		await panel(page).getByRole("button", { name: "End" }).click();
+		await expect(box(page)).toHaveAttribute("data-voice", "listening");
+		await control(page, "End voice").click();
 		await expect(panel(page)).toHaveCount(0);
-		await expect(page.locator("#chatComposer")).toBeVisible();
+		await expect(box(page)).not.toHaveAttribute("data-voice");
 	});
 
-	test("fits a 375 px phone", async ({ page }) => {
-		server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer });
+	test("a message typed during the conversation is answered aloud", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [], answer, clipSeconds: () => 2 });
 		await open(page);
-		await page.setViewportSize({ width: 375, height: 667 });
 		await talk(page).click();
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
-		const box = await panel(page).boundingBox();
-		expect(box.x).toBeGreaterThanOrEqual(0);
-		expect(box.x + box.width).toBeLessThanOrEqual(375);
-		const end = await panel(page).getByRole("button", { name: "End" }).boundingBox();
-		expect(end.height).toBeGreaterThanOrEqual(44);
+		await control(page, "Mute the microphone").click();
+		await expect(panel(page)).toHaveAttribute("data-state", "muted");
+		const input = page.locator("#chatInput");
+		await expect(input).toHaveAttribute("placeholder", "Microphone off");
+		await expect(page.locator("#sendBtn")).toBeHidden();
+		await input.fill("Et à Lyon ?");
+		await page.locator("#sendBtn").click();
+		await expect(input).toHaveValue("");
+		await expect(page.locator("#messages .msg.user")).toHaveText(["Et à Lyon ?"]);
+		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
+		await expect.poll(() => server.log.spoken).toContain("À Lyon, il pleuvra.");
+		await expect(panel(page)).toHaveAttribute("data-state", "muted", { timeout: 15_000 });
+		expect(await trackStates(page)).toEqual(["live"]);
+		expect(await page.evaluate(() => window.voiceTracks[0].enabled)).toBe(false);
+		await control(page, "Turn the microphone on").click();
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+		expect(await page.evaluate(() => window.voiceTracks[0].enabled)).toBe(true);
 	});
+
+	test("what was not heard yet is grey, until the end of the answer", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [], answer: () => TWO, clipSeconds: () => 2 });
+		await open(page);
+		await talk(page).click();
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+		await page.locator("#chatInput").fill("Et demain ?");
+		await page.locator("#chatInput").press("Enter");
+		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
+		await expect.poll(() => unsaid(page)).toMatch(/^\. Prends quand même un pull\.\s*$/);
+		await expect.poll(() => unsaid(page), { timeout: 10_000 }).toMatch(/^\.?\s*$/);
+		await expect(panel(page)).toHaveAttribute("data-state", "listening", { timeout: 15_000 });
+		expect(await page.evaluate(() => CSS.highlights.has("vesta-unsaid"))).toBe(false);
+	});
+
+	for (const [width, height] of [
+		[375, 667],
+		[1280, 800],
+	]) {
+		test(`the message box keeps its place and height, ${width} px wide`, async ({ page }) => {
+			server = await startFakeVoiceServer(PORT, { heard: [FIRST], answer, clipSeconds: () => 4 });
+			await open(page);
+			await page.setViewportSize({ width, height });
+			const before = await box(page).boundingBox();
+			await talk(page).click();
+			const shots = process.env.VOICE_SHOTS;
+			for (const state of ["listening", "speaking"]) {
+				await expect(panel(page)).toHaveAttribute("data-state", state, { timeout: 15_000 });
+				expect(await box(page).boundingBox()).toEqual(before);
+				if (shots) await page.screenshot({ path: `${shots}/${width}-${state}.png` });
+			}
+			for (const name of ["Stop speaking", "Mute the microphone", "End voice"]) {
+				const button = await control(page, name).boundingBox();
+				expect(button.width).toBeGreaterThanOrEqual(44);
+				expect(button.height).toBeGreaterThanOrEqual(44);
+				expect(button.x + button.width).toBeLessThanOrEqual(before.x + before.width);
+			}
+			await control(page, "End voice").click();
+			expect(await box(page).boundingBox()).toEqual(before);
+		});
+	}
 });

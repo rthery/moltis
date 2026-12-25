@@ -2,6 +2,7 @@
 
 import { Pace } from "./pace";
 import { type SpeechStream, STREAM_RATE } from "./speech-stream";
+import { rms } from "./wav";
 
 /** Head start for the first clip, so the audio thread never begins late. */
 const LEAD_S = 0.02;
@@ -35,14 +36,34 @@ export class Player {
 	private readonly context = new AudioContext({ sampleRate: STREAM_RATE });
 	private readonly sources = new Set<AudioBufferSourceNode>();
 	private readonly pace = new Pace();
+	private readonly meter = this.context.createAnalyser();
+	private readonly wave = new Float32Array(this.meter.fftSize);
 	private endsAt = 0;
 	private generation = 0;
 	/** A sentence has begun and more of it is still to come. */
 	private midSentence = false;
+	private startsAt = 0;
 
 	/** `onIdle` runs when the last queued clip has finished. */
 	constructor(private readonly onIdle: () => void) {
+		this.meter.connect(this.context.destination);
 		void this.context.resume();
+	}
+
+	/** The audio clock, which stands still in a pause. */
+	get now(): number {
+		return this.context.currentTime;
+	}
+
+	/** When the sentence that just began is heard, on that clock. */
+	get beganAt(): number {
+		return this.startsAt;
+	}
+
+	/** Loudness of what is heard right now. */
+	get level(): number {
+		this.meter.getFloatTimeDomainData(this.wave);
+		return rms(this.wave);
 	}
 
 	get playing(): boolean {
@@ -59,7 +80,7 @@ export class Player {
 		const buffer = await this.context.decodeAudioData(audio);
 		if (generation !== this.generation) return;
 		if (buffer.length === 0) throw new Error("empty clip");
-		this.queue(buffer);
+		this.startsAt = this.queue(buffer);
 		began();
 	}
 
@@ -101,9 +122,10 @@ export class Player {
 		let started = false;
 		const flush = (): void => {
 			if (waiting.length === 0) return;
-			this.queue(waiting.take(this.context));
+			const at = this.queue(waiting.take(this.context));
 			if (started) return;
 			started = true;
+			this.startsAt = at;
 			began();
 		};
 		try {
@@ -132,10 +154,10 @@ export class Player {
 		if (started && this.sources.size === 0) this.onIdle();
 	}
 
-	private queue(buffer: AudioBuffer): void {
+	private queue(buffer: AudioBuffer): number {
 		const source = this.context.createBufferSource();
 		source.buffer = buffer;
-		source.connect(this.context.destination);
+		source.connect(this.meter);
 		const at = Math.max(this.endsAt, this.context.currentTime + LEAD_S);
 		this.endsAt = at + buffer.duration;
 		this.sources.add(source);
@@ -143,5 +165,6 @@ export class Player {
 			if (this.sources.delete(source) && !this.playing) this.onIdle();
 		};
 		source.start(at);
+		return at;
 	}
 }

@@ -22,6 +22,7 @@ class FakeAudio {
 	resume = async () => undefined;
 	suspend = async () => undefined;
 	close = async () => undefined;
+	createAnalyser = () => ({ fftSize: 4, connect: () => undefined, getFloatTimeDomainData: () => undefined });
 	createBuffer(_channels, length, rate) {
 		const data = new Float32Array(length);
 		return { length, duration: length / rate, getChannelData: () => data };

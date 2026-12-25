@@ -960,6 +960,14 @@ export function chatAutoResize(): void {
 	S.chatInput.style.height = `${Math.min(S.chatInput.scrollHeight, 120)}px`;
 }
 
+let status: string | null = null;
+
+/** Shows a status in the empty message box, in place of its usual hint. */
+export function showStatusInComposer(text: string | null): void {
+	status = text;
+	updateCommandInputUI();
+}
+
 export function updateCommandInputUI(): void {
 	if (!S.chatInput) return;
 	const row = S.chatInput.closest(".chat-input-row");
@@ -982,12 +990,15 @@ export function updateCommandInputUI(): void {
 			: defaultChatInputPlaceholder(activeSession ? activeSession.toMeta() : null);
 		S.chatInput.setAttribute("aria-label", "Chat input");
 	}
+	if (status !== null) (S.chatInput as HTMLTextAreaElement).placeholder = status;
 	updateTokenBar();
 }
 
 export function setComposerStopButton(active: boolean, sessionKey: string = S.activeSessionKey): void {
 	const btn = S.$<HTMLButtonElement>("sendBtn");
 	if (!btn) return;
+	// A voice conversation has its own stop button: this one sends what is typed.
+	if (btn.closest("[data-voice]")) active = false;
 	const icon = btn.querySelector(".icon");
 	btn.classList.toggle("is-stop", active);
 	btn.classList.remove("is-stopping");

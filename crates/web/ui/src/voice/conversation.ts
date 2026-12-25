@@ -21,6 +21,8 @@ export interface VoiceSnapshot {
 	/** Vesta heard itself: only a tap interrupts from here on. */
 	tapOnly: boolean;
 	canInterrupt: boolean;
+	/** The user turned the microphone off. */
+	muted: boolean;
 }
 
 export interface RunEvent {
@@ -53,6 +55,8 @@ export interface Ports {
 	setGuarded(guarded: boolean): void;
 	changed(snapshot: VoiceSnapshot): void;
 	failed(reason: VoiceFailure, error: unknown): void;
+	/** A sentence is queued, right after the ones before it. */
+	saying?(text: string): void;
 	/** Milliseconds from the end of a turn being detected to the first sound. */
 	firstSound?(ms: number): void;
 }
@@ -99,6 +103,7 @@ export class Conversation {
 	private hearing = false;
 	private tapOnly = false;
 	private tail = false;
+	private muted = false;
 	private language: string | null = null;
 
 	constructor(private readonly ports: Ports) {}
@@ -121,6 +126,22 @@ export class Conversation {
 		this.hold = null;
 		void this.dropTurn();
 		this.refresh();
+	}
+
+	/** Vesta goes on speaking; only the microphone stops counting. */
+	mute(muted: boolean): void {
+		this.muted = muted;
+		this.refresh();
+	}
+
+	/** A message written during the conversation: it takes the place of what was going on, and is answered aloud. */
+	typed(text: string): void {
+		if (this.closed) return;
+		this.hold = null;
+		this.work = this.work.then(async () => {
+			await this.dropTurn();
+			if (!this.closed) await this.ask(text, performance.now(), null);
+		});
 	}
 
 	speech(event: SpeechEvent, wav: ArrayBuffer | null): void {
@@ -251,13 +272,13 @@ export class Conversation {
 			if (!text) return this.refresh();
 			this.language = transcript.language || this.language;
 			await this.dropTurn();
-			if (!this.closed) await this.ask(text, endedAt);
+			if (!this.closed) await this.ask(text, endedAt, this.language);
 		} catch (error) {
 			this.fail("speech", error);
 		}
 	}
 
-	private async ask(text: string, endedAt: number): Promise<void> {
+	private async ask(text: string, endedAt: number, language: string | null): Promise<void> {
 		const turn: Turn = {
 			stream: new SentenceStream(),
 			queue: [],
@@ -272,7 +293,7 @@ export class Conversation {
 		this.turn = turn;
 		this.refresh();
 		try {
-			const runId = await this.ports.send(text, this.language);
+			const runId = await this.ports.send(text, language);
 			turn.runId = runId;
 			if (this.turn !== turn && runId && !turn.done) {
 				this.dead.add(runId);
@@ -348,6 +369,7 @@ export class Conversation {
 	private began(turn: Turn, text: string): void {
 		if (this.closed || turn !== this.turn) return;
 		turn.spoken += ` ${text}`;
+		this.ports.saying?.(text);
 		this.holdForUser();
 		if (!turn.sounded) {
 			turn.sounded = true;
@@ -402,7 +424,7 @@ export class Conversation {
 	private refresh(): void {
 		if (this.closed) return;
 		const playing = this.ports.speaker.playing;
-		const deaf = this.approvals.size > 0 || (this.tapOnly && (playing || this.tail));
+		const deaf = this.muted || this.approvals.size > 0 || (this.tapOnly && (playing || this.tail));
 		if (deaf) {
 			this.hearing = false;
 			this.ahead = null;
@@ -418,6 +440,7 @@ export class Conversation {
 			hearing: this.hearing,
 			tapOnly: this.tapOnly,
 			canInterrupt: this.canInterrupt(),
+			muted: this.muted,
 		});
 	}
 }

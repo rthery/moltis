@@ -333,3 +333,29 @@ test("talking over the answer stops the speech still being made", async () => {
 	await c.say("Arrête.", "fr", 300);
 	assert.equal(signals[0].aborted, true);
 });
+
+test("a typed message replaces the answer and is spoken", async () => {
+	const c = await speaking();
+	c.conversation.typed("Et à Lyon ?");
+	await settled();
+	assert.equal(c.log.sent.at(-1), "Et à Lyon ?");
+	assert.deepEqual(c.log.aborted, ["run-1"]);
+	await c.run({ state: "delta", runId: "run-2", text: "Il pleuvra à Lyon demain. " });
+	assert.equal(c.log.spoken.at(-1), "Il pleuvra à Lyon demain.");
+});
+
+test("a muted microphone hears nothing, and the answer goes on", async () => {
+	const c = await speaking();
+	c.conversation.speech("start", null);
+	assert.equal(c.speaker.paused, true);
+	c.conversation.mute(true);
+	assert.equal(c.log.deaf, true);
+	assert.equal(c.speaker.paused, false);
+	assert.equal(c.log.snapshot.state, "speaking");
+	await c.run({ state: "final", runId: "run-1" });
+	await c.finishPlaying();
+	assert.equal(c.log.snapshot.state, "listening");
+	assert.equal(c.log.snapshot.muted, true);
+	c.conversation.mute(false);
+	assert.equal(c.log.deaf, false);
+});

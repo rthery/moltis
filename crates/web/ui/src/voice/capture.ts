@@ -33,6 +33,7 @@ export class Capture {
 	readonly endpointer = new Endpointer(faintMicrophone());
 	/** Time without any sound since the microphone opened; null once there was some. */
 	private soundless: number | null = 0;
+	private muted = false;
 	/** Drops the sound without closing the microphone. */
 	private deaf = false;
 	private frames: Float32Array[] = [];
@@ -51,6 +52,7 @@ export class Capture {
 				audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
 			});
 			this.stream = stream;
+			this.setMuted(this.muted);
 			if (this.closed) throw new DOMException("closed", "AbortError");
 			stream.getAudioTracks()[0]?.addEventListener("ended", () => {
 				if (!this.closed) this.events.lost();
@@ -72,6 +74,12 @@ export class Capture {
 		this.deaf = deaf;
 		this.endpointer.reset();
 		this.frames = [];
+	}
+
+	/** The device itself gives silence: nothing is heard or sent. */
+	setMuted(muted: boolean): void {
+		this.muted = muted;
+		for (const track of this.stream?.getAudioTracks() ?? []) track.enabled = !muted;
 	}
 
 	close(): void {
@@ -100,7 +108,7 @@ export class Capture {
 	}
 
 	private watchSound(level: number, ms: number): void {
-		if (this.soundless === null) return;
+		if (this.muted || this.soundless === null) return;
 		const before = this.soundless;
 		this.soundless = level > NO_SOUND ? null : before + ms;
 		if (this.soundless === null) {

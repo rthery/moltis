@@ -262,6 +262,14 @@ export function setMaybeRefreshFullContextFn(fn: () => void): void {
 }
 
 let sendInProgress = false;
+
+/** Takes a typed message of this chat into the voice conversation. False when there is none. */
+let toVoice: ((text: string, sessionKey: string) => boolean) | null = null;
+
+export function setVoiceForTyped(take: typeof toVoice): void {
+	toVoice = take;
+}
+
 const confirmedChannelSendTargets = new Set<string>();
 
 export function sendChat(): void {
@@ -326,6 +334,11 @@ async function sendChatAsync(): Promise<void> {
 		if (tryHandleLocalSlashCommand(text, hasAttachments)) return;
 		if (!(await confirmActiveChannelSend(sessionKey))) return;
 		const outgoingText = normalizeOutgoingText(text, hasAttachments);
+		if (!hasAttachments && toVoice?.(outgoingText, sessionKey)) {
+			rememberChatHistory(text);
+			resetComposerAfterSend();
+			return;
+		}
 		S.setChatSeq(S.chatSeq + 1);
 		const files = getPendingAttachments().length;
 		const msg = await buildChatMessage(outgoingText, S.chatSeq, text, sessionKey);
