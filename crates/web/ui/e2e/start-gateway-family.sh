@@ -130,4 +130,12 @@ export MOLTIS_E2E_CONFIG_TOML="${CONFIG_TOML}"
 export MOLTIS_E2E_RUNTIME_DIR="${REPO_ROOT}/target/e2e-runtime-${NAME}"
 export MOLTIS_FRONT_DOOR_OWNER="${MOLTIS_E2E_FAMILY_OWNER}"
 export MOLTIS_FRONT_DOOR_SECRET_FILE="${SECRET_FILE}"
+
+# An empty home: the real one holds logins of cloud providers, which the gateway would use.
+export RUSTUP_HOME="${RUSTUP_HOME:-${HOME}/.rustup}"
+export CARGO_HOME="${CARGO_HOME:-${HOME}/.cargo}"
+export HOME="${REPO_ROOT}/target/e2e-home-${NAME}"
+rm -rf "${HOME}"
+mkdir -p "${HOME}"
+unset XDG_CONFIG_HOME XDG_DATA_HOME OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
 exec node "${SCRIPT_DIR}/family-front-door.js"
