@@ -2,7 +2,12 @@
 //! given to the model with today's date. Small models misplace relative dates;
 //! resolving them here makes tool arguments right.
 
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use {
+    chrono::{Datelike, Duration, NaiveDate, Weekday},
+    moltis_config::AnswerLanguage,
+};
+
+use crate::language::written_language;
 
 /// Season boundaries (northern hemisphere): name, start month/day, end month/day.
 const SEASONS: [(&str, (u32, u32), (u32, u32)); 4] = [
@@ -121,7 +126,9 @@ pub fn calendar_block(today: NaiveDate) -> String {
 pub fn named_dates(message: &str, today: NaiveDate) -> Option<String> {
     let named = [
         named_days(message, today),
-        named_month_day(message, today).or_else(|| named_in_figures(message)),
+        day_with_year(message)
+            .map(|(said, date)| dated(message, &said, date))
+            .or_else(|| named_month_day(message, today)),
         named_seasons(message, today),
         named_years(message, today),
     ];
@@ -141,6 +148,7 @@ pub(crate) fn asked_range(message: &str, today: NaiveDate) -> (NaiveDate, NaiveD
         .split(|c: char| !c.is_ascii_digit() && c != '-')
         .filter_map(|word| word.parse().ok())
         .collect();
+    days.extend(day_with_year(message).map(|(_, date)| date));
     let low = message.to_lowercase();
     let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
     if days.is_empty() {
@@ -259,7 +267,7 @@ fn named_days(message: &str, today: NaiveDate) -> Option<String> {
 }
 
 /// A date in figures, the day first as in France ("14/07/2027"), unless only the month can be.
-fn named_in_figures(message: &str) -> Option<String> {
+fn in_figures(message: &str) -> Option<(String, NaiveDate)> {
     message
         .split(|c: char| !c.is_ascii_digit() && !matches!(c, '/' | '.' | '-'))
         .map(|word| word.trim_matches(['/', '.', '-']))
@@ -277,14 +285,42 @@ fn named_in_figures(message: &str) -> Option<String> {
             let (year, month, day) = (year.parse().ok()?, month.parse().ok()?, day.parse().ok()?);
             let date = NaiveDate::from_ymd_opt(year, month, day)
                 .or_else(|| NaiveDate::from_ymd_opt(year, day, month).filter(|_| c.len() == 4))?;
-            Some(format!("[{said}: {} {date}]", date.format("%A")))
+            Some((said.to_owned(), date))
         })
 }
 
-/// A day and month ("6 janvier", "January 6"), with its weekday when it has a year. Without
-/// one, the weekday in the message settles it; otherwise the last and the next one are given,
-/// for a photo or for an event.
-fn named_month_day(message: &str, today: NaiveDate) -> Option<String> {
+/// A date named with its year, in words or in figures. None when there is no such day.
+fn day_with_year(message: &str) -> Option<(String, NaiveDate)> {
+    let Some(named) = month_day(message) else {
+        return in_figures(message);
+    };
+    let date = NaiveDate::from_ymd_opt(named.year?, named.month, named.day)?;
+    Some((named.said, date))
+}
+
+/// The weekday in a sentence of the message's language: from "Monday" next to a French
+/// question, the model often said "mardi" (PEN-767).
+fn dated(message: &str, said: &str, date: NaiveDate) -> String {
+    let [french, _] = WEEKDAYS[date.weekday().num_days_from_monday() as usize];
+    if written_language(message) == Some(AnswerLanguage::En) {
+        format!("[{said} is a {}.]", date.format("%A"))
+    } else {
+        format!("[Le {said} est un {french}.]")
+    }
+}
+
+struct MonthDay {
+    /// The words that name it, the year included.
+    said: String,
+    day: u32,
+    month: u32,
+    year: Option<i32>,
+    /// The weekday just before, from Monday.
+    weekday: Option<usize>,
+}
+
+/// The first day and month the message names in words ("6 janvier", "January 6").
+fn month_day(message: &str) -> Option<MonthDay> {
     /// French, French without accents, English.
     const MONTHS: [[&str; 3]; 12] = [
         ["janvier", "janvier", "january"],
@@ -328,19 +364,43 @@ fn named_month_day(message: &str, today: NaiveDate) -> Option<String> {
         })?;
         Some((at, day, month))
     })?;
-    let said = words[at..at + 2].join(" ");
+    let year = words
+        .get(at + 2)
+        .filter(|word| word.len() == 4)
+        .and_then(|word| word.parse::<u16>().ok());
+    Some(MonthDay {
+        said: words[at..at
+            + if year.is_some() {
+                3
+            } else {
+                2
+            }]
+            .join(" "),
+        day,
+        month,
+        year: year.map(i32::from),
+        weekday: at.checked_sub(1).and_then(|before| {
+            WEEKDAYS
+                .iter()
+                .position(|names| names.contains(&words[before]))
+        }),
+    })
+}
+
+/// A day and month without its year. The weekday settles the year; otherwise the last and the
+/// next one are given, for a photo or for an event.
+fn named_month_day(message: &str, today: NaiveDate) -> Option<String> {
+    let MonthDay {
+        said,
+        day,
+        month,
+        year: None,
+        weekday,
+    } = month_day(message)?
+    else {
+        return None;
+    };
     let on = |year| NaiveDate::from_ymd_opt(year, month, day);
-    if let Some(year) = words.get(at + 2).filter(|word| word.len() == 4)
-        && let Ok(number) = year.parse::<u16>()
-    {
-        let date = on(i32::from(number))?;
-        return Some(format!("[{said} {year}: {} {date}]", date.format("%A")));
-    }
-    let weekday = at.checked_sub(1).and_then(|before| {
-        WEEKDAYS
-            .iter()
-            .position(|names| names.contains(&words[before]))
-    });
     if let Some(weekday) = weekday {
         let date = [0, 1, -1]
             .iter()
@@ -649,19 +709,19 @@ mod tests {
             ("Le 21 décembre", "[21 décembre: today]"),
             (
                 "Quel jour tombe le 14 juillet 2027 ?",
-                "[14 juillet 2027: Wednesday 2027-07-14]",
+                "[Le 14 juillet 2027 est un mercredi.]",
             ),
-            ("July 14th, 2027?", "[july 14th 2027: Wednesday 2027-07-14]"),
-            ("Le 14/07/2027 ?", "[14/07/2027: Wednesday 2027-07-14]"),
-            ("On 7/14/2027.", "[7/14/2027: Wednesday 2027-07-14]"),
-            ("2027-07-14", "[2027-07-14: Wednesday 2027-07-14]"),
             (
-                "Le 29 février 2028",
-                "[29 février 2028: Tuesday 2028-02-29]",
+                "What day is July 14th, 2027?",
+                "[july 14th 2027 is a Wednesday.]",
             ),
-            ("Le 6 janvier 2025", "[6 janvier 2025: Monday 2025-01-06]"),
-            ("Mardi 6 mars 2023", "[6 mars 2023: Monday 2023-03-06]"),
-            ("Né le 1er mai 1998", "[1er mai 1998: Friday 1998-05-01]"),
+            ("Le 14/07/2027 ?", "[Le 14/07/2027 est un mercredi.]"),
+            ("What is on 7/14/2027?", "[7/14/2027 is a Wednesday.]"),
+            ("2027-07-14", "[Le 2027-07-14 est un mercredi.]"),
+            ("Le 29 février 2028", "[Le 29 février 2028 est un mardi.]"),
+            ("Le 6 janvier 2025", "[Le 6 janvier 2025 est un lundi.]"),
+            ("Mardi 6 mars 2023", "[Le 6 mars 2023 est un lundi.]"),
+            ("Né le 1er mai 1998", "[Le 1er mai 1998 est un vendredi.]"),
         ] {
             assert_eq!(named(message).as_deref(), Some(dates), "{message}");
         }
@@ -681,6 +741,14 @@ mod tests {
             "é 6é janvier",
         ] {
             assert_eq!(named(message), None, "{message}");
+        }
+    }
+
+    #[test]
+    fn an_agenda_question_reads_the_day_of_its_year() {
+        let day = ymd(2027, 3, 8);
+        for message in ["J'ai quoi le 8 mars 2027 ?", "J'ai quoi le 08/03/2027 ?"] {
+            assert_eq!(asked_range(message, ymd(2026, 12, 21)), (day, day));
         }
     }
 
