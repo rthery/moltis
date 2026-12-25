@@ -40,9 +40,9 @@ const READS: [&str; 3] = [
     "mcp__diarium__event_get",
 ];
 
-const FRENCH_UNREAD: &str = "Je n'arrive pas à voir ton agenda pour le moment, alors je ne peux pas te dire ce qui y est prévu.";
-const ENGLISH_UNREAD: &str =
-    "I can't see your calendar right now, so I can't tell you what is planned.";
+const FRENCH_UNREAD: &str =
+    "Je ne vois pas ton agenda en ce moment, je ne sais donc pas ce qui est prévu.";
+const ENGLISH_UNREAD: &str = "I can't see your calendar right now, so I don't know what's planned.";
 
 const FRENCH_NONE: &str = "Tu n'as pas encore d'agenda dans Diarium, alors rien n'y est prévu.";
 const ENGLISH_NONE: &str = "You have no calendar in Diarium yet, so nothing is planned in it.";

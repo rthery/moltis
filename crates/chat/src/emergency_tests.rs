@@ -575,7 +575,7 @@ fn an_emergency_ends_with_a_last_text_and_never_in_silence() {
 
 #[test]
 fn the_way_to_something_else_is_a_new_chat() {
-    let new_chat = "ouvre une nouvelle discussion";
+    let new_chat = "ouvre une nouvelle conversation";
     for (first, kind) in FIRST {
         assert!(!text(&[first]).contains(new_chat));
         assert!(!text(&[first, "je fais quoi ?"]).contains(new_chat));

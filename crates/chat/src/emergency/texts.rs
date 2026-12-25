@@ -22,7 +22,7 @@ pub(super) enum Said {
 }
 
 pub(super) const NEW_CHAT: [&str; 2] = [
-    " Pour me parler d'autre chose, ouvre une nouvelle discussion.",
+    " Pour me parler d'autre chose, ouvre une nouvelle conversation.",
     " To talk about something else, start a new chat.",
 ];
 

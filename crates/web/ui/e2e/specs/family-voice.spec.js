@@ -186,7 +186,7 @@ test.describe("Family voice conversation", () => {
 		await open(page);
 		await talk(page).click();
 		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
-		await expect(panel(page)).toContainText("Turn the volume up");
+		await expect(panel(page)).toContainText("Turn it up");
 		expect(await page.evaluate(() => localStorage.getItem("vesta_voice_volume_hint"))).toBe("1");
 	});
 
@@ -213,7 +213,7 @@ test.describe("Family voice conversation", () => {
 	test("a dead speech server ends the conversation and leaves typing", async ({ page }) => {
 		await open(page);
 		await talk(page).click();
-		await expect(page.getByRole("alert")).toHaveText("Voice isn't answering right now. You can keep typing.");
+		await expect(page.getByRole("alert")).toHaveText("My voice isn't working right now. You can keep typing.");
 		await expect(panel(page)).toHaveCount(0);
 		await expect(page.locator("#chatInput")).toBeVisible();
 		expect((await trackStates(page)).every((state) => state === "ended")).toBe(true);

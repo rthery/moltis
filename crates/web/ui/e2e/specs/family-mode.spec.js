@@ -97,7 +97,7 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(page.locator("#newSessionBtn")).toBeHidden();
 		await expect(page.locator("#chatInput")).toHaveAttribute("placeholder", "Ask e2e-bot\u2026");
 		await expect(page.locator(".family-composer-hint")).toHaveText(
-			"e2e-bot can make mistakes, and asks before changing anything.",
+			"e2e-bot can be wrong. She asks before changing anything.",
 		);
 		await expect(page.locator("#attachBtn")).toBeHidden();
 	});
@@ -504,7 +504,7 @@ test.describe("Family mode (Vesta front door)", () => {
 		[
 			"expired",
 			"nobody answered the approval request for",
-			"Photos search \u00b7 no answer from you",
+			"Photos search \u00b7 you didn't answer",
 			"Photos search \u00b7 sans r\u00e9ponse de votre part",
 		],
 	]) {
@@ -775,7 +775,7 @@ test.describe("Family mode memories", () => {
 		await openMemories(page);
 		await page.goto("/settings/memory");
 		await expect(page.locator(".family-memory-empty")).toHaveText(
-			"Nothing saved yet. Say \u201cremember that\u2026\u201d in a chat.",
+			"Nothing yet. Say \u201cremember that\u2026\u201d in a chat.",
 		);
 		await expect(page.locator(".family-memory-row")).toHaveCount(0);
 		const main = page.locator("body");
@@ -803,7 +803,7 @@ test.describe("Family mode memories", () => {
 		await expectRpcOk(page, "memory.restore", { text: content });
 		await expectRpcOk(page, "system-event", memoryEvent("tool_call_start", { arguments: { content } }));
 		const line = page.locator("#tool-e2e-mem-e2e-mem-save");
-		await expect(line.locator(".family-tool-label")).toHaveText("Saving to your memories\u2026");
+		await expect(line.locator(".family-tool-label")).toHaveText("Remembering\u2026");
 		await expectRpcOk(page, "system-event", memoryEvent("tool_call_end", { success: true, result: { saved: true } }));
 		await expect(line.locator(".family-tool-label")).toHaveText("Saved to your memories");
 		await expect(line.locator(".family-tool-icon-ok")).toBeVisible();
@@ -1048,7 +1048,7 @@ test.describe("Family mode connected services", () => {
 	test("Connected services says so when the front door does not answer", async ({ page }) => {
 		await mockFrontDoor(page, [], { failList: true });
 		await page.goto("/settings/mcp");
-		await expect(page.locator(".family-services-empty")).toHaveText("Couldn't load your services. Try again later.");
+		await expect(page.locator(".family-services-empty")).toHaveText("Your services didn't load. Try again later.");
 	});
 
 	const authEvent = (state, toolCallId, extra = {}) => ({

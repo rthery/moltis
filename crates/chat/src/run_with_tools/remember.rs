@@ -27,15 +27,13 @@ const SAVE_TOOL: &str = "memory_save";
 pub(super) const LATE_SAVE_ID: &str = "late-save-";
 
 const FRENCH_NOTICE: &str =
-    "Je n'ai rien enregistré. Dites « Retiens que… » suivi de l'information à garder.";
-const ENGLISH_NOTICE: &str =
-    "Nothing was saved. Say \"Remember that…\" followed by what I should keep.";
-const FRENCH_PRIVATE_NOTICE: &str =
-    "Je n'ai rien enregistré : cette discussion est privée et n'est pas conservée.";
-const ENGLISH_PRIVATE_NOTICE: &str = "Nothing was saved: this chat is private and is not kept.";
+    "Je n'ai rien retenu. Dis « Retiens que… », puis ce que je dois garder.";
+const ENGLISH_NOTICE: &str = "Nothing was saved. Say \"Remember that…\", then what I should keep.";
+const FRENCH_PRIVATE_NOTICE: &str = "Je n'ai rien retenu : cette conversation est privée.";
+const ENGLISH_PRIVATE_NOTICE: &str = "Nothing was saved: this chat is private.";
 
-const FRENCH_SECRET_NOTICE: &str = "Je n'ai pas enregistré ce code ou ce mot de passe. Pour que je le garde quand même, dites « Retiens que… » suivi de l'information.";
-const ENGLISH_SECRET_NOTICE: &str = "I did not save this code or password. To have me keep it anyway, say \"Remember that…\" followed by what I should keep.";
+const FRENCH_SECRET_NOTICE: &str = "Je n'ai pas retenu ce code ou ce mot de passe. Si tu veux que je le garde quand même, dis « Retiens que… », puis ce que je dois garder.";
+const ENGLISH_SECRET_NOTICE: &str = "I didn't save this code or password. If you want me to anyway, say \"Remember that…\", then what I should keep.";
 
 /// What introduces a fact to keep; `true` for French.
 const FACT_LEADS: &[(&str, bool)] = &[

@@ -27,7 +27,7 @@ test.describe("Family mode: the sign-in ends", () => {
 		signedOut = true;
 		await socket.close();
 		const banner = page.locator("#familySessionBanner");
-		await expect(banner).toContainText("Signed out, sign in again");
+		await expect(banner).toContainText("You're signed out. Sign in again");
 		await expect(input).toHaveValue("half a sentence");
 
 		await banner.getByRole("button", { name: "Sign in" }).click();

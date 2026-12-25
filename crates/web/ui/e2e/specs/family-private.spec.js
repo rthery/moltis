@@ -97,7 +97,7 @@ test.describe("Family mode private chat", () => {
 
 		await say(page, "Read my health note");
 		await expect(page.locator("#messages .msg.assistant").last()).toContainText(MARKER, { timeout: 30_000 });
-		await expect(banner).toContainText("Private chat.");
+		await expect(banner).toContainText("Private chat, kept nowhere.");
 		expect(filesWith(PLAIN)).toEqual([]);
 		expect(await kept(page)).not.toContain(PLAIN);
 
