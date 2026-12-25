@@ -33,6 +33,7 @@ async fn active_tools_hides_unselected_tool() {
         None,
         None,
         AgentLoopLimits {
+            answer_on_last: false,
             max_iterations: Some(3),
         },
     )
@@ -362,4 +363,117 @@ async fn a_private_chat_runs_mcp_tools_and_memory_reads_only() {
     .await
     .unwrap();
     assert!(*rejected.lock().unwrap());
+}
+
+/// Calls a tool as long as it is given one, then writes a call as text, then answers.
+#[derive(Default)]
+struct NeverEnough {
+    without_tools: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl crate::model::LlmProvider for NeverEnough {
+    fn name(&self) -> &str {
+        "never-enough"
+    }
+
+    fn id(&self) -> &str {
+        "never-enough"
+    }
+
+    fn supports_tools(&self) -> bool {
+        true
+    }
+
+    async fn complete(
+        &self,
+        _: &[crate::model::ChatMessage],
+        _: &[serde_json::Value],
+    ) -> anyhow::Result<crate::model::CompletionResponse> {
+        anyhow::bail!("stream only")
+    }
+
+    fn stream(
+        &self,
+        messages: Vec<crate::model::ChatMessage>,
+    ) -> std::pin::Pin<Box<dyn tokio_stream::Stream<Item = crate::model::StreamEvent> + Send + '_>>
+    {
+        self.stream_with_tools(messages, vec![])
+    }
+
+    fn stream_with_tools(
+        &self,
+        messages: Vec<crate::model::ChatMessage>,
+        tools: Vec<serde_json::Value>,
+    ) -> std::pin::Pin<Box<dyn tokio_stream::Stream<Item = crate::model::StreamEvent> + Send + '_>>
+    {
+        let mut events = if tools.is_empty() {
+            let written =
+                r#"<tool_call>{"name": "echo_tool", "arguments": {"text": "hi"}}</tool_call>"#;
+            let said = match self
+                .without_tools
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            {
+                0 => written,
+                1 => "<tool_call>{broken",
+                _ => "Enough.",
+            };
+            vec![crate::model::StreamEvent::Delta(said.into())]
+        } else {
+            vec![
+                crate::model::StreamEvent::ToolCallStart {
+                    id: format!("call_{}", messages.len()),
+                    name: "echo_tool".into(),
+                    index: 0,
+                    metadata: None,
+                },
+                crate::model::StreamEvent::ToolCallArgumentsDelta {
+                    index: 0,
+                    delta: r#"{"text":"hi"}"#.into(),
+                },
+                crate::model::StreamEvent::ToolCallComplete { index: 0 },
+            ]
+        };
+        events.push(crate::model::StreamEvent::Done(
+            crate::model::Usage::default(),
+        ));
+        Box::pin(tokio_stream::iter(events))
+    }
+}
+
+#[tokio::test]
+async fn the_last_iteration_answers_without_tools_when_asked_to() {
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(EchoTool));
+    for answer_on_last in [true, false] {
+        let result = crate::runner::streaming::run_agent_loop_streaming_with_limits(
+            Arc::new(NeverEnough::default()),
+            &tools,
+            "You are a test bot.",
+            &UserContent::text("Hi"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            AgentLoopLimits {
+                max_iterations: Some(5),
+                answer_on_last,
+            },
+        )
+        .await;
+        match result {
+            Ok(result) => {
+                assert!(answer_on_last);
+                assert_eq!(
+                    (result.text.as_str(), result.tool_calls_made),
+                    ("Enough.", 4)
+                );
+            },
+            Err(error) => {
+                assert!(!answer_on_last && error.to_string().contains("max iterations (5)"));
+            },
+        }
+    }
 }

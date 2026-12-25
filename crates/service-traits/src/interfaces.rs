@@ -372,6 +372,11 @@ pub trait ChatService: Send + Sync {
         Err("chat not configured".into())
     }
 
+    /// Saves the fact a reply offered to remember.
+    async fn remember(&self, _params: Value) -> ServiceResult {
+        Err("chat not configured".into())
+    }
+
     async fn refresh_prompt_memory(&self, _params: Value) -> ServiceResult {
         Err("chat not configured".into())
     }

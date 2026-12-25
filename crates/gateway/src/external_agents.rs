@@ -954,6 +954,10 @@ impl ChatService for ExternalAgentChatService {
         self.inner.today(params).await
     }
 
+    async fn remember(&self, params: Value) -> ServiceResult {
+        self.inner.remember(params).await
+    }
+
     async fn full_context(&self, params: Value) -> ServiceResult {
         if let Some(context) = self.external_full_context(&params).await {
             return context;

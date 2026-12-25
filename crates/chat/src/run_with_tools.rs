@@ -81,6 +81,10 @@ mod remember;
 #[cfg(feature = "push-notifications")]
 use crate::channel_push::send_chat_push_notification;
 
+/// Model rounds of one answer in the family's chats. Of 900 measured answers, the ones that
+/// ended by themselves took 9 at most; a 4B model past that repeats its searches.
+const FAMILY_ITERATIONS: usize = 12;
+
 struct AbortTask(JoinHandle<()>);
 
 impl AbortTask {
@@ -127,6 +131,8 @@ pub(crate) async fn run_with_tools(
     sender_name: Option<String>,
     tool_controls: Option<AgentToolControls>,
     private_context: bool,
+    accepted: Option<crate::offer::Accepted>,
+    emergency: Option<String>,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
     let skills = if private_context {
@@ -135,11 +141,18 @@ pub(crate) async fn run_with_tools(
         &[]
     };
     let runtime_limits = persona.config.agent_runtime_limits(agent_id);
+    let family = moltis_auth::front_door::enabled();
+    let max_iterations = if family {
+        runtime_limits.max_iterations.min(FAMILY_ITERATIONS)
+    } else {
+        runtime_limits.max_iterations
+    };
+    let is_told = emergency.is_some();
     info!(
         agent_id,
         timeout_secs = runtime_limits.timeout_secs,
         timeout_source = runtime_limits.timeout_source.as_str(),
-        max_iterations = runtime_limits.max_iterations,
+        max_iterations,
         max_iterations_source = runtime_limits.max_iterations_source.as_str(),
         "resolved agent runtime limits"
     );
@@ -179,6 +192,17 @@ pub(crate) async fn run_with_tools(
             persona.config.memory.agent_write_mode,
         );
     }
+    let accepted_fact = accepted.as_ref().map(|offer| offer.fact.clone());
+    let held_saves = if let Some(offer) = accepted {
+        let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
+        let today = prompt_today_for_timezone_at(chrono::Utc::now(), timezone);
+        remember::accept(&mut filtered_registry, offer, today);
+        None
+    } else {
+        family
+            .then(|| remember::hold_unasked(&mut filtered_registry, user_content))
+            .flatten()
+    };
     let private_allowed = private_chat::is_local_provider(provider.name());
     if !private_allowed {
         filtered_registry =
@@ -198,7 +222,7 @@ pub(crate) async fn run_with_tools(
     // next to that message as `<recalled_context>`: in the system prompt they
     // would change it every turn and lose a local model's cache.
     let mut recalled_context: Option<String> = None;
-    if private_context && persona.config.memory.enable_prefetch {
+    if private_context && !is_told && persona.config.memory.enable_prefetch {
         let query_text = match user_content {
             UserContent::Text(t) => Some(t.as_str()),
             UserContent::Multimodal(parts) => parts.iter().find_map(|p| match p {
@@ -354,7 +378,16 @@ pub(crate) async fn run_with_tools(
     let provider_name_for_events = provider_name.to_string();
     let active_partial_for_events = active_partial_assistant.as_ref().map(Arc::clone);
     let (on_event, mut event_rx) = ordered_runner_event_callback();
-    let (save_check, on_event) = remember::SaveCheck::watch(user_content, on_event);
+    let (save_check, on_event) = remember::SaveCheck::watch(
+        user_content,
+        held_saves,
+        accepted_fact,
+        remember::foreign_words(
+            history_raw,
+            prompt_runtime_context.is_some_and(|context| context.host.at_home.is_some()),
+        ),
+        on_event,
+    );
     let buffer_text = crate::message_lifecycle::buffers_text(hook_registry.as_deref());
     let channel_stream_dispatcher = if buffer_text {
         None
@@ -1093,7 +1126,20 @@ pub(crate) async fn run_with_tools(
         }
     }));
 
+    // Inside the guards, which hold text back until it ends.
+    let provider = if moltis_auth::front_door::enabled() {
+        let language = user_text(user_content)
+            .and_then(crate::language::written_language)
+            .or(prompt_runtime_context.and_then(|context| context.host.answer_language));
+        crate::answer_cap::cap(
+            provider,
+            language != Some(moltis_config::AnswerLanguage::En),
+        )
+    } else {
+        provider
+    };
     let provider = match (user_text(user_content), prompt_runtime_context) {
+        _ if is_told => provider,
         (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
             let language = crate::language::written_language(text).or(context.host.answer_language);
             crate::agenda::guard(
@@ -1104,12 +1150,14 @@ pub(crate) async fn run_with_tools(
                     .filter(|message| message["role"] == "user")
                     .filter_map(|message| stored_text(&message["content"])),
                 today_in(sent_at, context.host.timezone.as_deref()),
+                context.host.timezone.as_deref(),
                 language == Some(moltis_config::AnswerLanguage::Fr),
                 &filtered_registry,
             )
         },
         _ => provider,
     };
+    let provider = crate::emergency::guard(provider, emergency);
     let provider_ref = provider.clone();
     let first_agent_future = run_agent_loop_streaming_with_limits(
         provider,
@@ -1123,7 +1171,8 @@ pub(crate) async fn run_with_tools(
         sender_name.clone(),
         Some(steer_inbox.clone()),
         AgentLoopLimits {
-            max_iterations: Some(runtime_limits.max_iterations),
+            max_iterations: Some(max_iterations),
+            answer_on_last: family,
         },
     );
     let first_result =
@@ -1241,7 +1290,8 @@ pub(crate) async fn run_with_tools(
                         sender_name,
                         Some(steer_inbox.clone()),
                         AgentLoopLimits {
-                            max_iterations: Some(runtime_limits.max_iterations),
+                            max_iterations: Some(max_iterations),
+                            answer_on_last: family,
                         },
                     );
                     await_with_agent_timeout(
@@ -1275,7 +1325,16 @@ pub(crate) async fn run_with_tools(
     };
     drop(steer_task);
 
-    if let Ok(run) = &mut result {
+    let remember_offer = (family && !is_told)
+        .then(|| {
+            save_check.offer(
+                &filtered_registry,
+                &tool_context,
+                effective_memory_text.unwrap_or_default(),
+            )
+        })
+        .flatten();
+    if !is_told && let Ok(run) = &mut result {
         let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
         run.tool_calls_made += save_check
             .settle(
@@ -1283,6 +1342,7 @@ pub(crate) async fn run_with_tools(
                 &tool_context,
                 &prompt_today_for_timezone_at(chrono::Utc::now(), timezone),
                 run.tool_calls_made,
+                remember_offer.as_deref(),
                 &on_event,
                 &mut run.text,
             )
@@ -1366,7 +1426,7 @@ pub(crate) async fn run_with_tools(
             )
             .await?;
             let is_silent = display_text.trim().is_empty();
-            let assistant_message_index = user_message_index + 1 + (tool_calls_made * 2);
+            let assistant_message_index = user_message_index + 1 + save_check.stored_messages();
 
             // Generate & persist TTS audio for voice-medium web UI replies.
             let mut audio_warning: Option<String> = None;
@@ -1422,7 +1482,10 @@ pub(crate) async fn run_with_tools(
                 client_seq,
             );
             #[allow(clippy::unwrap_used)] // serializing known-valid struct
-            let payload_val = serde_json::to_value(&final_payload).unwrap();
+            let mut payload_val = serde_json::to_value(&final_payload).unwrap();
+            if let Some(fact) = remember_offer.filter(|_| !is_silent) {
+                payload_val[crate::offer::FIELD] = fact.into();
+            }
 
             // From this point abort must lose: Done or a fallback reply can be
             // accepted by a channel immediately and cannot be rolled back.

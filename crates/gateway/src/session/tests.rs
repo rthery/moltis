@@ -686,6 +686,38 @@ mod tests {
         assert_eq!(mock_tts.convert_calls.load(Ordering::SeqCst), 0);
     }
 
+    #[tokio::test]
+    async fn reset_drops_the_offers_of_the_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        moltis_projects::run_migrations(&pool).await.unwrap();
+        moltis_sessions::run_migrations(&pool).await.unwrap();
+        let state = Arc::new(SessionStateStore::new(pool.clone()));
+        for (key, namespace) in [
+            ("a", "remember_offer"),
+            ("a", "other"),
+            ("b", "remember_offer"),
+        ] {
+            state.set(key, namespace, "run", "Tom").await.unwrap();
+        }
+        let service = LiveSessionService::new(
+            Arc::new(SessionStore::new(dir.path().to_path_buf())),
+            Arc::new(SqliteSessionMetadata::new(pool)),
+        )
+        .with_state_store(Arc::clone(&state));
+        service
+            .reset(serde_json::json!({ "key": "a" }))
+            .await
+            .unwrap();
+        for (key, namespace, left) in [
+            ("a", "remember_offer", 0),
+            ("a", "other", 1),
+            ("b", "remember_offer", 1),
+        ] {
+            assert_eq!(state.list(key, namespace).await.unwrap().len(), left);
+        }
+    }
+
     #[cfg(feature = "voice")]
     #[tokio::test]
     async fn voice_generate_uses_mp3_for_openai_compatible_tts() {
@@ -1463,5 +1495,40 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         assert!(!guard.has_been_read("side", Path::new("/tmp/demo.txt")));
+    }
+
+    #[tokio::test]
+    async fn a_copied_chat_keeps_its_emergency_and_a_reset_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        moltis_projects::run_migrations(&pool).await.unwrap();
+        moltis_sessions::run_migrations(&pool).await.unwrap();
+        let store = Arc::new(SessionStore::new(dir.path().to_path_buf()));
+        let metadata = Arc::new(SqliteSessionMetadata::new(pool.clone()));
+        let state = Arc::new(SessionStateStore::new(pool));
+        let service = LiveSessionService::new(Arc::clone(&store), Arc::clone(&metadata))
+            .with_state_store(Arc::clone(&state));
+        let (key, namespace) = ("session:emergency", "__emergency");
+        metadata.upsert(key, None).await.unwrap();
+        let told = "Call 15 or 112 right now. Stay on the line: they will tell you what to do. If it is not an emergency, tell me and I will answer you.";
+        let message = serde_json::json!({ "role": "assistant", "content": told });
+        store.append(key, &message).await.unwrap();
+        // Unreadable, so read again from the text above.
+        state.set(key, namespace, "alarm", "{}").await.unwrap();
+
+        let copy = service
+            .fork(serde_json::json!({ "key": key }))
+            .await
+            .unwrap();
+        let copy = copy["sessionKey"].as_str().unwrap();
+        let kept = state.get(copy, namespace, "alarm").await.unwrap().unwrap();
+        assert!(kept.contains("Medical"), "{kept}");
+
+        service
+            .reset(serde_json::json!({ "key": key }))
+            .await
+            .unwrap();
+        assert_eq!(state.get(key, namespace, "alarm").await.unwrap(), None);
+        assert!(state.get(copy, namespace, "alarm").await.unwrap().is_some());
     }
 }

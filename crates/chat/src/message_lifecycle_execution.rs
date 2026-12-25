@@ -261,26 +261,8 @@ impl LlmProvider for Provider {
     }
 }
 
-async fn execute(
-    hooks: Option<HookRegistry>,
-    events: Vec<StreamEvent>,
-) -> (Option<AssistantTurnOutput>, Arc<Runtime>, bool, Value) {
-    execute_mode(hooks, events, None).await
-}
-
-async fn execute_mode(
-    hooks: Option<HookRegistry>,
-    events: Vec<StreamEvent>,
-    tools: Option<ReplyMedium>,
-) -> (Option<AssistantTurnOutput>, Arc<Runtime>, bool, Value) {
-    let runtime = Arc::new(Runtime::default());
-    let state: Arc<dyn ChatRuntime> = runtime.clone();
-    let terminal = Arc::new(RwLock::new(HashSet::new()));
-    let drafts = Arc::new(RwLock::new(HashMap::from([(
-        "session".into(),
-        ActiveAssistantDraft::new("run", "test", "test", None),
-    )])));
-    let persona = PromptPersona {
+fn persona() -> PromptPersona {
+    PromptPersona {
         config: Default::default(),
         identity: Default::default(),
         user: Default::default(),
@@ -300,7 +282,29 @@ async fn execute_mode(
             path: None,
             file_source: None,
         },
-    };
+    }
+}
+
+async fn execute(
+    hooks: Option<HookRegistry>,
+    events: Vec<StreamEvent>,
+) -> (Option<AssistantTurnOutput>, Arc<Runtime>, bool, Value) {
+    execute_mode(hooks, events, None).await
+}
+
+async fn execute_mode(
+    hooks: Option<HookRegistry>,
+    events: Vec<StreamEvent>,
+    tools: Option<ReplyMedium>,
+) -> (Option<AssistantTurnOutput>, Arc<Runtime>, bool, Value) {
+    let runtime = Arc::new(Runtime::default());
+    let state: Arc<dyn ChatRuntime> = runtime.clone();
+    let terminal = Arc::new(RwLock::new(HashSet::new()));
+    let drafts = Arc::new(RwLock::new(HashMap::from([(
+        "session".into(),
+        ActiveAssistantDraft::new("run", "test", "test", None),
+    )])));
+    let persona = persona();
     let provider = Arc::new(Provider {
         events: Mutex::new(events),
     });
@@ -353,6 +357,8 @@ async fn execute_mode(
             None,
             None,
             true,
+            None,
+            None,
         )
         .await;
         assert_eq!(*tool_calls.lock().unwrap(), 1);
@@ -382,6 +388,7 @@ async fn execute_mode(
             &terminal,
             false,
             hooks.map(Arc::new),
+            None,
         )
         .await
     };
@@ -623,27 +630,7 @@ async fn message_lifecycle_tools_empty_zero_token_response_has_no_completion_hoo
         "session".into(),
         ActiveAssistantDraft::new("run", "test", "test", None),
     )])));
-    let persona = PromptPersona {
-        config: Default::default(),
-        identity: Default::default(),
-        user: Default::default(),
-        soul_text: None,
-        boot_text: None,
-        agents_text: None,
-        tools_text: None,
-        guidelines_text: None,
-        memory_text: None,
-        memory_status: PromptMemoryStatus {
-            style: Default::default(),
-            mode: Default::default(),
-            write_mode: Default::default(),
-            snapshot_active: false,
-            present: false,
-            chars: 0,
-            path: None,
-            file_source: None,
-        },
-    };
+    let persona = persona();
     let provider = Arc::new(Provider {
         events: Mutex::new(vec![StreamEvent::Done(Usage::default())]),
     });
@@ -682,6 +669,8 @@ async fn message_lifecycle_tools_empty_zero_token_response_has_no_completion_hoo
         None,
         None,
         true,
+        None,
+        None,
     )
     .await;
     assert!(output.is_none());
@@ -704,4 +693,116 @@ async fn message_lifecycle_failing_hook_blocks_unfiltered_reply() {
     assert!(!texts[0].contains("original"));
     assert!(texts[0].contains("hook failed"));
     assert!(!draft.to_string().contains("original"));
+}
+
+struct Memory;
+
+#[async_trait::async_trait]
+impl moltis_agents::tool_registry::AgentTool for Memory {
+    fn name(&self) -> &str {
+        "memory_save"
+    }
+
+    fn description(&self) -> &str {
+        "Save"
+    }
+
+    fn parameters_schema(&self) -> Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {"content": {"type": "string"}},
+            "required": ["content"],
+        })
+    }
+
+    async fn execute(&self, _: Value) -> anyhow::Result<Value> {
+        panic!("saved without being asked")
+    }
+}
+
+/// What the page compares with the last index it saw: one that is too high hides the next answer.
+#[tokio::test]
+async fn the_final_index_is_where_the_answer_is_stored() {
+    let door = moltis_auth::front_door::FrontDoor::new("ann", "s".repeat(64)).unwrap();
+    assert!(moltis_auth::front_door::install(door));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(moltis_sessions::store::SessionStore::new(
+        dir.path().to_path_buf(),
+    ));
+    let state: Arc<dyn ChatRuntime> = Arc::new(Runtime::default());
+    let mut registry = moltis_agents::tool_registry::ToolRegistry::new();
+    registry.register(Box::new(Memory));
+    registry.register(Box::new(Tool(Arc::default())));
+    let registry = Arc::new(RwLock::new(registry));
+    let called = |name: &str, arguments: &str| {
+        let mut events = tool_events();
+        for event in &mut events {
+            match event {
+                StreamEvent::ToolCallStart { name: tool, .. } => *tool = name.into(),
+                StreamEvent::ToolCallArgumentsDelta { delta, .. } => *delta = arguments.into(),
+                _ => {},
+            }
+        }
+        events
+    };
+    // A held save, one without its content, a call that runs, then none.
+    for (turn, (events, stored)) in [
+        (called("memory_save", r#"{"content":"Tom"}"#), 2),
+        (called("memory_save", "{}"), 2),
+        (called("lifecycle_test", "{}"), 4),
+        (success_events(), 2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let before = store.count("session").await.unwrap();
+        let user = serde_json::json!({"role": "user", "content": "hello"});
+        store.append("session", &user).await.unwrap();
+        let run = format!("run-{turn}");
+        let output = crate::run_with_tools::run_with_tools(
+            persona(),
+            &state,
+            &Arc::new(RwLock::new(Default::default())),
+            &run,
+            Arc::new(Provider {
+                events: Mutex::new(events),
+            }),
+            "test",
+            &registry,
+            &moltis_agents::UserContent::Text("hello".into()),
+            "test",
+            &[],
+            "session",
+            "main",
+            ReplyMedium::Text,
+            None,
+            None,
+            before as usize,
+            &[],
+            None,
+            None,
+            None,
+            Some(&store),
+            false,
+            None,
+            None,
+            None,
+            None,
+            &Arc::new(RwLock::new(HashMap::new())),
+            &Arc::new(RwLock::new(HashSet::new())),
+            None,
+            None,
+            true,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let index = output.final_broadcast.as_ref().unwrap()["messageIndex"].clone();
+        assert_eq!(index, store.count("session").await.unwrap(), "turn {turn}");
+        let answer =
+            crate::service::build_persisted_assistant_message(output, None, None, None, Some(run));
+        store.append("session", &answer.to_value()).await.unwrap();
+        assert_eq!(store.count("session").await.unwrap(), before + stored);
+    }
 }

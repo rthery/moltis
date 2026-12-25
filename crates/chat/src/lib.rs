@@ -1,5 +1,6 @@
 mod agenda;
 mod agent_loop;
+mod answer_cap;
 mod brief;
 mod calendar;
 pub(crate) mod channel_acks;
@@ -12,11 +13,14 @@ mod channels;
 mod compaction;
 mod compaction_run;
 mod dates;
+mod dialled;
+mod emergency;
 mod language;
 mod memory_tools;
 mod message;
 mod message_lifecycle;
 mod models;
+mod offer;
 pub mod params;
 mod prompt;
 mod run_with_tools;
@@ -30,8 +34,10 @@ pub mod request_params;
 pub mod runtime;
 
 pub use {
+    emergency::{copy_emergency, forget_emergency, had_emergency},
     memory_tools::{AgentScopedMemoryWriter, MemoryForgetTool},
     models::{DisabledModelsStore, LiveModelService, UnsupportedModelInfo},
+    offer::forget_offers,
     runtime::{ChatRuntime, TtsOverride},
     service::{ActiveToolCall, LiveChatService},
     types::{

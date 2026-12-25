@@ -44,11 +44,13 @@ function answer(user) {
 	return { deltas: [LONG, LONG.repeat(3), "```sh\nrm -rf\n```"] };
 }
 
-/** The part of the next message that the warm-up reads: the calendar. */
-function warmed(chat) {
-	expect(chat.user).toMatch(/^\[Calendar .* coming days: tomorrow [\s\S]*\n\.$/s);
-	return chat.user.slice(0, -1);
+/** Requests that only read the prompt and the calendar. A late one of the test before, such as a chat title, is none. */
+function warmUps(server) {
+	return server.log.chats.filter((chat) => /^\[Calendar .* coming days: tomorrow .*\n\.$/s.test(chat.user));
 }
+
+/** The part of the next message that the warm-up reads: the calendar. */
+const warmed = (chat) => chat.user.slice(0, -1);
 
 const panel = (page) => page.getByRole("region", { name: "Voice conversation" });
 const talk = (page) => page.getByRole("button", { name: "Talk", exact: true });
@@ -128,8 +130,9 @@ test.describe("Family voice conversation", () => {
 		expect(turn.user).toContain("talking with you out loud");
 		expect(turn.user).toContain("(Reply in French");
 		// Opening the page had the model read this same prompt already.
-		expect(turn.user.startsWith(warmed(server.log.chats[0]))).toBe(true);
-		expect(server.log.chats[0].prompt).toBe(turn.prompt);
+		const [warm] = warmUps(server);
+		expect(turn.user.startsWith(warmed(warm))).toBe(true);
+		expect(warm.prompt).toBe(turn.prompt);
 		expect(await page.evaluate(() => window.voiceConstraints.audio.echoCancellation)).toBe(true);
 		await expect(page.locator("#messages audio")).toHaveCount(0);
 		await expect(page.locator('#messages [title="Voice it"]')).toHaveCount(0);
@@ -147,7 +150,7 @@ test.describe("Family voice conversation", () => {
 		server = await startFakeVoiceServer(PORT, { heard: [], answer });
 		await page.goto("/chats/main");
 		await waitForWsConnected(page);
-		await expect.poll(() => server.log.chats.map((chat) => chat.user)).toHaveLength(1);
+		await expect.poll(() => warmUps(server)).toHaveLength(1);
 
 		for (const text of ["Bonjour Lyon", "Encore Lyon"]) {
 			await createSession(page);
@@ -155,14 +158,14 @@ test.describe("Family voice conversation", () => {
 			await page.locator("#chatInput").press("Enter");
 			await expect(page.locator("#messages .msg.assistant").last()).toContainText("À Lyon, il pleuvra.");
 		}
-		const [warm, ...later] = server.log.chats;
-		const turns = later.filter((chat) => chat.user.includes("The current user datetime"));
+		expect(warmUps(server)).toHaveLength(1);
+		const [warm] = warmUps(server);
+		const turns = server.log.chats.filter((chat) => chat.user.includes("The current user datetime"));
 		expect(turns).toHaveLength(2);
 		for (const turn of turns) {
 			expect(turn.prompt).toBe(warm.prompt);
 			expect(turn.user.startsWith(warmed(warm))).toBe(true);
 		}
-		expect(later.filter((chat) => chat.user === warm.user)).toHaveLength(0);
 		expect(errors).toEqual([]);
 	});
 
@@ -228,7 +231,7 @@ test.describe("Family voice conversation", () => {
 		await open(page);
 		await talk(page).click();
 		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
-		await expect(panel(page)).toContainText("Turn the volume up");
+		await expect(panel(page)).toContainText("Turn it up");
 		expect(await page.evaluate(() => localStorage.getItem("vesta_voice_volume_hint"))).toBe("1");
 	});
 
@@ -255,7 +258,7 @@ test.describe("Family voice conversation", () => {
 	test("a dead speech server ends the conversation and leaves typing", async ({ page }) => {
 		await open(page);
 		await talk(page).click();
-		await expect(page.getByRole("alert")).toHaveText("Voice isn't answering right now. You can keep typing.");
+		await expect(page.getByRole("alert")).toHaveText("My voice isn't working right now. You can keep typing.");
 		await expect(panel(page)).toHaveCount(0);
 		await expect(page.locator("#chatInput")).toBeVisible();
 		expect((await trackStates(page)).every((state) => state === "ended")).toBe(true);

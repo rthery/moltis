@@ -1264,6 +1264,7 @@ pub async fn prepare_gateway_core_with_profile(
 
     services = services.with_session_metadata(Arc::clone(&session_metadata));
     services = services.with_session_store(Arc::clone(&session_store));
+    services = services.with_session_state_store(Arc::clone(&session_state_store));
     services = services.with_session_share_store(Arc::clone(&session_share_store));
     services = services.with_agent_persona_store(Arc::clone(&agent_persona_store));
     #[cfg(feature = "voice")]

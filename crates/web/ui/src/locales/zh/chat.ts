@@ -359,6 +359,7 @@ export default {
 	},
 	// ── Family memory save line ──────────────────────────────
 	familyMemory: {
+		offer: "记住：“{{fact}}”",
 		saving: "正在保存到你的记忆\u2026",
 		saved: "已保存到你的记忆",
 		failed: "无法保存到你的记忆",

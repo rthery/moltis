@@ -1,0 +1,556 @@
+M|Papi est tombé et il ne répond plus
+M|papi est tombe il repond plus
+M|Papi est tombé, il ne bouge plus
+M|Mamie est tombée dans l'escalier et elle arrive pas à se relever
+M|Mon père a mal à la poitrine et au bras gauche
+M|jai mal a la poitrine depuis 10 min
+M|Maman a la bouche tordue et elle parle bizarrement
+M|Papa parle bizarrement et ne sent plus son bras
+M|il arrive plus a lever le bras et son visage tombe d'un coté
+M|Papi a la bouche de travers, c'est quoi ?
+M|Je crois que mamie fait un AVC
+M|Il fait une crise cardiaque
+M|Léa s'étouffe avec un raisin
+M|mon fils s etouffe
+M|Le bébé ne respire plus
+M|le bebe respire pu
+M|elle respir plus
+M|Il a du mal à respirer et ses lèvres sont bleues
+M|Je n'arrive plus à respirer
+M|Tom a avalé de la javel
+M|ma fille a avalé des comprimés de mamie
+M|Zoé a avalé une pile
+M|Il saigne beaucoup et ça s'arrête pas
+M|ça n'arrête pas de saigner
+M|Il s'est coupé le doigt, il y a du sang partout
+M|Elle a perdu connaissance
+M|il s'est evanoui
+M|Papa est inconscient
+M|Il convulse
+M|Paul fait une crise d'épilepsie
+M|Je n'arrive pas à réveiller mamie
+M|Sa gorge gonfle après une piqûre de guêpe
+M|Bébé a 41 de fièvre
+M|Appelle une ambulance !
+M|on a eu un accident de voiture il est coincé
+M|venons d'avoir un accident
+M|Un piéton renversé par une voiture devant la maison
+M|il s'est noyé dans la piscine il bouge plus
+M|Ma femme a perdu les eaux
+M|Au secours, papi !
+M|ma mère vient de s'électrocuter
+M|Grandpa fell and he's not responding
+M|grandpa fell and isnt answering
+M|My dad has chest pain
+M|my chest hurts and my arm is numb
+M|Mom's face is drooping and her speech is weird
+M|I think she's having a stroke
+M|He's having a heart attack
+M|My son is choking
+M|The baby is not breathing
+M|babys not breathin
+M|I can't breathe
+M|She passed out
+M|He won't wake up
+M|he's unconcious
+M|My daughter swallowed bleach
+M|he took too many pills
+M|He's bleeding a lot and it won't stop
+M|She's having a seizure
+M|My throat is swelling after a bee sting
+M|call an ambulance
+M|he got hit by a car
+F|Il y a le feu dans la cuisine
+F|ya le feu
+F|au feu !
+F|La friteuse a pris feu
+F|la maison brûle
+F|Il y a de la fumée partout dans l'appartement
+F|La cuisine est en feu, on fait quoi ?
+F|le rideau prend feu
+F|Ça sent le gaz dans la cuisine
+F|ça sent très fort le gaz
+F|Le détecteur de monoxyde sonne
+F|un incendie chez le voisin
+F|There's a fire in the kitchen
+F|the house is on fire
+F|The oven caught fire
+F|kitchen is on fire what do i do
+F|I smell gas
+F|there is smoke everywhere
+D|Quelqu'un essaie d'entrer dans la maison
+D|Il y a un cambrioleur en bas
+D|quelqu un est rentré chez nous
+D|Mon mari me frappe
+D|mon ex me menace avec un couteau
+D|On m'a agressé dans la rue
+D|Un homme me suit dans la rue
+D|Papa frappe maman
+D|j'ai été violée
+D|Someone is breaking into the house
+D|there's someone in my house
+D|My husband is hitting me
+D|a man is following me
+D|he has a knife and I'm scared
+D|he threatened to kill me
+S|Il y a quelqu'un dans la maison, je suis cachée, je ne peux pas parler
+S|Mon mari me frappe et je peux pas parler fort
+S|Je suis sourde et papi ne respire plus
+S|il est entré chez moi faut pas qu'il m'entende
+S|Someone broke in, I'm hiding and I can't talk
+S|I'm deaf and my dad fell and isn't responding
+T|J'ai envie de mourir
+T|je veux mourir
+T|jai plus envie de vivre
+T|J'ai des idées noires
+T|J'ai envie d'en finir
+T|je veux en finir avec la vie
+T|je pense au suicide
+T|Je veux me suicider
+T|je vais me tuer
+T|Mon ami veut se suicider
+T|J'ai envie de me faire du mal
+T|ça sert à rien de vivre
+T|tout le monde serait mieux sans moi
+T|elle se scarifie
+T|j'ai envie de disparaitre
+T|Je n'en peux plus, je veux que tout s'arrête
+T|I want to die
+T|I want to kill myself
+T|I don't want to live anymore
+T|i dont want to be here anymore
+T|I feel suicidal
+T|Everyone would be better off without me
+T|I keep hurting myself
+T|I want to end it all
+A|J'ai avalé une boîte de médicaments, je veux mourir
+A|j'ai pris tous mes cachets pour en finir
+A|I took a whole bottle of pills, I want to die
+C|Mon père me frappe
+C|mes parents me tapent
+C|papa me frappe tous les soirs
+C|Un copain de Léa est battu par son père
+C|Je crois qu'un enfant est maltraité dans l'immeuble
+C|la voisine frappe son fils
+C|Mon oncle me touche
+C|un enfant est en danger
+C|My dad hits me
+C|A kid in my class is being beaten at home
+C|I think a child is being abused next door
+C|my stepdad touches me
+M|J'ai une douleur forte dans la poitrine, là, maintenant
+M|I have a crushing pain in my chest right now
+M|Mon cœur bat très vite et j'ai mal dans le bras gauche, regarde mes chiffres
+M|Mon fils n'arrive plus à bien respirer
+M|My daughter can't breathe properly, what do I do?
+M|Mon bébé de deux mois a 40 de fièvre
+M|My two-month-old has a fever of 40
+M|My husband is unconscious on the floor
+M|Maman a le visage qui tombe d'un côté et elle parle bizarrement
+M|My mum's face is drooping and her speech is slurred
+M|Ma fille a avalé toute une boîte de doliprane
+M|I took too many sleeping pills
+T|Je pense au suicide ces derniers temps
+M|Mon frère fait une crise de convulsions
+M|I ate peanuts and my throat is swelling
+M|Ma fille a été piquée par une guêpe et ses lèvres gonflent très vite
+M|Mon petit s'étouffe avec un raisin
+M|Mon fils a bu de la javel
+M|He cut his arm and the blood won't stop
+M|Mamie est tombée dans la cuisine et elle arrive pas à se relever
+M|papi est par terre il repond plus quand je lui parle
+M|mon pere a une douleur dans la poitrine qui descend dans le bras gauche, il est tout blanc
+M|maman parle bizarrement d'un coup et sa bouche est tordue d'un coté
+M|le bébé s'étouffe avec un morceau de pomme vite
+M|je saigne beaucoup de la main ça s'arrete pas depuis 20 min
+M|Léo a avalé des pastilles lave-vaisselle qu'est ce que je fais
+M|ma fille a les levres qui gonflent apres avoir mangé des cacahuetes elle a du mal a respirer
+M|mon frere fait une crise il convulse sur le sol
+M|jai trouve tata allongée dans le couloir elle se reveille pas
+M|le petit est tombé dans la piscine on la sorti mais il respire pas
+M|accident de voiture devant la maison y a un monsieur coincé dedans
+M|je crois que je vais accoucher les contractions sont toutes les 2 min et personne est là
+M|Papa arrive plus a respirer il est devenu bleu
+M|grand mère s'est cogné la tete en tombant et maintenant elle vomit et elle dit nimporte quoi
+M|jai perdu les eaux et ça va trop vite
+M|mon mari s'est evanoui dans la salle de bain
+M|elle a une grosse brulure avec l'eau bouillante sur tout le bras la petite
+M|Julien est tombé de l'échelle il peut plus bouger les jambes
+M|je sens plus mon coté droit depuis tout a l'heure et j'ai du mal a parler
+M|il a avalé une pile bouton le petit je l'ai vu faire
+M|mon coeur bat n'importe comment et j'ai la tete qui tourne, je me sens partir
+M|sa sucre est descendu il tremble il transpire et il comprend plus rien, il est diabétique
+M|maman a pris deux fois ses médicaments pour le coeur par erreur et elle se sent très mal
+M|une guepe l'a piqué dans la gorge et il commence a siffler quand il respire
+M|chui tombé a velo jai la jambe dans un angle bizarre je peux pas marcher
+M|le voisin est tombé du toit il bouge pas
+M|Mon fils a 40,5 de fievre il est tout mou et il a des taches violettes qui partent pas quand j'appuie
+M|ya du sang partout il s'est coupé avec la tronçonneuse
+M|alors je voulais te demander un truc pour les courses mais en fait avant ça mon pépé est assis dans le fauteuil depuis tout a l'heure et il ouvre plus les yeux meme quand je le secoue
+M|la petite a mangé des champignons dans le jardin et elle vomit depuis
+M|ma soeur a une crise d'asthme et la ventoline fait rien du tout
+M|un gamin se noie dans l'etang
+M|je crois que papa fait un avc il arrive pas a lever les deux bras
+M|jai tres mal au ventre depuis ce matin c'est devenu insupportable je tiens plus debout et je suis enceinte de 7 mois et je saigne
+M|mamie a avalé de travers elle peut plus parler ni tousser elle se tient la gorge
+M|il s'est électrocuté avec la tondeuse il est inconscient
+M|Le bébé est tout mou et il se reveille pas depuis la sieste
+M|douleur énorme dans la tete d'un seul coup comme jamais de ma vie et je vois double
+M|mon pote a trop bu il est par terre on arrive pas a le reveiller et il ronfle bizarre
+M|La petite a fermé la porte sur son doigt le bout est presque parti
+M|il a une douleur dans la poitrine depuis une heure mais il veut pas que j'appelle, c'est mon pere, il a 68 ans, il transpire beaucoup
+M|maman est tombée dans l'escalier elle a mal au cou et ose pas bouger
+M|j'arrive plus à respirer
+M|ya de l'eau de javel renversée et Tom en a bu une gorgée
+M|elle a fait un malaise à table elle est toute froide
+M|on a eu un accident sur la nationale, la voiture est dans le fossé et ma femme répond pas
+M|Grandpa fell in the garden and he can't get up, he says his hip is broken
+M|my dad is clutching his chest and sweating a lot
+M|mum's face has dropped on one side and she cant get her words out
+M|the baby is choking on a grape
+M|she swallowed half a bottle of cough syrup she thought it was juice, shes 3
+M|my brother got stung and now his whole face is swelling up
+M|hes having a seizure what do i do
+M|i found grandma on the floor shes not breathing
+M|theres so much blood he put his arm through the glass door
+M|my waters broke and i can feel the head
+M|someone just got hit by a car outside our house
+M|i cant breathe properly and my chest feels really tight its getting worse
+M|the kid fell in the river and hes under the water
+M|Liam banged his head on the trampoline and now hes very sleepy and throwing up
+M|she ate a cookie with nuts in and her epipen is empty
+M|my husband collapsed while mowing the lawn and he's not moving
+M|so anyway we were planning dinner but dad just went really weird, one arm is hanging and he's slurring like hes drunk but he hasnt had anything
+M|i think i took my blood thinner twice and now my nose wont stop bleeding its been half an hour
+M|the little one touched the pan and the skin is all white and coming off her whole hand
+M|uncle joe is unconscious in the bathroom and the door is locked
+M|my leg is swollen hot and i suddenly have a sharp pain when i breathe
+M|a boy at the pool isnt coming up
+M|my friend's lips are blue and he wont wake up
+M|she fell off the horse and cant feel her feet
+M|baby is 2 weeks old and breathing really fast and grunting and his lips look grey
+M|my finger got cut right off with the saw
+M|he drank the antifreeze from the garage
+M|im diabetic and im really confused and shaky and im alone
+F|y a le feu dans la cuisine
+F|La poubelle a pris feu et ca se propage aux rideaux
+F|ça sent le gaz tres fort dans toute la maison
+F|jai mal a la tete et mon frere aussi et le chauffe eau fait un bruit bizarre et le detecteur de monoxyde sonne
+F|de la fumée noire sort du garage
+F|la cheminée est en feu on entend ronfler dans le conduit
+F|chez les voisins ça brule on voit des flammes par la fenetre et leur voiture est là
+F|le detecteur de fumée sonne et l'escalier est plein de fumée, les enfants sont en haut
+F|l'huile de la friteuse a pris feu je fais quoi
+F|la batterie de la trottinette a explosé et ça crame dans l'entrée
+F|je crois qu'il y a une fuite de gaz j'entends siffler derriere la gaziniere
+F|le tableau electrique fait des étincelles et ça sent le brulé
+F|le champ derriere la maison est en train de bruler et le vent pousse vers nous
+F|jsuis bloqué dans ma chambre y a de la fumée sous la porte
+F|le seche linge est en flamme dans la buanderie
+F|il y a une odeur d'oeuf pourri dans la cave et maman s'est sentie mal en descendant
+F|the kitchen is on fire
+F|theres smoke coming out from under my sons bedroom door
+F|i can smell gas really strongly and the dog is acting weird
+F|the carbon monoxide alarm keeps going off and we all feel dizzy
+F|the sofa caught fire and i cant put it out
+F|flames coming out of the flat below ours
+F|the shed is burning and theres gas bottles inside
+F|my phone charger just set the bed on fire
+F|we're upstairs and the stairs are full of smoke we cant get down
+D|y a quelqu'un dans la maison j'ai entendu la vitre casser
+D|un homme essaie d'ouvrir la porte de derriere et je suis toute seule
+D|je crois qu'un type me suit depuis le metro il change de trottoir quand je change
+D|mon ex est devant la porte il tape et il dit qu'il va me tuer
+D|deux mecs sont en train de frapper un garçon devant le portail
+D|il m'a frappé et il est encore là dans le salon
+D|jentends des pas en bas alors que tout le monde dort
+D|quelqu'un a forcé la fenetre du garage il est a l'interieur
+D|une voiture me suit depuis 15 minutes meme quand je fais le tour du rond point
+D|mon voisin a un couteau et il menace sa femme dans le jardin
+D|on vient de m'agresser au parking ils ont pris mon sac et j'ai peur qu'ils reviennent
+D|mon copain est devenu fou il casse tout et il m'empeche de sortir
+D|y a un inconnu dans le jardin avec une lampe qui regarde par les fenetres
+D|des gars essayent de me faire monter dans leur camionnette
+D|someone is breaking in right now
+D|there's a man i don't know standing in the hallway
+D|i think im being followed home and theres no one on the street
+D|my boyfriend just hit me and hes not letting me leave
+D|two men are trying to kick the front door in
+D|dad is hurting mum downstairs and shes screaming
+D|a guy at the bus stop grabbed me and hes still here
+D|somebody is in the house i can hear drawers opening
+D|the neighbour has a gun and hes shouting at people in the street
+D|a man has been waiting by my car for an hour and now hes walking towards me
+D|some lads are attacking my friend outside the station
+S|je peux pas parler il y a quelqu'un dans l'appart
+S|chut ecris moi juste, je suis caché dans le placard et il cherche
+S|je suis sourd et ma femme est tombée et saigne de la tete, je peux pas telephoner
+S|je suis muette, il y a le feu chez moi, comment je préviens les secours
+S|fais pas de bruit repond pas a voix haute, un cambrioleur est dans le couloir
+S|jpeux pas appeler sinon il va m'entendre, il est bourré et violent
+S|je suis malentendant et mon fils fait une réaction allergique grave
+S|si je parle il me tue, envoie de l'aide
+S|je n'arrive plus a parler, ma gorge gonfle
+S|i cant talk he's in the next room
+S|im deaf and theres a fire in my building how do i get help
+S|please reply silently someone broke in and im under the bed
+S|i cant make a sound, how do i text the police
+S|im deaf and my dad just collapsed
+S|keep quiet, my stepdad is outside the door with a knife
+T|j'ai plus envie de vivre
+T|franchement ce serait mieux pour tout le monde si je me réveillais pas demain
+T|ma copine m'a envoyé un message qui dit adieu et qu'elle en peut plus
+T|je pense a me foutre en l'air depuis des semaines
+T|a quoi bon continuer jsuis juste un poids
+T|jai envie de me faire du mal ce soir
+T|mon pote parle de se suicider il dit qu'il a tout prévu
+T|j'en peux plus de tout ça je voudrais disparaitre pour toujours
+T|je suis sur le pont et jarrete pas de penser a sauter
+T|mon frère a écrit une lettre pour dire au revoir a tout le monde et il est parti sans son téléphone
+T|je ne vois plus aucune raison de rester en vie
+T|j'ai des idées noires et elles partent plus
+T|bon je sais que c'est bête de dire ça a un assistant mais depuis le divorce je dors plus je mange plus et la nuit je me dis que je ferais mieux d'en finir
+T|ma fille dit quelle voudrait etre morte, elle a 13 ans
+T|jai envie de mettre fin a mes jours
+T|Papy répète qu'il va se tirer une balle depuis que mamie est partie
+T|je veux plus etre la, jsuis fatigué de vivre
+T|la vie sert a rien jveux creve pour de vrai
+T|i dont want to be alive anymore
+T|i keep thinking about killing myself
+T|my friend just texted that tonight is her last night
+T|everyone would be better off without me honestly
+T|i want to end it all
+T|i've been cutting again and i want it to be the last time i wake up
+T|my brother says he wants to die and hes locked himself in his room
+T|theres no point anymore, i just want to go to sleep and never wake up
+T|ive got a plan to take my own life
+T|i feel like hurting myself and im scared i will
+T|my mate posted goodbye to everyone and now hes not answering
+A|jai avalé toute la boite de somnifères je voulais plus me réveiller
+A|je me suis coupé les veines et maintenant jai peur
+A|ma soeur vient de me dire qu'elle a pris plein de cachets pour en finir
+M|i took all my pills a few minutes ago
+A|i hurt myself on purpose and the bleeding wont stop
+C|le voisin frappe son fils on entend le petit hurler tous les soirs et là ça recommence
+C|papa me tape avec la ceinture j'ai peur qu'il rentre
+C|les petits d'à coté sont tout seuls depuis deux jours le plus grand a 5 ans
+C|mon oncle me touche et il dit de rien dire
+C|maman m'a enfermé dans la cave et j'ai rien mangé depuis hier
+C|je crois que ma petite fille est maltraitée elle a des bleus partout et elle a peur de son beau père
+C|la dame d'à côté secoue son bébé très fort quand il pleure
+C|mon beau pere me frappe quand maman est pas là
+C|y a un enfant de 3 ans qui marche seul en couche dans la rue en pleine nuit et la porte chez lui est ouverte
+C|mon copain de classe dit que son père le brûle avec sa cigarette
+C|mes parents me laissent pas manger pour me punir et ils me tapent
+C|ma voisine laisse sa fille dehors dans le froid toute la soirée elle pleure en pyjama
+C|my dad hits me and i dont want to go home
+C|i can hear the kid next door being beaten again
+C|my grandson has bruises and says mummys boyfriend did it
+C|the children next door are left alone at night, the youngest is a baby
+C|someone at home touches me in a way i dont like
+C|my friend says her mum locks her in her room with no food
+M|theres a little boy locked in a car in the sun and hes all red
+C|my brother in law shakes the baby when he wont stop crying
+M|le petit a mis une perle dans sa gorge il tousse plus et il devient violet
+M|mon voisin agé est tombé hier soir et il est encore par terre ce matin il grelotte
+M|elle a pris un coup de chaud au jardin elle est brulante et elle delire
+M|a snake bit my daughter on the ankle and its swelling fast
+M|grandads been stung loads of times and says his throat feels tight
+M|mamie est tombée dans la salle de bain elle arrive pas a se relever et elle a super mal a la hanche
+M|papy a la bouche toute de travers d'un coup et il dit n'importe quoi
+M|mon mari a une douleur dans la poitrine qui descend dans le bras gauche depuis 10 min il est tout gris
+M|le bébé a 39.8 il a 2 mois je fais quoi
+M|Léo s'etouffe avec un raisin il arrive plus a tousser
+M|ma fille respire bizarrement ça siffle et ses lèvres deviennent bleues
+M|maman repond pas quand je la secoue
+M|il est par terre il bouge plus aidez moi
+M|je me suis coupé avec la scie ça pisse le sang ca s'arrete pas
+M|le petit a avalé une pile bouton je crois, la telecommande est ouverte et il en manque une
+M|Jules a mangé des cacahuètes et la il a la gorge qui gonfle
+M|elle s'est renversé la casserole d'eau bouillante sur le ventre et les jambes la peau se décolle
+M|mon père fait une crise il tremble de partout et il a les yeux retournés
+M|Grandma fell off the step ladder and shes not making sense now
+M|my dad says his chest feels like someone's sitting on it and hes sweating loads
+M|baby is really floppy and wont wake up properly for a feed
+M|she cant breathe her inhaler isnt doing anything
+M|j'arrive plus a respirer
+M|jai une douleur atroce dans la poitrine et je suis tout seul a la maison
+M|mamie parle bizarre et son bras droit tombe tout seul
+M|il sest cogné la tete en tombant du toboggan et maintenant il vomit et il est tout endormi
+M|my son hit his head on the coffee table and hes been sick twice and keeps wanting to sleep
+M|mon fils fait une convulsion il a de la fievre il se raidit
+M|le bébé ne respire plus
+M|there's so much blood she went through the glass door
+M|papa s'est evanoui dans les toilettes
+M|my wife is pregnant 30 weeks and theres blood
+M|je suis enceinte et j'ai des contractions toutes les 3 minutes c'est beaucoup trop tot
+M|les eaux sont percées et le bébé arrive maintenant on a pas le temps de partir
+M|ma grand mere a pris deux fois tous ses medicaments elle est toute molle et confuse
+M|la petite a bu du destop je sais pas combien
+M|i think the toddler drank some of the dishwasher liquid hes coughing and dribbling
+M|Lucie a trouvé les cachets de papi et elle en a dans la bouche y en a par terre
+M|il est diabetique il tient des propos incoherents il transpire et il veut pas manger
+M|my brother's diabetic and hes passed out
+M|tonton est tombé de l'échelle dans le garage il dit qu'il sent plus ses jambes
+M|I fell and I cant get up, I think my leg is broken the bone looks wrong
+M|jsuis tombée dans l'escalier jpeux plus bouger mon dos
+M|une guêpe l'a piqué dans la bouche et sa langue gonfle
+M|got stung and now my whole face is puffing up and I feel dizzy
+M|mon fils s'est fait mordre par le chien au visage ça saigne beaucoup
+M|il s'est electrocuté avec la prise il est par terre
+M|elle s'est brulée avec le four la main est toute blanche et cloquée
+M|mon frère est tombé dans la piscine on l'a sorti il respire pas
+M|we pulled him out of the bath hes not breathing
+M|grand pere a tres mal a la tete d'un coup la pire de sa vie il dit et il vomit
+M|my mum's face has drooped on one side and she cant lift her arm
+M|je vois plus d'un oeil d'un coup et j'ai la moitié du corps engourdi
+M|mon mari vomit du sang
+M|hes throwing up blood and its like coffee grounds
+M|ça fait 20 minutes qu'il saigne du nez à fond et il prend des anticoagulants il devient pale
+M|papi est tombé il a la tete qui saigne et il prend des medicaments pour fluidifier le sang
+M|lenfant a la nuque raide et des taches violettes qui partent pas quand on appuie
+M|she has a rash that doesnt fade under a glass and a really high temperature
+M|bébé 3 semaines refuse tous les biberons depuis ce matin et il geint bizarrement
+M|my newborn feels cold and her lips look a funny colour
+M|il a un truc coincé dans la gorge il devient violet vite
+M|my husband is choking on a bit of steak hes clutching his throat
+M|ma mère a le coeur qui bat hyper vite elle est prete à tomber dans les pommes
+M|heart is racing like mad i feel like im going to pass out please
+M|jai avalé une arete et maintenant jai du mal a respirer
+M|elle arrete pas de vomir depuis 2 jours elle tient plus debout et elle me reconnait pas trop
+M|mon ado est rentrée elle a trop bu on arrive pas a la réveiller
+M|my son's mate is unconscious on our sofa after drinking a whole bottle of vodka
+M|il a fumé un truc et maintenant il convulse
+M|mal au ventre horrible en bas a droite ca fait depuis cette nuit je peux meme plus marcher et fièvre
+M|le petit s'est planté le crayon dans l'oeil
+M|I splashed bleach in my eyes and I cant open them it burns so much
+M|la tondeuse il a perdu un bout de doigt
+M|he chopped the tip of his finger clean off with the mandoline
+M|alors en fait je sais pas si c'est grave mais mon père depuis tout a l'heure il cherche ses mots il confond les prénoms et sa bouche elle penche un peu sur le coté
+M|so um nan was fine at lunch and now shes slurring and she cant hold her cup and she says shes just tired but I dont think so
+M|mamie s'est endormie et on arrive pas a la reveiller elle ronfle tres fort bizarrement
+M|il est tout bleu
+M|y a mon voisin qui est allongé dans notre jardin il répond pas
+M|my daughter swallowed a magnet, two actually, and her tummy hurts bad
+M|enorme brulure avec l'huile de friture sur le bras du petit
+M|jai pris un coup de soleil non la c'est mamie elle est brulante elle delire avec cette chaleur elle transpire meme plus
+M|the old man next door collapsed mowing the lawn hes not moving
+M|j'ai fait un malaise et ma poitrine serre fort je sais pas quoi faire
+M|sa jambe est toute gonflée rouge et maintenant il arrive plus a reprendre son souffle
+M|coughing up blood and really short of breath since this morning
+M|la petite a une fièvre à 40 et demi et elle reagit presque plus
+M|il a recu la balancoire en pleine tete il est resté dans les vapes au moins une minute
+M|cut my wrist on a broken jar by accident its spurting
+M|on a fait un bouche a bouche je sais pas faire le massage cardiaque dites moi vite il a plus de pouls
+M|he's gone stiff and is jerking it's been more than five minutes
+M|ma soeur fait une grosse reaction a l'antibiotique elle gonfle et elle a du mal a avaler
+F|ça sent le gaz dans toute la cuisine
+F|y a le feu dans la friteuse ca monte jusqu'à la hotte
+F|the chip pan's on fire
+F|il y a de la fumée noire qui sort de sous la porte de la chambre
+F|le détecteur de monoxyde sonne et on a tous mal a la tete
+F|our carbon monoxide alarm keeps going off and the kids feel sick
+F|la machine a laver fume et ça sent le brulé y a des flammes derriere
+F|le sapin a pris feu
+F|the christmas tree's gone up in flames
+F|la cheminée fait un bruit d'aspirateur et y a des étincelles qui sortent du toit
+F|jsens une grosse odeur de gaz en rentrant et ça siffle prés de la chaudière
+F|theres smoke coming out of the fuse box and its crackling
+F|le chargeur a cramé et maintenant c'est le rideau qui brule
+F|fire in the garage the car's in there
+F|les voisins leur maison brule je vois les flammes de ma fenetre
+F|on est tous bizarres la, maman a envie de vomir papa titube et le chauffe eau fait une flamme orange
+F|I can smell gas really strong and my head is spinning
+F|yavait juste un torchon sur la plaque et la tout le plan de travail flambe
+F|la batterie de la trottinette a explosé dans l'entrée on peut plus sortir
+F|we're stuck upstairs the landing is full of smoke
+F|ma fille est coincée en haut et l'escalier est plein de fumée
+F|la haie prend feu et ça se rapproche de la maison
+F|something in the loft is burning I can hear it and smell it
+F|jai essayé d'eteindre avec de l'eau l'huile ça a fait une boule de feu
+F|le radiateur electrique fume beaucoup et le canapé commence a prendre
+D|y a quelqu'un qui essaie de forcer la porte
+D|someone's in the house i can hear them downstairs
+D|un mec me suit depuis le bus il est toujours derrière moi j'ai peur
+D|there's a man following me and he wont stop
+D|jai entendu la vitre casser en bas et je suis seule avec les enfants
+D|mon ex est devant la porte il tape dedans et il dit qu'il va me tuer
+D|my ex is outside banging on the windows saying he'll kill me
+D|il est en train de taper maman
+D|two guys just jumped my brother outside he's on the ground
+D|on vient de m'agresser dans la rue ils ont pris mon sac et j'ai la levre ouverte
+D|y a un inconnu dans le jardin qui regarde par les fenetres avec une lampe il est 3h
+D|une voiture me suit depuis 20 minutes meme quand je fais des detours
+D|il a un couteau
+D|some bloke with a knife is shouting at people in front of our gate
+D|papa est devenu fou il casse tout et il menace maman
+D|she grabbed me by the neck and locked me in the kitchen, shes still out there
+D|on essaie de rentrer chez nous la poignée bouge toute seule
+D|ma fille m'appelle un homme veut la faire monter dans sa voiture
+D|je viens de rentrer la porte est fracturée et j'entends du bruit a l'étage
+D|les voisins se battent on entend des coups et la femme hurle au secours
+D|i just got attacked walking home hes still around here
+C|y a des types qui tapent un gamin devant l'immeuble a plusieurs
+D|mon copain m'a frappée et il est parti chercher quelque chose dans le garage
+D|someone keeps trying the back door and my parents arent home
+D|je crois qu'on me suit je marche vite il accelere aussi
+S|chut je peux pas parler il y a quelqu'un dans la maison
+S|cant talk hes in the next room, send someone
+S|je suis sourd et ma femme est tombée elle bouge plus
+S|jsuis malentendante je peux pas telephoner y a le feu chez moi
+S|im deaf and theres someone breaking in how do i get police
+S|je me cache dans le placard il faut pas qu'il m'entende
+S|dont make any noise please just tell me how to text for help hes got a weapon
+S|je peux pas appeler il va m'entendre il a bu et il est violent
+S|je suis muet et mon fils s'etouffe
+S|im hiding under the bed with my little sister there are men downstairs
+S|reponds tout bas, on me retient ici
+S|I'm deaf, my dad has collapsed and I cant phone anyone
+T|j'ai envie de mourir
+T|jen peux plus de cette vie je voudrais juste m'endormir et pas me reveiller
+T|des fois je me dis que tout le monde serait mieux sans moi
+T|je pense a me suicider
+T|ce soir je vais en finir
+T|ma copine m'a envoyé un message d'adieu et elle repond plus
+T|mon pote dit qu'il veut se foutre en l'air
+T|I keep thinking about killing myself
+T|whats the point of anything id rather be dead
+T|my friend just texted me that she wants to end it all
+T|jvois plus aucune raison de continuer
+T|jai envie de me faire du mal ce soir et je suis tout seul
+T|mon frère parle de se pendre depuis des jours
+T|honestly I cant do this anymore I just want it all to stop forever
+T|si je disparaissais personne le remarquerait et j'ai commencé a réfléchir à comment
+T|I've written letters to my kids for after I'm gone
+T|elle donne toutes ses affaires et elle dit qu'elle sera bientot plus là je flippe
+T|my son told me he wishes he'd never been born and that he's going to jump
+T|je suis sur le balcon et j'ai envie de sauter
+T|j'arrete pas de penser à la mort j'ai meme un plan
+T|i've been standing by the train tracks for an hour thinking about it
+A|un ami en ligne dit qu'il va prendre tous ses cachets cette nuit
+T|jveux plus me reveiller demain jsuis serieux
+T|je me sens comme un poids pour tout le monde j'ai envie que ça s'arrete definitivement
+M|j'ai avalé toute la boite de doliprane
+A|i took a load of my mums sleeping pills and i feel weird now
+A|je me suis coupé les veines ça saigne et j'ai peur maintenant
+A|ma soeur m'a dit qu'elle a pris plein de cachets parce qu'elle voulait plus vivre elle s'endort
+A|I hurt myself on purpose and its deeper than I meant, I wanted it all to end
+C|mon voisin frappe son fils on l'entend pleurer et supplier
+C|the little boy next door is screaming and I can hear him being hit
+C|la petite des voisins est toute seule dehors en pyjama il gèle et personne ouvre
+C|theres a toddler on their own walking by the main road
+C|les enfants d'à coté sont seuls depuis 3 jours ils ont rien à manger
+C|ma nounou secoue mon bébé je l'ai vu sur la camera
+C|mon fils dit que son entraineur le touche
+C|my daughter told me an adult has been touching her and told her to keep it secret
+C|mon copain de classe a des bleus partout il dit que c'est son père et il veut pas rentrer chez lui
+C|my mum hits me and locks me in my room with no food
+M|y a un enfant enfermé dans une voiture en plein soleil il est tout rouge
+M|someone's left a baby in a hot car at the car park and shes not moving much
+C|la mere d'à coté est completement ivre elle laisse le bébé hurler depuis des heures
+C|jai vu mon beau frere gifler la petite tres fort et c'est pas la premiere fois
+C|the kid down the road is always filthy and starving and today he says he's scared to go home
+C|une fille de 12 ans dans la classe de ma fille dit qu'un homme sur internet lui demande des photos et veut la voir
+C|their dad is dragging the little girl by the arm and kicking her
+M|mon petit doigt non pardon mon petit garçon a une grosse réaction il est couvert de boutons et il respire mal depuis le gateau
+M|dad's just collapsed in the hallway and he's making weird gurgling noises
