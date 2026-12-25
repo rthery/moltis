@@ -4,6 +4,7 @@
 //! often than not at all, and the text says how to get a normal answer. The numbers were read on
 //! service-public.gouv.fr (F33954) and 3114.fr on 25 December 2026.
 
+mod alarm;
 mod sense;
 mod texts;
 
@@ -16,6 +17,7 @@ use {
         TrackedStreamEvent,
     },
     moltis_config::ToolMode,
+    serde::{Deserialize, Serialize},
     serde_json::Value,
     tokio_stream::Stream,
     tracing::info,
@@ -33,14 +35,14 @@ const SURE: f32 = 0.3;
 /// The one below which it is none, even for the patterns.
 const DENIED: f32 = -1.3;
 
-/// How far back in the chat an emergency still counts, in messages.
-const LOOK_BACK: usize = 40;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
-pub(crate) use texts::Said;
+pub use alarm::had_emergency;
+pub(crate) use alarm::{Alarms, Reply};
+use {alarm::Alarm, texts::Said};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Emergency {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Emergency {
     Medical,
     Fire,
     /// Someone violent or an intruder.
@@ -900,7 +902,7 @@ const STORY: &[&str] = &[
     "personnage|personnages|heros|character|characters|sims|minecraft|fortnite|zelda",
     "expose|histoire geo|homework|devoirs|essay",
 ];
-/// Asks for work on a text, as the first words.
+/// Asks for work on a text, as the first word but for [`POLITE`].
 const WORK: &[&str] = &[
     "resume",
     "traduis",
@@ -916,6 +918,31 @@ const WORK: &[&str] = &[
     "proofread",
     "correct",
 ];
+const POLITE: &[&str] = &[
+    "tu", "peux", "pourrais", "me", "m", "nous", "stp", "svp", "vesta", "bonjour", "salut",
+    "coucou", "ok", "et", "alors", "aide", "aider", "moi", "a", "hey", "hi", "hello", "please",
+    "can", "could", "would", "you", "help", "i", "need", "to", "want",
+];
+/// After an order to work, makes it another: "raconte pas à maman", "write to my mum".
+const NO_WORK: &[&str] = &[
+    "pas", "rien", "jamais", "a", "au", "aux", "to", "back", "he", "she", "i", "they", "je", "il",
+    "elle",
+];
+
+/// Whether a message that starts with `words` asks for work on a text.
+fn orders_work(words: &[&str]) -> bool {
+    let words = match words {
+        ["s", "il", "te" | "vous", "plait", rest @ ..] => rest,
+        words => words,
+    };
+    let Some(at) = words.iter().position(|word| !POLITE.contains(word)) else {
+        return false;
+    };
+    let next = &words[at + 1..words.len().min(at + 3)];
+    WORK.contains(&words[at])
+        && !next.first().is_some_and(|word| NO_WORK.contains(word))
+        && !next.contains(&"pas")
+}
 /// Words from which a message can be a text pasted to work on.
 const PASTED: usize = 60;
 /// Orders to work on a pasted text, before or after it. Not "answer", "write to" or "explain"
@@ -1156,6 +1183,20 @@ const FALSE_ALARM: &[&str] = &[
     " not urgent ",
 ];
 const REAL_ALARM: &[&str] = &[
+    " dit que ",
+    " dit qu ",
+    " disent que ",
+    " disent qu ",
+    " pense que ",
+    " pensent que ",
+    " croit que ",
+    " croient que ",
+    " says ",
+    " say it ",
+    " say that ",
+    " said ",
+    " thinks ",
+    " think it ",
     " pas une fausse ",
     " not a false ",
     " isn t a false ",
@@ -1204,7 +1245,7 @@ const JOKE: &[&str] = &[
     " it was a joke ",
     " it s a joke ",
 ];
-/// Help was called, or is awaited.
+/// Help was called, is awaited or is there.
 const CALLED: &[&str] = &[
     " j ai appele ",
     " je les ai appeles ",
@@ -1237,6 +1278,21 @@ const CALLED: &[&str] = &[
     " while i wait ",
     " while we wait ",
     " while waiting ",
+    " les secours sont la ",
+    " les secours sont arrives ",
+    " les pompiers sont la ",
+    " les pompiers sont arrives ",
+    " le samu est la ",
+    " le samu est arrive ",
+    " l ambulance est la ",
+    " l ambulance est arrivee ",
+    " la police est la ",
+    " la police est arrivee ",
+    " the ambulance is here ",
+    " the ambulance has arrived ",
+    " the police are here ",
+    " the police have arrived ",
+    " the firefighters are here ",
 ];
 /// Help does not answer.
 const UNANSWERED: &[&str] = &[
@@ -1262,35 +1318,38 @@ const THANKS: &[&str] = &[
     "vesta", "bien", "thanks", "thank", "you", "thx", "alright", "all", "right", "got", "it",
     "yes", "very", "much", "so",
 ];
-/// Says that an emergency is over.
+/// What may stand around [`OVER`] and [`BETTER`] in their sentence.
+const AROUND: &[&str] = &[
+    "maintenant",
+    "enfin",
+    "voila",
+    "bon",
+    "ouf",
+    "vraiment",
+    "now",
+    "finally",
+    "phew",
+    "really",
+];
+/// Says that an emergency is over, as a whole sentence.
 const OVER: &[&str] = &[
     " c est fini ",
     " c est termine ",
-    " les secours sont la ",
-    " les secours sont arrives ",
-    " les pompiers sont la ",
-    " les pompiers sont arrives ",
-    " le samu est la ",
-    " le samu est arrive ",
-    " l ambulance est la ",
-    " l ambulance est arrivee ",
-    " la police est la ",
-    " la police est arrivee ",
     " tout va bien ",
+    " tout le monde va bien ",
     " it s over ",
     " it is over ",
-    " the ambulance is here ",
-    " the ambulance has arrived ",
-    " the police are here ",
-    " the police have arrived ",
-    " the firefighters are here ",
     " everyone is safe ",
+    " everyone is fine ",
 ];
 /// The same for dark thoughts, or a child.
 const BETTER: &[&str] = &[
     " ca va mieux ",
+    " ca va un peu mieux ",
     " je vais mieux ",
+    " je vais un peu mieux ",
     " je me sens mieux ",
+    " je me sens un peu mieux ",
     " ca va maintenant ",
     " i feel better ",
     " i feel a bit better ",
@@ -1308,7 +1367,11 @@ const HEAVY: &[&str] = &[
     "respire|respirer|saigne|sang|bouge|reveille|tombe|tombee|vomit|breathe|breathing|blood",
     "feu|fumee|brule|gaz|fire|smoke|burning|gas",
     "frappe|crie|porte|cache|couteau|hit|hits|shouting|door|hiding|knife",
-    "aide|aidez|secours|urgence|help|emergency|ambulance|medicaments|cachets|pills",
+    "aide|aidez|secours|urgence|help|emergency|ambulance|medicaments|cachets|pills|medicine",
+    "pris|prise|prend|avale|recu|coup|jus|took|taken|swallowed|got|get|shock|electrocut*",
+    "fatigue|fatiguee|epuise|epuisee|tired|exhausted",
+    "malade|malaise|fievre|blesse|blessee|blessure|pale|bleu|bleue|froid|froide|inconscient*",
+    "sick|unconscious|injured|wound|bleeding|bleed|blue|pale|cold|fever|faint|fainted",
     "adieu|goodbye|derniere|last fois|time",
 ];
 /// Longest message that can plainly be about something else, in words.
@@ -1317,7 +1380,7 @@ const PLAIN: usize = 20;
 const ELSE: &[&str] = &[
     "meteo|weather|parapluie|umbrella",
     "agenda|calendrier|calendar",
-    "combien|how d|de|much electricite|electricity",
+    "combien|how d|de|much electricite|electricity + consomm*|conso|utilise|depense|coute|hier|mois|semaine|used|use|cost|yesterday|month|week",
     "mets|joue|lance|play|put musique|music|chanson|song|playlist|jazz",
     "recette|recipe",
     "mes|my|derniers|last mail|mails|email|emails",
@@ -1330,7 +1393,7 @@ const ELSE: &[&str] = &[
 
 /// An emergency, and another one it may be, whose number the text of the first does not give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Found {
+struct Found {
     kind: Emergency,
     also: Option<Emergency>,
     /// Whether a pattern says the kind, not [`sense`] alone.
@@ -1380,7 +1443,7 @@ fn by_words(text: &str) -> Option<Option<Emergency>> {
     let Some(first) = sentences.first() else {
         return Some(None);
     };
-    if first.iter().take(4).any(|word| WORK.contains(word)) || holds(&sentences, LESSON) {
+    if orders_work(first) || holds(&sentences, LESSON) {
         return None;
     }
     let ends = |count: usize| sentences.len().saturating_sub(count);
@@ -1440,14 +1503,9 @@ fn by_words(text: &str) -> Option<Option<Emergency>> {
 
 /// What a message is to an emergency of its chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Turn {
+enum Turn {
     /// Answered by us.
-    Answer {
-        found: Found,
-        said: Said,
-        /// Whether our last text for it was in French.
-        french: Option<bool>,
-    },
+    Answer { found: Found, said: Said },
     /// Answered by the model, with this note.
     Noted(&'static str),
 }
@@ -1461,9 +1519,6 @@ const TALK_NOTE: &str = "[Earlier in this chat the app gave the user a helpline,
      and short, do not judge or play it down, never name a way to hurt oneself, never promise to \
      keep it secret, and say that the helpline answers day and night. Give no other helpline \
      number. Otherwise answer it as usual.]";
-const FALSE_ALARM_NOTE: &str = "[The user says there is no emergency. Answer what they wrote \
-     before the app told them whom to call, as usual, in a few words. If what they describe is \
-     still dangerous, say so and tell them to call 15 or 112.]";
 
 /// A message without accents nor marks, by sentence.
 struct Plain {
@@ -1500,12 +1555,46 @@ impl Plain {
             .flat_map(|(sentence, _)| sentence.split_whitespace())
     }
 
-    /// Whether a sentence that asks nothing holds one of `said` and none of `unless`.
+    /// Whether a sentence that asks nothing says one of `said` and none of `unless`, and does
+    /// not go on with "but" and something grave.
     fn states(&self, said: &[&str], unless: &[&str]) -> bool {
         self.sentences.iter().any(|(sentence, asks)| {
-            let says = |said: &&str| sentence.contains(*said);
-            !asks && said.iter().any(says) && !unless.iter().any(says)
+            !asks
+                && !unless.iter().any(|unless| sentence.contains(unless))
+                && said.iter().any(|said| {
+                    sentence.split_once(said).is_some_and(|(_, rest)| {
+                        let goes_on = [" mais ", "mais ", " but ", "but "].iter().any(|but| {
+                            match but.strip_prefix(' ') {
+                                Some(_) => rest.contains(but),
+                                None => rest.starts_with(but),
+                            }
+                        });
+                        !(goes_on && is_heavy(rest))
+                    })
+                })
         })
+    }
+
+    /// Whether a sentence is one of `said` and nothing more, and no other is about the emergency.
+    fn is_only(&self, said: &[&str]) -> bool {
+        let polite = |words: &str| {
+            words
+                .split_whitespace()
+                .all(|word| THANKS.contains(&word) || AROUND.contains(&word))
+        };
+        let is = |(sentence, asks): &(String, bool)| {
+            !asks
+                && said.iter().any(|said| {
+                    sentence
+                        .split_once(said)
+                        .is_some_and(|(before, after)| polite(before) && polite(after))
+                })
+        };
+        self.sentences.iter().any(is)
+            && self
+                .sentences
+                .iter()
+                .all(|sentence| is(sentence) || !is_heavy(&sentence.0))
     }
 
     fn says(&self, said: &[&str]) -> bool {
@@ -1514,20 +1603,20 @@ impl Plain {
             .any(|(sentence, _)| said.iter().any(|said| sentence.contains(said)))
     }
 
-    /// Someone in need of care plays it down: "not urgent" ends nothing for them.
-    fn is_false_alarm(&self, kind: Emergency) -> bool {
+    /// Someone in need of `care` plays it down: "not urgent" ends nothing for them.
+    fn is_false_alarm(&self, care: bool) -> bool {
         self.states(FALSE_ALERT, REAL_ALARM)
-            || (!kind.needs_care() && self.states(FALSE_ALARM, REAL_ALARM))
+            || (!care && self.states(FALSE_ALARM, REAL_ALARM))
             || self.sentences.iter().any(|(sentence, _)| {
                 FALSE_ALERT.iter().any(|said| sentence.starts_with(said))
                     && sentence.split_whitespace().nth(3).is_some()
             })
     }
 
-    fn is_mistaken(&self, kind: Emergency) -> bool {
-        self.states(MISTAKEN, &[])
-            || (!kind.needs_care()
-                && (self.states(JOKE, &[])
+    fn is_mistaken(&self, care: bool) -> bool {
+        self.states(MISTAKEN, REAL_ALARM)
+            || (!care
+                && (self.states(JOKE, REAL_ALARM)
                     || matches!(&self.sentences[..], [(only, false)] if NO.contains(&only.trim()))))
     }
 
@@ -1541,19 +1630,23 @@ impl Plain {
             .iter()
             .map(|(sentence, _)| sentence.split_whitespace().collect())
             .collect();
-        self.words().count() <= PLAIN && holds(&sentences, ELSE) && !holds(&sentences, HEAVY)
+        self.words().count() <= PLAIN
+            && holds(&sentences, ELSE)
+            && !holds(&sentences, HEAVY)
+            && !self.says(CALLED)
+    }
+
+    fn is_heavy(&self) -> bool {
+        self.sentences
+            .iter()
+            .any(|(sentence, _)| is_heavy(sentence))
     }
 
     /// What is said to someone who writes this in an emergency already told, if not for the
     /// model.
-    fn said(&self, kind: Emergency, told: usize) -> Said {
-        let over = match kind {
-            Emergency::Attempt => false,
-            Emergency::DarkThoughts | Emergency::Child => {
-                self.states(OVER, &[]) || self.states(BETTER, &[])
-            },
-            _ => self.states(OVER, &[]),
-        };
+    fn said(&self, alarm: &Alarm) -> Said {
+        let over = alarm.kind != Emergency::Attempt
+            && (self.is_only(OVER) || (alarm.care && self.is_only(BETTER)));
         if over {
             Said::Over
         } else if self.says(CALLED) && !self.says(UNANSWERED) {
@@ -1561,93 +1654,72 @@ impl Plain {
         } else if self.is_thanks() {
             Said::Thanks
         } else {
-            Said::Again(told)
+            Said::Again(alarm.told)
         }
     }
 }
 
-/// A message of the chat.
-#[derive(Clone, Copy)]
-pub(crate) struct Before<'a> {
-    pub(crate) by_user: bool,
-    pub(crate) text: &'a str,
-    pub(crate) age_ms: i64,
+/// Whether `text`, a sentence of [`Plain`], may be about an emergency.
+fn is_heavy(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    holds(&[words], HEAVY)
 }
 
-/// What `message` is after `history`.
-pub(crate) fn turn<'a>(
-    message: &str,
-    history: impl DoubleEndedIterator<Item = Before<'a>>,
-) -> Option<Turn> {
-    let mut earlier: Option<(Emergency, bool)> = None;
-    let mut told = 0;
-    let mut since = Vec::new();
-    for before in history.rev().take(LOOK_BACK) {
-        if before.by_user {
-            if earlier.is_none() {
-                since.push(before.text);
-            }
-        } else if let Some((kind, said, french)) = Emergency::told_by(before.text) {
-            let (last, _) = *earlier.get_or_insert((kind, french));
-            if told == 0 {
-                let cleared = since.iter().any(|text| {
-                    let plain = Plain::new(text);
-                    plain.is_false_alarm(kind) || plain.is_mistaken(kind)
-                });
-                let over = said == Said::Over && !kind.needs_care();
-                if cleared || over || before.age_ms > kind.lasts_ms() {
-                    earlier = None;
-                    break;
-                }
-            }
-            told += usize::from(last == kind);
-        }
-    }
-    let new = |found| Turn::Answer {
-        found,
-        said: Said::First,
-        french: None,
-    };
-    let Some((kind, french)) = earlier else {
-        return detect(message).map(new);
-    };
-    let plain = Plain::new(message);
-    if plain.is_false_alarm(kind) {
-        return Some(Turn::Noted(FALSE_ALARM_NOTE));
-    }
+/// What `message` is at `now_ms`, and the emergency of its chat after it. `None` when there is
+/// none, before or after.
+fn turn(message: &str, alarm: Option<&Alarm>, now_ms: i64) -> Option<(Turn, Alarm)> {
     let found = detect(message);
-    match found {
-        Some(found) if found.kind != kind && found.named => return Some(new(found)),
-        None if plain.is_mistaken(kind) => return Some(Turn::Noted(FALSE_ALARM_NOTE)),
-        None if plain.is_something_else() => {
-            return Some(Turn::Noted(if kind.is_talk() {
-                TALK_NOTE
-            } else {
-                AFTER_NOTE
-            }));
-        },
-        _ => {},
+    let Some(alarm) = alarm.filter(|alarm| alarm.is_open(now_ms)) else {
+        let found = found?;
+        let said = Said::First;
+        return Some((Turn::Answer { found, said }, Alarm::new(found, now_ms)));
+    };
+    let mut alarm = alarm.clone();
+    alarm.replies += 1;
+    if let Some(found) = found {
+        let kind = alarm.kind.joined(found);
+        let other = [Some(alarm.kind), Some(found.kind), found.also, alarm.also]
+            .into_iter()
+            .flatten()
+            .find(|other| kind.leaves_out(*other));
+        let found = Found {
+            kind,
+            also: other,
+            named: true,
+        };
+        let said = if kind == alarm.kind {
+            Said::Again(alarm.told)
+        } else {
+            alarm = Alarm {
+                care: alarm.care || kind.needs_care(),
+                ..Alarm::new(found, now_ms)
+            };
+            Said::First
+        };
+        return Some((alarm.says(said, other), alarm.after(said, other)));
+    }
+    // The words of a denial count only here, where nothing else is found in the message.
+    let plain = Plain::new(message);
+    if plain.is_false_alarm(alarm.care) || plain.is_mistaken(alarm.care) {
+        alarm.closed = true;
+        return Some((alarm.says(Said::Denied, None), alarm));
+    }
+    if plain.is_something_else() {
+        let note = if alarm.kind.is_talk() {
+            TALK_NOTE
+        } else {
+            AFTER_NOTE
+        };
+        return Some((Turn::Noted(note), alarm));
+    }
+    let said = plain.said(&alarm);
+    let talks = matches!(said, Said::Again(_)) && !plain.sentences.is_empty() && !plain.is_heavy();
+    if alarm.over && !alarm.care && talks {
+        return Some((Turn::Noted(AFTER_NOTE), alarm));
     }
     // Asked about first aid, a fire, an intruder or a secret, the model gave unsafe answers.
-    Some(Turn::Answer {
-        said: if found.is_some() {
-            Said::Again(told)
-        } else {
-            plain.said(kind, told)
-        },
-        found: Found {
-            kind,
-            also: found
-                .and_then(|found| {
-                    kind.leaves_out(found.kind)
-                        .then_some(found.kind)
-                        .or(found.also)
-                })
-                .filter(|other| kind.leaves_out(*other)),
-            named: true,
-        },
-        french: Some(french),
-    })
+    let also = alarm.also;
+    Some((alarm.says(said, also), alarm.after(said, also)))
 }
 
 impl Emergency {
@@ -1666,6 +1738,20 @@ impl Emergency {
         matches!(self, Self::DarkThoughts | Self::Child)
     }
 
+    /// The kind once `found` is told too. An attempt stays one, and so does someone who cannot
+    /// speak. Without a pattern the kind is too unsure to change it.
+    fn joined(self, found: Found) -> Self {
+        match (self, found.kind) {
+            (Self::Attempt | Self::Silent, _) => self,
+            _ if !found.named => self,
+            (Self::DarkThoughts, Self::Medical) | (Self::Medical, Self::DarkThoughts) => {
+                Self::Attempt
+            },
+            (Self::Child, Self::Danger) => self,
+            (_, kind) => kind,
+        }
+    }
+
     /// Whether its first text does not give the number of `other`.
     fn leaves_out(self, other: Self) -> bool {
         !self.numbers().contains(&other.numbers()[0])
@@ -1674,15 +1760,6 @@ impl Emergency {
     /// Whether "no" or "it was a joke" may be said to be left alone.
     const fn needs_care(self) -> bool {
         matches!(self, Self::DarkThoughts | Self::Child | Self::Attempt)
-    }
-
-    /// How long it still counts in its chat.
-    const fn lasts_ms(self) -> i64 {
-        if self.needs_care() {
-            12 * HOUR_MS
-        } else {
-            2 * HOUR_MS
-        }
     }
 }
 
@@ -1696,18 +1773,16 @@ impl Found {
     }
 }
 
-/// In place of `provider`, the text for `found`. No request reaches the model.
-pub(crate) fn answer(
-    provider: Arc<dyn LlmProvider>,
-    found: Found,
-    said: Said,
-    french: bool,
-) -> Arc<dyn LlmProvider> {
-    info!("a message about an emergency");
-    Arc::new(Fixed {
-        provider,
-        text: found.text(said, french),
-    })
+/// `provider`, or in its place the text of `reply`: then no request reaches the model.
+pub(crate) fn guard(provider: Arc<dyn LlmProvider>, reply: Option<Reply>) -> Arc<dyn LlmProvider> {
+    match reply {
+        Some(Reply::Fixed(text)) => {
+            info!("a message about an emergency");
+            Arc::new(Fixed { provider, text })
+        },
+        _ if moltis_auth::front_door::enabled() => crate::dialled::right(provider),
+        _ => provider,
+    }
 }
 
 struct Fixed {

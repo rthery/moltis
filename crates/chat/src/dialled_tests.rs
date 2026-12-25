@@ -40,6 +40,15 @@ fn the_number_to_call_is_15() {
         ),
         ("**Call 150 or 112 now.**", "**Call 15 or 112 now.**"),
         ("Compose le 150\nReste là", "Compose le 15\nReste là"),
+        (
+            "Si ça empire, appelle le 150.",
+            "Si ça empire, appelle le 15.",
+        ),
+        (
+            "Reste calme et appelle le 150.",
+            "Reste calme et appelle le 15.",
+        ),
+        ("- **Appelle** le 150", "- **Appelle** le 15"),
     ] {
         assert_eq!(sent(said), right);
     }
@@ -55,6 +64,13 @@ fn any_other_150_stays() {
         "L'appel a duré 150 minutes.",
         "J'appelle. 150 grammes de farine.",
         "Appelle le 1500.",
+        "Ce bus s'appelle le 150.",
+        "Nombre de contacts : 150",
+        "Phone: 150",
+        "Il appelle le 150.",
+        "They call 150 or more.",
+        "On compose le 150 à la main.",
+        "Joignable au 150.",
         "Appelle le 01 50 15 01 50.",
         "Rappelle-moi le 15 ou le 16.",
         "150",

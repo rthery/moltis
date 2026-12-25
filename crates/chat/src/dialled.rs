@@ -21,16 +21,44 @@ const RIGHT: &str = "15";
 /// What was sent and may hold the verb, in bytes.
 const KEPT: usize = 120;
 
-const CALL: [&str; 9] = [
-    "appel",
-    "compos",
-    "téléphon",
-    "contact",
-    "joign",
+/// The order to call, as it is written to someone.
+const CALL: &[&str] = &[
+    "appelle",
+    "appelez",
+    "rappelle",
+    "rappelez",
+    "compose",
+    "composez",
+    "téléphone",
+    "téléphonez",
+    "contacte",
+    "contactez",
+    "joins",
+    "joignez",
     "call",
     "dial",
     "ring",
     "phone",
+];
+/// Words that may come before the order in its sentence.
+const BEFORE: &[&str] = &[
+    "et",
+    "puis",
+    "alors",
+    "donc",
+    "sinon",
+    "vite",
+    "ou",
+    "maintenant",
+    "and",
+    "then",
+    "so",
+    "or",
+    "please",
+    "just",
+    "immediately",
+    "now",
+    "otherwise",
 ];
 /// Words between the verb and the number.
 const BETWEEN: &[&str] = &[
@@ -107,6 +135,23 @@ impl Text {
     fn push(&mut self, delta: &str) -> String {
         self.held.push_str(delta);
         self.take(false)
+    }
+
+    /// What goes out when `event` comes: text, then the event itself unless it was text.
+    fn pass(&mut self, event: StreamEvent) -> (Option<String>, Option<StreamEvent>) {
+        match event {
+            StreamEvent::Delta(delta) => (
+                Some(self.push(&delta)).filter(|text| !text.is_empty()),
+                None,
+            ),
+            StreamEvent::ProviderRaw(_) | StreamEvent::ReasoningDelta(_) => (None, Some(event)),
+            other => (self.rest(), Some(other)),
+        }
+    }
+
+    /// All that is held, if anything.
+    fn rest(&mut self) -> Option<String> {
+        Some(self.take(true)).filter(|text| !text.is_empty())
     }
 
     /// What can go out: all of it at the `end`.
@@ -189,19 +234,53 @@ fn settled(text: &str) -> bool {
     false
 }
 
-/// Whether `before` ends with the order to call.
+/// Whether `before` ends with the order to call: the verb starts its sentence or a part of it, so
+/// "ce bus s'appelle le 150" is none.
 fn called(before: &str) -> bool {
     let sentence = before
         .rsplit(['.', '!', '?', ';', '\n'])
         .next()
         .unwrap_or_default()
         .to_lowercase();
-    sentence
-        .split(|c: char| !c.is_alphanumeric())
+    let mut rest = sentence.as_str();
+    let verb = loop {
+        let Some((left, word, right)) = last_word(rest) else {
+            return false;
+        };
+        if CALL.contains(&word) {
+            // "Phone: 150" gives a number, it does not tell to call it.
+            if right.contains(':') {
+                return false;
+            }
+            break left;
+        }
+        if !BETWEEN.contains(&word) {
+            return false;
+        }
+        rest = left;
+    };
+    match last_word(verb) {
+        None => true,
+        Some((_, word, right)) => {
+            right.contains([',', ':', '(', '«', '"', '\u{2013}', '\u{2014}'])
+                || BEFORE.contains(&word)
+        },
+    }
+}
+
+/// The last word of `text`, with what stands before and after it.
+fn last_word(text: &str) -> Option<(&str, &str, &str)> {
+    let end = text
+        .char_indices()
         .rev()
-        .filter(|word| !word.is_empty())
-        .find(|word| !BETWEEN.contains(word))
-        .is_some_and(|word| CALL.iter().any(|verb| word.starts_with(verb)))
+        .find(|(_, c)| c.is_alphanumeric())
+        .map(|(at, c)| at + c.len_utf8())?;
+    let start = text[..end]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !c.is_alphanumeric())
+        .map_or(0, |(at, c)| at + c.len_utf8());
+    Some((&text[..start], &text[start..end], &text[end..]))
 }
 
 fn follows(after: &str) -> bool {
@@ -271,7 +350,22 @@ impl LlmProvider for Right {
         &self,
         messages: Vec<ChatMessage>,
     ) -> Pin<Box<dyn Stream<Item = StreamEvent> + Send + '_>> {
-        self.0.stream(messages)
+        let mut inner = self.0.stream(messages);
+        Box::pin(async_stream::stream! {
+            let mut text = Text::default();
+            while let Some(event) = inner.next().await {
+                let (ready, event) = text.pass(event);
+                if let Some(ready) = ready {
+                    yield StreamEvent::Delta(ready);
+                }
+                if let Some(event) = event {
+                    yield event;
+                }
+            }
+            if let Some(rest) = text.rest() {
+                yield StreamEvent::Delta(rest);
+            }
+        })
     }
 
     fn stream_with_tools_and_options_tracked(
@@ -287,21 +381,20 @@ impl LlmProvider for Right {
             let mut text = Text::default();
             while let Some(event) = inner.next().await {
                 let (ready, event) = match event {
-                    TrackedStreamEvent::Event(StreamEvent::Delta(delta)) => (text.push(&delta), None),
-                    TrackedStreamEvent::Event(
-                        StreamEvent::ProviderRaw(_) | StreamEvent::ReasoningDelta(_),
-                    ) => (String::new(), Some(event)),
-                    other => (text.take(true), Some(other)),
+                    TrackedStreamEvent::Event(event) => {
+                        let (ready, event) = text.pass(event);
+                        (ready, event.map(TrackedStreamEvent::Event))
+                    },
+                    other => (text.rest(), Some(other)),
                 };
-                if !ready.is_empty() {
+                if let Some(ready) = ready {
                     yield TrackedStreamEvent::Event(StreamEvent::Delta(ready));
                 }
                 if let Some(event) = event {
                     yield event;
                 }
             }
-            let rest = text.take(true);
-            if !rest.is_empty() {
+            if let Some(rest) = text.rest() {
                 yield TrackedStreamEvent::Event(StreamEvent::Delta(rest));
             }
         })

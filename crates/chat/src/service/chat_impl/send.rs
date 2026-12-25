@@ -21,6 +21,7 @@ use crate::{
     brief,
     channels::deliver_channel_error,
     dates::opening_text,
+    emergency::Reply,
     message::{
         apply_message_received_rewrite, to_user_content, user_audio_path_from_params,
         user_documents_for_persistence, user_documents_from_params,
@@ -900,6 +901,9 @@ impl LiveChatService {
             .as_ref()
             .map(|directory| directory.display().to_string());
         apply_request_runtime_context(&mut runtime_context.host, &params);
+        let emergency = self
+            .emergency_reply(&session_key, &user_content, &runtime_context)
+            .await;
         if !mcp_disabled && opening_text(&history, &user_content).is_some_and(brief::wanted) {
             self.add_home_brief(&mut runtime_context, &persona.config, &session_key, true)
                 .await;
@@ -1007,7 +1011,11 @@ impl LiveChatService {
         let compact_threshold =
             compute_auto_compact_threshold(context_window, compaction_cfg.threshold_percent);
 
-        if private_context && !ephemeral && estimated_next_input >= compact_threshold {
+        if private_context
+            && !ephemeral
+            && !Reply::is_fixed(emergency.as_ref())
+            && estimated_next_input >= compact_threshold
+        {
             let pre_compact_msg_count = history.len();
             let pre_compact_total = token_usage
                 .current_request_input_tokens
@@ -1239,6 +1247,7 @@ impl LiveChatService {
                         &terminal_runs,
                         private_context,
                         hook_registry.clone(),
+                        emergency,
                     )
                     .await
                 } else {
@@ -1274,6 +1283,7 @@ impl LiveChatService {
                         sender_name,
                         Some(tool_controls),
                         private_context,
+                        emergency,
                     )
                     .await
                 }

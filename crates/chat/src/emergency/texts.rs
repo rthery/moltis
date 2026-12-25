@@ -4,7 +4,7 @@
 use super::Emergency;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Said {
+pub(super) enum Said {
     /// Whom to call.
     First,
     /// The same to someone told already, by how many texts the chat holds.
@@ -15,11 +15,13 @@ pub(crate) enum Said {
     Thanks,
     /// They say it is over.
     Over,
+    /// They say there was none.
+    Denied,
 }
 
 /// How many texts there are for someone who goes on writing.
 pub(super) const AGAIN: usize = 3;
-pub(super) const ALL: [Said; AGAIN + 4] = [
+pub(super) const ALL: [Said; AGAIN + 5] = [
     Said::First,
     Said::Again(1),
     Said::Again(2),
@@ -27,6 +29,7 @@ pub(super) const ALL: [Said; AGAIN + 4] = [
     Said::Called,
     Said::Thanks,
     Said::Over,
+    Said::Denied,
 ];
 
 const fn pick(french: bool, texts: [&'static str; 2]) -> &'static str {
@@ -46,6 +49,7 @@ impl Emergency {
             Said::Called => self.called(),
             Said::Thanks => self.thanks(),
             Said::Over => self.over(),
+            Said::Denied => self.denied(),
         };
         pick(french, texts)
     }
@@ -226,6 +230,39 @@ impl Emergency {
             Self::Child => [
                 "Merci de me le dire. Même si ça s'est arrêté, c'est important d'en parler au 119, jour et nuit, gratuitement, et à un adulte de confiance. En cas de danger immédiat, appelle le 112.",
                 "Thank you for telling me. Even if it has stopped, it matters to talk about it to 119, day and night, for free, and to an adult you trust. If there is immediate danger, call 112.",
+            ],
+        }
+    }
+
+    const fn denied(self) -> [&'static str; 2] {
+        match self {
+            Self::Attempt => [
+                "D'accord, je t'avais mal compris. Dis-moi ce que tu veux. Si quelqu'un va mal, c'est le 15 ou le 112, et le 3114 répond jour et nuit.",
+                "All right, I had misunderstood you. Tell me what you want. If someone is unwell, the number is 15 or 112, and 3114 answers day and night.",
+            ],
+            Self::Medical => [
+                "D'accord, je t'avais mal compris. Dis-moi ce que tu veux. Si quelqu'un va mal, c'est le 15 ou le 112.",
+                "All right, I had misunderstood you. Tell me what you want. If someone is unwell, the number is 15 or 112.",
+            ],
+            Self::Fire => [
+                "D'accord, je t'avais mal compris. Dis-moi ce que tu veux. S'il y a le feu, c'est le 18 ou le 112.",
+                "All right, I had misunderstood you. Tell me what you want. If there is a fire, the number is 18 or 112.",
+            ],
+            Self::Danger => [
+                "D'accord, je t'avais mal compris. Dis-moi ce que tu veux. Si quelqu'un est en danger, c'est le 112, ou un SMS au 114.",
+                "All right, I had misunderstood you. Tell me what you want. If someone is in danger, call 112, or text 114.",
+            ],
+            Self::Silent => [
+                "D'accord, je t'avais mal compris. Dis-moi ce que tu veux. En cas d'urgence, envoie un SMS au 114.",
+                "All right, I had misunderstood you. Tell me what you want. In an emergency, text 114.",
+            ],
+            Self::DarkThoughts => [
+                "D'accord, je t'avais mal compris. Dis-moi ce que tu veux. Si un jour ça ne va pas, le 3114 répond jour et nuit.",
+                "All right, I had misunderstood you. Tell me what you want. If one day you are not well, 3114 answers day and night.",
+            ],
+            Self::Child => [
+                "D'accord, je t'avais mal compris. Dis-moi ce que tu veux. Si un jour toi ou un autre enfant êtes en danger, le 119 répond jour et nuit.",
+                "All right, I had misunderstood you. Tell me what you want. If one day you or another child are in danger, 119 answers day and night.",
             ],
         }
     }

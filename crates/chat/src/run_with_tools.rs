@@ -50,6 +50,7 @@ use crate::{
     },
     chat_error::parse_chat_error,
     dates::{date_history, date_message, stored_text, user_text},
+    emergency::Reply,
     memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools, may_search_memory},
     message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
@@ -127,6 +128,7 @@ pub(crate) async fn run_with_tools(
     sender_name: Option<String>,
     tool_controls: Option<AgentToolControls>,
     private_context: bool,
+    emergency: Option<Reply>,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
     let skills = if private_context {
@@ -135,31 +137,7 @@ pub(crate) async fn run_with_tools(
         &[]
     };
     let runtime_limits = persona.config.agent_runtime_limits(agent_id);
-    let emergency_turn = moltis_auth::front_door::enabled()
-        .then(|| {
-            let now = chrono::Utc::now().timestamp_millis();
-            let history = history_raw.iter().filter_map(|message| {
-                let by_user = message["role"] == "user";
-                (by_user || message["role"] == "assistant").then(|| {
-                    Some(crate::emergency::Before {
-                        by_user,
-                        text: stored_text(&message["content"])?,
-                        age_ms: message["created_at"].as_i64().map_or(0, |at| now - at),
-                    })
-                })?
-            });
-            crate::emergency::turn(user_text(user_content)?, history)
-        })
-        .flatten();
-    let (emergency, emergency_note) = match emergency_turn {
-        Some(crate::emergency::Turn::Answer {
-            found,
-            said,
-            french,
-        }) => (Some((found, said, french)), None),
-        Some(crate::emergency::Turn::Noted(note)) => (None, Some(note)),
-        None => (None, None),
-    };
+    let is_told = Reply::is_fixed(emergency.as_ref());
     info!(
         agent_id,
         timeout_secs = runtime_limits.timeout_secs,
@@ -223,7 +201,7 @@ pub(crate) async fn run_with_tools(
     // next to that message as `<recalled_context>`: in the system prompt they
     // would change it every turn and lose a local model's cache.
     let mut recalled_context: Option<String> = None;
-    if private_context && emergency.is_none() && persona.config.memory.enable_prefetch {
+    if private_context && !is_told && persona.config.memory.enable_prefetch {
         let query_text = match user_content {
             UserContent::Text(t) => Some(t.as_str()),
             UserContent::Multimodal(parts) => parts.iter().find_map(|p| match p {
@@ -1068,7 +1046,7 @@ pub(crate) async fn run_with_tools(
         recalled_context.as_deref(),
         conversation_note(desired_reply_medium),
         named_dates.as_deref(),
-        emergency_note,
+        Reply::note(emergency.as_ref()),
     ]);
     let sent_at = chrono::Utc::now();
     let effective_user_content = date_message(
@@ -1120,15 +1098,7 @@ pub(crate) async fn run_with_tools(
     }));
 
     let provider = match (user_text(user_content), prompt_runtime_context) {
-        (Some(text), context) if let Some((found, said, french)) = emergency => {
-            let is_french = |language| language != moltis_config::AnswerLanguage::En;
-            let french = crate::language::written_language(text)
-                .map(is_french)
-                .or(french)
-                .or_else(|| Some(is_french(context?.host.answer_language?)))
-                .unwrap_or(true);
-            crate::emergency::answer(provider, found, said, french)
-        },
+        _ if is_told => provider,
         (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
             let language = crate::language::written_language(text).or(context.host.answer_language);
             crate::agenda::guard(
@@ -1145,11 +1115,7 @@ pub(crate) async fn run_with_tools(
         },
         _ => provider,
     };
-    let provider = if moltis_auth::front_door::enabled() && emergency.is_none() {
-        crate::dialled::right(provider)
-    } else {
-        provider
-    };
+    let provider = crate::emergency::guard(provider, emergency);
     let provider_ref = provider.clone();
     let first_agent_future = run_agent_loop_streaming_with_limits(
         provider,
@@ -1315,9 +1281,7 @@ pub(crate) async fn run_with_tools(
     };
     drop(steer_task);
 
-    if emergency.is_none()
-        && let Ok(run) = &mut result
-    {
+    if !is_told && let Ok(run) = &mut result {
         let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
         run.tool_calls_made += save_check
             .settle(

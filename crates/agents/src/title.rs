@@ -106,7 +106,7 @@ pub async fn generate_title(
             if title.is_empty() {
                 anyhow::bail!("LLM returned empty title");
             }
-            info!(title = %title, "generated session title");
+            info!(title_len = title.len(), "generated session title");
             Ok(title)
         },
         Err(e) => {

@@ -32,6 +32,7 @@ pub mod request_params;
 pub mod runtime;
 
 pub use {
+    emergency::had_emergency,
     memory_tools::{AgentScopedMemoryWriter, MemoryForgetTool},
     models::{DisabledModelsStore, LiveModelService, UnsupportedModelInfo},
     runtime::{ChatRuntime, TtsOverride},
