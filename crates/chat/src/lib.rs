@@ -12,6 +12,7 @@ mod channels;
 mod compaction;
 mod compaction_run;
 mod dates;
+mod dialled;
 mod emergency;
 mod language;
 mod memory_tools;
@@ -32,6 +33,7 @@ pub mod request_params;
 pub mod runtime;
 
 pub use {
+    emergency::{copy_emergency, forget_emergency, had_emergency},
     memory_tools::{AgentScopedMemoryWriter, MemoryForgetTool},
     models::{DisabledModelsStore, LiveModelService, UnsupportedModelInfo},
     offer::forget_offers,

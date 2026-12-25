@@ -706,6 +706,7 @@ impl SessionService for LiveSessionService {
         if let Some(ref state_store) = self.state_store {
             moltis_chat::forget_offers(state_store, key).await;
         }
+        moltis_chat::forget_emergency(self.state_store.as_deref(), key).await;
         self.metadata.touch(key, 0).await;
         self.metadata.set_preview(key, None).await;
 

@@ -11,7 +11,7 @@ use {
     tracing::{debug, info, warn},
 };
 
-use moltis_common::private_chat;
+use {moltis_common::private_chat, moltis_sessions::metadata::SqliteSessionMetadata};
 
 use crate::{
     broadcast::{BroadcastOpts, broadcast},
@@ -20,6 +20,9 @@ use crate::{
 
 /// Minimum number of messages before title generation fires (1 user + 1 assistant).
 const MIN_MESSAGES_FOR_TITLE: usize = 2;
+
+/// The title of a chat about an emergency, the same word in French and in English.
+const NEUTRAL_TITLE: &str = "Discussion";
 
 /// Generate and persist a session title if the session has no label yet.
 ///
@@ -90,6 +93,15 @@ pub(crate) async fn generate_title_for_session(
         },
     };
 
+    // A title would show what was told, on a screen others see, after a request to the model.
+    let emergencies = state.services.session_state_store.as_deref();
+    if moltis_chat::had_emergency(emergencies, session_key, &history).await {
+        let label = session_metadata.get(session_key).await;
+        let label = label.and_then(|entry| entry.label);
+        let title = label.unwrap_or_else(|| NEUTRAL_TITLE.to_string());
+        return keep_title(state, session_metadata, session_key, title).await;
+    }
+
     // Resolve a provider — prefer auxiliary.title_generation, fall back to session model.
     let session_model = session_metadata
         .get(session_key)
@@ -136,6 +148,15 @@ pub(crate) async fn generate_title_for_session(
         !private_chat::is_private(session_key),
         "a private chat has no title"
     );
+    keep_title(state, session_metadata, session_key, title).await
+}
+
+async fn keep_title(
+    state: &Arc<GatewayState>,
+    session_metadata: &SqliteSessionMetadata,
+    session_key: &str,
+    title: String,
+) -> Result<Option<String>> {
     // Persist the title as the session label and read back the
     // entry atomically so the broadcast version is consistent.
     let entry = session_metadata
@@ -143,7 +164,7 @@ pub(crate) async fn generate_title_for_session(
         .await
         .with_context(|| format!("failed to persist title for session {session_key}"))?;
 
-    info!(session = %session_key, title = %title, "auto-title: set session title");
+    info!(session = %session_key, "auto-title: set session title");
 
     broadcast(
         state,
@@ -171,7 +192,7 @@ mod tests {
         moltis_agents::model::{ChatMessage, CompletionResponse, LlmProvider, StreamEvent, Usage},
         moltis_auth::{AuthMode, ResolvedAuth},
         moltis_providers::{ModelCapabilities, ModelInfo, ProviderRegistry},
-        moltis_sessions::{metadata::SqliteSessionMetadata, store::SessionStore},
+        moltis_sessions::{state_store::SessionStateStore, store::SessionStore},
         tokio::sync::RwLock,
         tokio_stream::Stream,
     };
@@ -222,11 +243,12 @@ mod tests {
         let session_store = Arc::new(SessionStore::new(dir.path().to_path_buf()));
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         moltis_projects::run_migrations(&pool).await.unwrap();
-        SqliteSessionMetadata::init(&pool).await.unwrap();
-        let session_metadata = Arc::new(SqliteSessionMetadata::new(pool));
+        moltis_sessions::run_migrations(&pool).await.unwrap();
+        let session_metadata = Arc::new(SqliteSessionMetadata::new(pool.clone()));
         let services = GatewayServices::noop()
             .with_session_store(Arc::clone(&session_store))
-            .with_session_metadata(Arc::clone(&session_metadata));
+            .with_session_metadata(Arc::clone(&session_metadata))
+            .with_session_state_store(Arc::new(SessionStateStore::new(pool)));
         let state = GatewayState::new(
             ResolvedAuth {
                 mode: AuthMode::Token,
@@ -303,6 +325,38 @@ mod tests {
             .unwrap_err();
 
         assert!(err.to_string().contains("provider unavailable"));
+    }
+
+    #[tokio::test]
+    async fn a_chat_about_an_emergency_gets_a_neutral_title_without_the_model() {
+        let (state, _dir) = test_state(Arc::new(MockTitleProvider {
+            result: Err(anyhow::anyhow!("asked")),
+        }))
+        .await;
+        let emergencies = state.services.session_state_store.as_ref().unwrap();
+        emergencies
+            .set("session:test", "__emergency", "alarm", "{}")
+            .await
+            .unwrap();
+
+        generate_title_if_needed(&state, "session:test").await;
+
+        let metadata = state.services.session_metadata.as_ref().unwrap();
+        let label = |entry: moltis_sessions::metadata::SessionEntry| entry.label;
+        assert_eq!(
+            metadata
+                .get("session:test")
+                .await
+                .and_then(label)
+                .as_deref(),
+            Some("Discussion")
+        );
+        metadata
+            .upsert("session:test", Some("Samedi".to_string()))
+            .await
+            .unwrap();
+        let again = generate_title_for_session(&state, "session:test").await;
+        assert_eq!(again.unwrap().as_deref(), Some("Samedi"));
     }
 
     #[tokio::test]

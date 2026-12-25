@@ -358,6 +358,7 @@ async fn execute_mode(
             None,
             true,
             None,
+            None,
         )
         .await;
         assert_eq!(*tool_calls.lock().unwrap(), 1);
@@ -387,6 +388,7 @@ async fn execute_mode(
             &terminal,
             false,
             hooks.map(Arc::new),
+            None,
         )
         .await
     };
@@ -668,6 +670,7 @@ async fn message_lifecycle_tools_empty_zero_token_response_has_no_completion_hoo
         None,
         true,
         None,
+        None,
     )
     .await;
     assert!(output.is_none());
@@ -790,6 +793,7 @@ async fn the_final_index_is_where_the_answer_is_stored() {
             None,
             None,
             true,
+            None,
             None,
         )
         .await

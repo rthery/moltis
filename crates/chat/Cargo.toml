@@ -60,7 +60,7 @@ moltis-channels = { workspace = true }
 moltis-protocol = { workspace = true }
 sqlx            = { workspace = true }
 tempfile        = { workspace = true }
-tokio           = { features = ["test-util"], workspace = true }
+tokio           = { workspace = true }
 toml            = { workspace = true }
 
 [lints]

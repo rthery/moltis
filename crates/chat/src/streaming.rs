@@ -141,12 +141,14 @@ pub(crate) async fn run_streaming(
     terminal_runs: &Arc<RwLock<HashSet<String>>>,
     private_context: bool,
     hook_registry: Option<Arc<moltis_common::hooks::HookRegistry>>,
+    emergency: Option<String>,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
+    let is_told = emergency.is_some();
 
     // ── Memory prefetch (same logic as run_with_tools) ───────────
     let mut memory_text_with_prefetch: Option<String> = None;
-    if private_context && persona.config.memory.enable_prefetch {
+    if private_context && !is_told && persona.config.memory.enable_prefetch {
         let query_text = match user_content {
             UserContent::Text(t) => Some(t.as_str()),
             UserContent::Multimodal(parts) => parts.iter().find_map(|p| match p {
@@ -230,6 +232,7 @@ pub(crate) async fn run_streaming(
     let noted_user_content = prepend_turn_notes(user_content.clone(), &[conversation_note(
         desired_reply_medium,
     )]);
+    let provider = crate::emergency::guard(provider, emergency);
     let effective_user_content = moltis_agents::prompt::prepend_datetime_to_user_content(
         &noted_user_content,
         prompt_runtime_context,

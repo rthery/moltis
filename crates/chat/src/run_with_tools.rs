@@ -132,6 +132,7 @@ pub(crate) async fn run_with_tools(
     tool_controls: Option<AgentToolControls>,
     private_context: bool,
     accepted: Option<crate::offer::Accepted>,
+    emergency: Option<String>,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
     let skills = if private_context {
@@ -141,14 +142,12 @@ pub(crate) async fn run_with_tools(
     };
     let runtime_limits = persona.config.agent_runtime_limits(agent_id);
     let family = moltis_auth::front_door::enabled();
-    let emergency = family
-        .then(|| crate::emergency::detect(user_text(user_content)?))
-        .flatten();
     let max_iterations = if family {
         runtime_limits.max_iterations.min(FAMILY_ITERATIONS)
     } else {
         runtime_limits.max_iterations
     };
+    let is_told = emergency.is_some();
     info!(
         agent_id,
         timeout_secs = runtime_limits.timeout_secs,
@@ -223,7 +222,7 @@ pub(crate) async fn run_with_tools(
     // next to that message as `<recalled_context>`: in the system prompt they
     // would change it every turn and lose a local model's cache.
     let mut recalled_context: Option<String> = None;
-    if private_context && emergency.is_none() && persona.config.memory.enable_prefetch {
+    if private_context && !is_told && persona.config.memory.enable_prefetch {
         let query_text = match user_content {
             UserContent::Text(t) => Some(t.as_str()),
             UserContent::Multimodal(parts) => parts.iter().find_map(|p| match p {
@@ -1128,12 +1127,7 @@ pub(crate) async fn run_with_tools(
     }));
 
     let provider = match (user_text(user_content), prompt_runtime_context) {
-        (Some(text), context) if let Some(emergency) = emergency => {
-            let language = crate::language::written_language(text)
-                .or_else(|| context.and_then(|context| context.host.answer_language));
-            let english = language == Some(moltis_config::AnswerLanguage::En);
-            crate::emergency::guard(provider, emergency, !english)
-        },
+        _ if is_told => provider,
         (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
             let language = crate::language::written_language(text).or(context.host.answer_language);
             crate::agenda::guard(
@@ -1151,6 +1145,7 @@ pub(crate) async fn run_with_tools(
         },
         _ => provider,
     };
+    let provider = crate::emergency::guard(provider, emergency);
     let provider_ref = provider.clone();
     let first_agent_future = run_agent_loop_streaming_with_limits(
         provider,
@@ -1318,7 +1313,7 @@ pub(crate) async fn run_with_tools(
     };
     drop(steer_task);
 
-    let remember_offer = (family && emergency.is_none())
+    let remember_offer = (family && !is_told)
         .then(|| {
             save_check.offer(
                 &filtered_registry,
@@ -1327,9 +1322,7 @@ pub(crate) async fn run_with_tools(
             )
         })
         .flatten();
-    if emergency.is_none()
-        && let Ok(run) = &mut result
-    {
+    if !is_told && let Ok(run) = &mut result {
         let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
         run.tool_calls_made += save_check
             .settle(

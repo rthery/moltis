@@ -261,6 +261,9 @@ impl LiveChatService {
         // No turn runs on this chat while the permit is held.
         let closed = private_chat::is_closed(&session_key);
         if closed && !queued_replay {
+            // One kept by a turn that ended after the chat was gone.
+            let store = self.session_state_store.as_deref();
+            crate::emergency::forget_emergency(store, &session_key).await;
             private_chat::reuse_closed(&session_key);
         }
         let private = private_chat::is_private(&session_key);
@@ -900,6 +903,9 @@ impl LiveChatService {
             .as_ref()
             .map(|directory| directory.display().to_string());
         apply_request_runtime_context(&mut runtime_context.host, &params);
+        let emergency = self
+            .emergency_reply(&session_key, &history, &user_content, &runtime_context)
+            .await;
         if runtime_context.host.calendar.is_some() {
             brief::leave_hello_out(&mut history, user_text(&user_content));
         }
@@ -1018,7 +1024,11 @@ impl LiveChatService {
         let compact_threshold =
             compute_auto_compact_threshold(context_window, compaction_cfg.threshold_percent);
 
-        if private_context && !ephemeral && estimated_next_input >= compact_threshold {
+        if private_context
+            && !ephemeral
+            && emergency.is_none()
+            && estimated_next_input >= compact_threshold
+        {
             let pre_compact_msg_count = history.len();
             let pre_compact_total = token_usage
                 .current_request_input_tokens
@@ -1250,22 +1260,23 @@ impl LiveChatService {
                         &terminal_runs,
                         private_context,
                         hook_registry.clone(),
+                        emergency,
                     )
                     .await
                 } else {
                     // A yes sent before the last answer was complete is not to its offer.
-                    let accepted =
-                        if moltis_auth::front_door::enabled() && !ephemeral && !queued_replay {
-                            crate::offer::accepted(
-                                session_state_store.as_ref(),
-                                &session_key_clone,
-                                &history,
-                                user_text(&user_content).unwrap_or_default(),
-                            )
-                            .await
-                        } else {
-                            None
-                        };
+                    let is_yes = emergency.is_none() && !ephemeral && !queued_replay;
+                    let accepted = if moltis_auth::front_door::enabled() && is_yes {
+                        crate::offer::accepted(
+                            session_state_store.as_ref(),
+                            &session_key_clone,
+                            &history,
+                            user_text(&user_content).unwrap_or_default(),
+                        )
+                        .await
+                    } else {
+                        None
+                    };
                     run_with_tools(
                         persona,
                         &state,
@@ -1299,6 +1310,7 @@ impl LiveChatService {
                         Some(tool_controls),
                         private_context,
                         accepted,
+                        emergency,
                     )
                     .await
                 }
