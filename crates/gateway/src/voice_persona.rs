@@ -578,6 +578,33 @@ pub async fn resolve_persona(
     None
 }
 
+/// Adds the voice persona to speech params, unless they carry one.
+pub async fn resolve_into_params(
+    services: &crate::services::GatewayServices,
+    params: &mut serde_json::Value,
+) {
+    if params.get("persona").is_some() {
+        return;
+    }
+    let Some(store) = services.voice_persona_store.as_deref() else {
+        return;
+    };
+    let field = |name: &str| params.get(name).and_then(|v| v.as_str());
+    let persona = resolve_persona(
+        store,
+        services.agent_persona_store.as_deref(),
+        field("personaId"),
+        field("_session_key"),
+        services.session_metadata.as_deref(),
+    )
+    .await;
+    if let Some(persona) = persona
+        && let Ok(v) = serde_json::to_value(&persona)
+    {
+        params["persona"] = v;
+    }
+}
+
 /// Look up the session's agent and return its voice_persona_id (if set).
 async fn resolve_agent_voice_persona_id(
     meta: &moltis_sessions::metadata::SqliteSessionMetadata,

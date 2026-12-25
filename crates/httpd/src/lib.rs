@@ -17,6 +17,7 @@ pub mod files_routes;
 pub mod login_guard;
 pub mod request_throttle;
 pub mod server;
+pub mod speech_routes;
 pub mod ssh_routes;
 mod ssh_target_validation;
 pub mod tools_routes;

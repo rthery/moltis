@@ -300,11 +300,7 @@ html[data-family] #messages .msg.assistant {
 	border: 0;
 }
 
-/* Voice conversation: a panel in the composer's place, so the chat stays in view. */
-html[data-family] #chatComposer[hidden] {
-	display: none;
-}
-
+/* Voice conversation: inside the message box, which keeps its place and height (PEN-738). */
 html[data-family] .family-voice-btn {
 	display: inline-flex;
 	align-items: center;
@@ -321,77 +317,66 @@ html[data-family] .family-voice-btn:hover {
 	background: var(--accent-subtle);
 }
 
+html[data-family] .family-voice-btn:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+
 .family-voice {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	width: min(100%, 712px);
-	min-height: 104px;
-	margin: 0 auto;
-	padding: 16px 12px;
-	border: 2px solid var(--border-strong);
-	border-radius: 24px;
-	background: var(--surface2);
-	color: var(--text);
-	font-family: var(--font-body);
+	display: contents;
 	--voice-level: 0;
-	--voice-hint: var(--muted);
-	--voice-fill: var(--accent);
-	--voice-ink: var(--on-accent);
 }
 
-/* Listening is the one state in reverse: it is the user's turn. */
-.family-voice[data-state="listening"]:not([data-no-sound]) {
-	border-color: var(--accent);
-	background: var(--accent);
-	color: var(--on-accent);
-	--voice-hint: var(--on-accent);
-	--voice-fill: var(--on-accent);
-	--voice-ink: var(--accent);
+html[data-family] .chat-composer[data-voice],
+html[data-family] .chat-composer[data-voice]:focus-within {
+	gap: 4px;
+	padding-left: 6px;
+	box-shadow: 0 0 0 1.5px var(--accent);
 }
 
-.family-voice-main {
-	display: flex;
-	flex: 1;
-	align-items: center;
-	gap: 16px;
-	min-width: 0;
-	min-height: 72px;
-	padding: 0 8px;
-	border: 0;
-	border-radius: 16px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	text-align: start;
-	cursor: pointer;
+html[data-family] .chat-composer[data-voice] .chat-composer-textarea::placeholder {
+	color: var(--text);
+	opacity: 1;
 }
 
-.family-voice-main:disabled {
-	cursor: default;
+/* Only what the conversation needs stays in the box. */
+html[data-family] .chat-composer[data-voice] :is(.chat-composer-tools, .token-bar, .family-provider, .family-voice-btn),
+html[data-family] .chat-composer[data-voice]:has(.chat-composer-textarea:placeholder-shown) #sendBtn {
+	display: none !important;
 }
 
-.family-voice-main:not(:disabled):hover {
-	background: color-mix(in srgb, currentColor 10%, transparent);
+/* The words take the place of the drawing on a phone. */
+@media (max-width: 767px) {
+	.chat-composer[data-voice]:not(:has(.chat-composer-textarea:placeholder-shown)) .family-voice-sign {
+		width: 8px;
+		visibility: hidden;
+	}
+}
+
+.chat-composer[data-voice] :is(.chat-composer-footer, .family-voice-control) {
+	order: 1;
+}
+
+.chat-composer[data-voice] .family-voice-end {
+	order: 2;
 }
 
 .family-voice-sign {
-	position: relative;
 	display: grid;
 	flex: none;
 	place-items: center;
-	width: 56px;
-	height: 56px;
-	border-radius: 999px;
+	width: 44px;
+	height: 44px;
 }
 
 .family-voice-sign > * {
 	display: none;
+	grid-area: 1 / 1;
 }
 
-.family-voice-sign svg {
-	width: 28px;
-	height: 28px;
+.family-voice :is(.family-voice-sign, .family-voice-control) svg {
+	width: 24px;
+	height: 24px;
 	fill: none;
 	stroke: currentColor;
 	stroke-width: 1.75;
@@ -399,175 +384,196 @@ html[data-family] .family-voice-btn:hover {
 	stroke-linejoin: round;
 }
 
-/* Opening: the microphone in a dashed ring, not filled yet. */
-.family-voice:is([data-state="starting"], [data-no-sound]) .family-voice-sign {
+.family-voice-ring {
+	width: 22px;
+	height: 22px;
 	border: 2px dashed currentColor;
+	border-radius: 999px;
+	animation: family-voice-turn 3s linear infinite;
 }
 
-.family-voice[data-state="starting"] .family-voice-sign {
-	animation: family-voice-wait 1.2s ease-in-out infinite;
-}
-
-.family-voice:is([data-state="starting"], [data-state="listening"]) .family-voice-mic,
+.family-voice:is([data-state="starting"], [data-no-sound]) .family-voice-ring,
+.family-voice[data-state="speaking"] .family-voice-vesta,
 .family-voice[data-state="approval"] .family-voice-pointer {
 	display: block;
 }
 
-/* Listening: the microphone on a solid disc, with a ring that follows the voice. */
-.family-voice:is([data-state="listening"]:not([data-no-sound]), [data-state="speaking"]) .family-voice-sign {
-	background: var(--voice-fill);
-	color: var(--voice-ink);
-}
-
-.family-voice[data-state="listening"]:not([data-no-sound]) .family-voice-sign::after {
-	position: absolute;
-	inset: 0;
-	border: 2px solid var(--voice-fill);
-	border-radius: inherit;
-	content: "";
-	transform: scale(calc(1.12 + 0.18 * var(--voice-level)));
-	transition: transform 80ms linear;
-}
-
-/* Thinking: three dots in a thin ring. */
-.family-voice:is([data-state="transcribing"], [data-state="thinking"], [data-state="approval"]) .family-voice-sign {
-	border: 2px solid currentColor;
-}
-
-.family-voice:is([data-state="transcribing"], [data-state="thinking"]) .family-voice-dots,
-.family-voice[data-state="speaking"] .family-voice-bars {
+.family-voice[data-state="listening"]:not([data-no-sound]) .family-voice-bars,
+.family-voice:is([data-state="transcribing"], [data-state="thinking"]) .family-voice-dots {
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 3px;
+}
+
+/* The microphone button says it already. */
+.family-voice[data-state="muted"] .family-voice-sign {
+	width: 8px;
+}
+
+.family-voice-vesta {
+	transform: scale(calc(1 + 0.3 * var(--voice-level)));
+	transform-origin: 50% 80%;
+	transition: transform 70ms linear;
+}
+
+.family-voice-bars i {
+	width: 3px;
+	height: 22px;
+	border-radius: 2px;
+	background: currentColor;
+	transform: scaleY(calc(0.18 + var(--part) * var(--voice-level)));
+	transition: transform 70ms linear;
+	--part: 0.45;
+}
+
+.family-voice-bars i:is(:nth-child(2), :nth-child(4)) {
+	--part: 0.65;
+}
+
+.family-voice-bars i:nth-child(3) {
+	--part: 0.82;
 }
 
 .family-voice-dots i {
-	width: 7px;
-	height: 7px;
+	width: 6px;
+	height: 6px;
 	border-radius: 999px;
 	background: currentColor;
 	animation: family-voice-wait 1.2s ease-in-out infinite;
 }
 
-/* Speaking: sound bars on a solid disc. */
-.family-voice-bars i {
-	width: 4px;
-	height: 28px;
-	border-radius: 2px;
-	background: currentColor;
-	animation: family-voice-speak 900ms ease-in-out infinite;
+.family-voice-dots i:nth-child(2) {
+	animation-delay: 150ms;
 }
 
-.family-voice-bars i:nth-child(odd) {
-	height: 16px;
-}
-
-.family-voice-sign i:nth-child(2) {
-	animation-delay: 120ms;
-}
-
-.family-voice-sign i:nth-child(3) {
-	animation-delay: 240ms;
-}
-
-.family-voice-sign i:nth-child(4) {
-	animation-delay: 360ms;
-}
-
-.family-voice-sign i:nth-child(5) {
-	animation-delay: 480ms;
+.family-voice-dots i:nth-child(3) {
+	animation-delay: 300ms;
 }
 
 @keyframes family-voice-wait {
 	50% {
-		opacity: 0.3;
+		opacity: 0.25;
 	}
 }
 
-@keyframes family-voice-speak {
-	50% {
-		transform: scaleY(0.35);
+@keyframes family-voice-turn {
+	to {
+		transform: rotate(1turn);
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.family-voice[data-state] .family-voice-sign,
-	.family-voice[data-state] .family-voice-sign i {
+	.family-voice-sign :is(.family-voice-ring, i) {
 		animation: none;
 	}
 
-	.family-voice[data-state="listening"]:not([data-no-sound]) .family-voice-sign::after {
-		transform: scale(1.18);
+	.family-voice-vesta {
+		transform: none;
+		transition: none;
+	}
+
+	.family-voice-bars i {
+		transform: scaleY(var(--part));
 		transition: none;
 	}
 }
 
-.family-voice-words {
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
+.family-voice-control {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--text);
+	cursor: pointer;
 }
 
-.family-voice-status {
-	font-size: 20px;
-	font-weight: 600;
-	line-height: 28px;
+.family-voice-control[hidden] {
+	display: none;
 }
 
-.family-voice-hint {
-	color: var(--voice-hint);
-	font-size: 14px;
-	line-height: 20px;
+.family-voice-control:hover,
+.family-voice-stop {
+	background: var(--accent-subtle);
+}
+
+.family-voice-control:is(.family-voice-end, [aria-pressed="true"]) {
+	background: var(--accent);
+	color: var(--on-accent);
+}
+
+.family-voice-control:is(.family-voice-end, [aria-pressed="true"]):hover {
+	background: var(--accent-hover);
+}
+
+.family-voice-control:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+
+.family-voice-heard {
+	align-self: flex-end;
+	margin: 16px 0;
+	padding: 10px 16px;
+	border-radius: 16px;
+	outline: 1.5px dashed var(--border-strong);
+	outline-offset: -1.5px;
+	color: var(--muted);
+	font: 400 16px/24px var(--font-body);
+}
+
+::highlight(vesta-unsaid) {
+	color: var(--muted);
+}
+
+.family-voice-hint,
+.family-voice-notice {
+	width: min(100%, 712px);
+	margin: 0 auto 8px;
+	padding: 0 8px 0 20px;
+	color: var(--text);
+	font: 400 14px/20px var(--font-body);
 }
 
 .family-voice-hint:empty {
 	display: none;
 }
 
-.family-voice-end {
-	display: inline-flex;
-	flex: none;
+.family-voice-notice {
+	display: flex;
 	align-items: center;
-	gap: 6px;
-	height: 44px;
-	padding: 0 16px 0 12px;
+	gap: 8px;
+}
+
+.family-voice-notice > span {
+	flex: 1;
+}
+
+.family-voice-retry {
+	flex: none;
+	min-height: 44px;
+	padding: 0 14px;
 	border: 0;
-	border-radius: 999px;
-	background: var(--voice-fill);
-	color: var(--voice-ink);
+	border-radius: 12px;
+	background: var(--accent-subtle);
+	color: var(--text);
 	font: 500 14px/20px var(--font-body);
 	cursor: pointer;
 }
 
-.family-voice-end:hover {
-	opacity: 0.85;
+.family-voice-retry:disabled {
+	color: var(--muted);
+	cursor: default;
 }
 
-.family-voice-end .family-icon {
-	width: 18px;
-	height: 18px;
-}
-
-.family-voice :is(.family-voice-main, .family-voice-end):focus-visible {
-	outline: 2px solid currentColor;
-	outline-offset: 2px;
-}
-
-.family-voice .family-voice-end:focus-visible {
-	outline-color: var(--voice-fill);
-}
-
-html[data-family] .family-voice-btn:focus-visible {
+.family-voice-retry:focus-visible {
 	outline: 2px solid var(--text);
 	outline-offset: 2px;
-}
-
-.family-voice-notice {
-	width: min(100%, 712px);
-	margin: 0 auto 8px;
-	padding: 0 20px;
-	color: var(--text);
-	font: 400 14px/20px var(--font-body);
 }
 
 html[data-family] .family-provider {

@@ -1,13 +1,14 @@
 // ── Vesta voice conversation: composer button and panel (PEN-136) ──
 
+import { scrollChatToBottom, setComposerStopButton, showStatusInComposer } from "./chat-ui";
 import { onEvent } from "./events";
-import { familyIconEl } from "./family-chats";
-import { SIGNED_OUT_EVENT, showSignedOut } from "./family-session";
+import { type FamilyIconName, familyIconEl } from "./family-chats";
+import { CONNECTED_EVENT, SIGNED_OUT_EVENT, showSignedOut } from "./family-session";
 import { warmPrompt } from "./family-warm";
 import { familyMode, get } from "./gon";
 import { sendRpc } from "./helpers";
 import { locale, t } from "./i18n";
-import { sendSpokenTurn } from "./pages/chat/chat-send";
+import { sendSpokenTurn, setVoiceForTyped } from "./pages/chat/chat-send";
 import { isAndroid } from "./pwa";
 import * as S from "./state";
 import { sessionStore } from "./stores/session-store";
@@ -21,6 +22,8 @@ import {
 	type VoiceSnapshot,
 } from "./voice/conversation";
 import { Player } from "./voice/player";
+import { openSpeech, SpeechRefused, type SpeechStream } from "./voice/speech-stream";
+import { Unsaid } from "./voice/unsaid";
 import { encodeWav, SPEECH_RATE } from "./voice/wav";
 import { base64ToArrayBuffer } from "./webauthn-helpers";
 
@@ -54,12 +57,12 @@ function spokenLanguage(language: string | null): keyof typeof APPROVAL_NOTICE {
 	return (language || locale.value).toLowerCase().startsWith("fr") ? "fr" : "en";
 }
 
-function sessionUrl(sessionKey: string): string {
-	return `/api/sessions/${encodeURIComponent(sessionKey)}/upload?discard=true`;
+function sessionUrl(sessionKey: string, action: string): string {
+	return `/api/sessions/${encodeURIComponent(sessionKey)}/${action}`;
 }
 
 async function transcribe(sessionKey: string, wav: ArrayBuffer): Promise<Transcript> {
-	const res = await fetch(sessionUrl(sessionKey), {
+	const res = await fetch(sessionUrl(sessionKey, "upload?discard=true"), {
 		method: "POST",
 		headers: { "Content-Type": "audio/wav" },
 		body: wav,
@@ -74,9 +77,18 @@ async function transcribe(sessionKey: string, wav: ArrayBuffer): Promise<Transcr
 }
 
 /** The speech server hears the language in the words; a short answer such as "366." needs to be told. */
-async function synthesize(sessionKey: string, text: string, language: string | null): Promise<ArrayBuffer> {
+function speechRequest(text: string, language: string | null): { text: string; voiceId?: string } {
 	const short = text.split(/\s+/).length <= SHORT_ANSWER_WORDS;
-	const params = { _session_key: sessionKey, text, format: "wav", ...(short && { voiceId: spokenLanguage(language) }) };
+	return { text, ...(short && { voiceId: spokenLanguage(language) }) };
+}
+
+async function isRunning(sessionKey: string): Promise<boolean> {
+	const res = await sendRpc<{ active?: boolean }>("chat.peek", { sessionKey });
+	return !(res.ok && res.payload?.active === false);
+}
+
+async function wholeClip(sessionKey: string, text: string, language: string | null): Promise<ArrayBuffer> {
+	const params = { _session_key: sessionKey, format: "wav", ...speechRequest(text, language) };
 	const res = await sendRpc<{ audio?: string }>("tts.convert", params, SPEECH_TIMEOUT_MS);
 	if (!(res.ok && res.payload?.audio)) throw new Error(res.error?.message || "tts.convert failed");
 	return base64ToArrayBuffer(res.payload.audio);
@@ -97,70 +109,130 @@ function strokes(className: string, count: number): HTMLSpanElement {
 /** Android plays at call volume while the microphone is open (PEN-462): said in one conversation only. */
 const VOLUME_HINT_SEEN = "vesta_voice_volume_hint";
 
-/** The panel that takes the composer's place, so the chat and its cards stay in view. */
+type PanelState = VoiceSnapshot["state"] | "starting" | "muted";
+
+interface PanelActions {
+	stop(): void;
+	mute(): void;
+	end(): void;
+}
+
+function iconButton(className: string, icon: FamilyIconName, label: string, onClick: () => void): HTMLButtonElement {
+	const node = el("button", `family-voice-control ${className}`);
+	node.type = "button";
+	node.appendChild(familyIconEl(icon));
+	setLabel(node, label);
+	node.addEventListener("click", onClick);
+	return node;
+}
+
+function setLabel(node: HTMLButtonElement, label: string): void {
+	node.title = label;
+	node.setAttribute("aria-label", label);
+}
+
+/** The conversation inside the message box, which keeps its place, its height and its text field. */
 class VoicePanel {
-	readonly root = el("section", "family-voice");
-	private readonly main = el("button", "family-voice-main");
+	private readonly root = el("section", "family-voice");
 	/** One drawing per state, picked in CSS: a state never differs by its shade alone. */
 	private readonly sign = el("span", "family-voice-sign");
-	private readonly status = el("span", "family-voice-status");
-	/** A live region inside a button is not announced. */
 	private readonly announcer = el("span", "sr-only");
-	private readonly hint = el("span", "family-voice-hint");
-	private readonly end = el("button", "family-voice-end");
+	private readonly hint = el("p", "family-voice-hint");
+	private readonly stop: HTMLButtonElement;
+	private readonly mute: HTMLButtonElement;
+	private readonly end: HTMLButtonElement;
+	/** Shown in the chat while the user talks, until their words are written. */
+	private readonly heard = el("div", "family-voice-heard");
 	private readonly volumeHint = isAndroid() && !localStorage.getItem(VOLUME_HINT_SEEN);
+	private composer: HTMLElement | null = null;
 
 	private snapshot: VoiceSnapshot | null = null;
 	private noSound = false;
+	/** Stays under the states until the next message. */
+	private note = "";
+	private ready = false;
 
-	constructor(onTap: () => void, onEnd: () => void) {
+	constructor(actions: PanelActions) {
 		this.root.id = "familyVoice";
 		this.root.setAttribute("aria-label", t("chat:familyVoice.title"));
-		this.main.type = "button";
-		this.main.addEventListener("click", onTap);
 		this.sign.setAttribute("aria-hidden", "true");
 		this.sign.append(
-			familyIconEl("mic", "family-voice-mic"),
+			el("span", "family-voice-ring"),
 			strokes("family-voice-dots", DOTS),
 			strokes("family-voice-bars", BARS),
+			familyIconEl("vesta", "family-voice-vesta"),
 			familyIconEl("pointer", "family-voice-pointer"),
 		);
-		const words = el("span", "family-voice-words");
 		this.announcer.setAttribute("role", "status");
-		words.append(this.status, this.hint);
-		this.main.append(this.sign, words);
-		this.end.type = "button";
-		this.end.appendChild(familyIconEl("x"));
-		this.end.append(t("chat:familyVoice.end"));
-		this.end.addEventListener("click", onEnd);
-		this.root.append(this.main, this.end, this.announcer);
-		this.show("starting", "", false);
+		this.hint.setAttribute("role", "status");
+		this.heard.setAttribute("aria-hidden", "true");
+		this.heard.textContent = "\u2026";
+		this.stop = iconButton("family-voice-stop", "stop", t("chat:familyVoice.stop"), actions.stop);
+		this.mute = iconButton("family-voice-mute", "mic", t("chat:familyVoice.mute"), actions.mute);
+		this.end = iconButton("family-voice-end", "x", t("chat:familyVoice.end"), actions.end);
+		this.root.append(this.sign, this.stop, this.mute, this.end, this.announcer);
+	}
+
+	/** Also after the page drew the message box again. */
+	attach(): void {
+		const composer = document.getElementById("chatComposer");
+		if (!composer) return;
+		this.composer = composer;
+		composer.prepend(this.root);
+		composer.insertAdjacentElement("beforebegin", this.hint);
+		if (this.snapshot) this.update(this.snapshot);
+		else this.show("starting");
+		setComposerStopButton(false);
+		(S.chatInput as HTMLElement | null)?.blur();
+		this.end.focus();
+	}
+
+	/** True when the focus was on one of its buttons. */
+	remove(): boolean {
+		const focused = this.root.contains(document.activeElement);
+		this.root.remove();
+		this.hint.remove();
+		this.heard.remove();
+		delete this.composer?.dataset.voice;
+		showStatusInComposer(null);
+		setComposerStopButton(sessionStore.activeSession.value?.replying.value === true);
+		return focused;
+	}
+
+	/** The microphone is open. */
+	opened(): void {
+		this.ready = true;
 	}
 
 	update(snapshot: VoiceSnapshot): void {
 		this.snapshot = snapshot;
-		const { state, tapOnly, canInterrupt } = snapshot;
-		const talk = state === "speaking" && !tapOnly;
-		const interrupt = t(talk ? "chat:familyVoice.interruptTalk" : "chat:familyVoice.interruptTap");
-		const hints: Partial<Record<VoiceSnapshot["state"], string>> = {
-			listening: t("chat:familyVoice.listeningHint"),
-			approval: t("chat:familyVoice.approvalHint"),
-		};
-		let hint = hints[state] ?? (canInterrupt ? interrupt : "");
+		const { state, muted } = snapshot;
+		let hint = "";
 		if (state === "speaking" && this.volumeHint) {
 			localStorage.setItem(VOLUME_HINT_SEEN, "1");
-			hint = `${t("chat:familyVoice.volumeHint")} ${hint}`;
+			hint = t("chat:familyVoice.volumeHint");
+		}
+		const stoppable = snapshot.canInterrupt && (state === "thinking" || state === "speaking");
+		if (!stoppable && this.stop === document.activeElement) this.mute.focus();
+		this.stop.hidden = !stoppable;
+		if (this.mute.getAttribute("aria-pressed") !== String(muted)) {
+			this.mute.setAttribute("aria-pressed", String(muted));
+			this.mute.replaceChildren(familyIconEl(muted ? "micOff" : "mic"));
 		}
 		this.root.toggleAttribute("data-hearing", snapshot.hearing);
-		this.show(state, hint, canInterrupt);
+		this.showHeard(snapshot.hearing || state === "transcribing");
+		if (state !== "listening") this.show(state, hint);
+		else if (this.ready) this.show(muted ? "muted" : state, hint);
+		else this.show("starting", hint);
+	}
+
+	say(note: string): void {
+		this.note = note;
+		if (this.snapshot) this.update(this.snapshot);
 	}
 
 	level(rms: number): void {
 		this.root.style.setProperty("--voice-level", Math.min(1, rms * 8).toFixed(2));
-	}
-
-	focus(): void {
-		this.end.focus();
 	}
 
 	/** The microphone gives nothing at all. The state stays: the app reads it. */
@@ -169,32 +241,46 @@ class VoicePanel {
 		if (this.snapshot) this.update(this.snapshot);
 	}
 
-	private show(state: VoiceSnapshot["state"] | "starting", hint: string, canInterrupt: boolean): void {
+	/** Not on the first screen, which has no messages to follow. */
+	private showHeard(on: boolean): void {
+		if (on === this.heard.isConnected) return;
+		if (!on) this.heard.remove();
+		else if (S.chatMsgBox && !S.chatMsgBox.querySelector("#welcomeCard, .family-welcome")) {
+			S.chatMsgBox.appendChild(this.heard);
+			scrollChatToBottom(true);
+		}
+	}
+
+	private show(state: PanelState, hint = ""): void {
 		const noSound = this.noSound && state === "listening";
 		this.root.dataset.state = state;
+		if (this.composer) this.composer.dataset.voice = state;
 		this.root.toggleAttribute("data-no-sound", noSound);
 		const status = t(`chat:familyVoice.${noSound ? "noSound" : state}`);
-		if (this.status.textContent !== status) {
-			this.status.textContent = status;
-			this.announcer.textContent = status;
-		}
-		this.hint.textContent = noSound ? t("chat:familyVoice.noSoundHint") : hint;
-		this.main.disabled = !canInterrupt;
+		if (this.announcer.textContent !== status) this.announcer.textContent = status;
+		showStatusInComposer(status);
+		this.hint.textContent = noSound ? t("chat:familyVoice.noSoundHint") : hint || this.note;
 	}
 }
 
 class VoiceSession {
 	private readonly sessionKey = S.activeSessionKey;
-	private readonly panel = new VoicePanel(
-		() => this.conversation.tap(),
-		() => this.end(),
-	);
+	private readonly panel = new VoicePanel({
+		stop: () => this.conversation.tap(),
+		mute: () => this.mute(),
+		end: () => this.end(),
+	});
+	private readonly unsaid = new Unsaid(() => S.chatMsgBox);
 	private readonly capture: Capture;
 	private readonly player: Player;
 	private readonly conversation: Conversation;
 	private readonly cleanups: (() => void)[] = [];
 	private offline = 0;
+	/** Off once the configured voice turned out to give whole clips only. */
+	private streams = true;
 	private over = false;
+	private muted = false;
+	private state: VoiceSnapshot["state"] = "listening";
 
 	constructor() {
 		this.player = new Player(() => this.conversation.silent());
@@ -206,16 +292,23 @@ class VoiceSession {
 		});
 		this.conversation = new Conversation({
 			transcribe: (wav) => transcribe(this.sessionKey, wav),
-			send: (text, language) => sendSpokenTurn(text, language, this.sessionKey),
+			send: (text, language) => {
+				this.unsaid.reset();
+				this.panel.say("");
+				return sendSpokenTurn(text, language, this.sessionKey);
+			},
 			abort: (runId) => sendRpc("chat.abort", { runId, sessionKey: this.sessionKey }),
-			synthesize: (text, language) => synthesize(this.sessionKey, text, language),
+			synthesize: (text, language, signal) => this.synthesize(text, language, signal),
+			wholeClip: (text, language) => wholeClip(this.sessionKey, text, language),
 			approvalNotice: (language) => APPROVAL_NOTICE[spokenLanguage(language)],
 			speaker: this.player,
 			setDeaf: (deaf) => this.capture.setDeaf(deaf),
 			setGuarded: (guarded) => {
 				this.capture.endpointer.guarded = guarded;
 			},
-			changed: (snapshot) => this.panel.update(snapshot),
+			changed: (snapshot) => this.changed(snapshot),
+			left: (text) => void sendSpokenTurn(text, null, this.sessionKey).catch(() => undefined),
+			saying: (text) => this.unsaid.add(text, this.player.beganAt),
 			failed: (reason, error) => this.fail(reason, error),
 			firstSound: (ms) => console.debug(`[voice] first sound ${Math.round(ms)} ms after the end of the turn`),
 		});
@@ -232,7 +325,9 @@ class VoiceSession {
 			this.fail("microphone", error);
 			return;
 		}
-		if (!this.over) this.conversation.start();
+		if (this.over) return;
+		this.panel.opened();
+		this.conversation.start();
 	}
 
 	end(): void {
@@ -243,29 +338,50 @@ class VoiceSession {
 		this.capture.close();
 		this.player.close();
 		for (const cleanup of this.cleanups) cleanup();
-		this.panel.root.remove();
-		document.getElementById("chatComposer")?.removeAttribute("hidden");
-		button?.focus();
+		this.unsaid.reset();
+		setVoiceForTyped(null);
+		// Someone typing keeps their place.
+		if (this.panel.remove()) button?.focus();
 	}
 
 	private mount(): void {
 		clearNotice();
 		this.attach();
+		setVoiceForTyped((text, sessionKey, hasFiles) => {
+			if (sessionKey !== this.sessionKey) return false;
+			if (hasFiles) {
+				this.panel.say(t("chat:familyVoice.filesInWriting"));
+				return false;
+			}
+			this.conversation.typed(text);
+			return true;
+		});
 	}
 
-	/** Also after the page draws the chat again, which it does on every connect. */
+	/** Also after the page drew the chat again. */
 	attach(): void {
-		const composer = document.getElementById("chatComposer");
-		composer?.setAttribute("hidden", "");
-		composer?.insertAdjacentElement("beforebegin", this.panel.root);
-		this.panel.focus();
+		this.panel.attach();
+	}
+
+	private mute(): void {
+		this.muted = !this.muted;
+		this.capture.setMuted(this.muted);
+		this.conversation.mute(this.muted);
+	}
+
+	private changed(snapshot: VoiceSnapshot): void {
+		this.state = snapshot.state;
+		if (!snapshot.canInterrupt && snapshot.state !== "approval") this.unsaid.reset();
+		this.panel.update(snapshot);
 	}
 
 	private listen(): void {
 		this.cleanups.push(
 			onEvent("chat", (payload) => {
 				const event = payload as ChatPayload;
-				if (event.sessionKey === this.sessionKey) this.conversation.run(event as RunEvent);
+				if (event.sessionKey !== this.sessionKey) return;
+				this.conversation.run(event as RunEvent);
+				if (this.state === "thinking" || this.state === "speaking") this.unsaid.changed();
 			}),
 			onEvent("exec.approval.requested", (payload) => {
 				const approval = payload as unknown as ApprovalPayload;
@@ -285,6 +401,7 @@ class VoiceSession {
 			if (document.hidden) this.end();
 		});
 		listenTo(window, "pagehide", () => this.end());
+		listenTo(window, CONNECTED_EVENT, () => void this.conversation.resumed(() => isRunning(this.sessionKey)));
 		listenTo(document, "keydown", (e) => {
 			if ((e as KeyboardEvent).key === "Escape" && !e.defaultPrevented) this.end();
 		});
@@ -310,8 +427,8 @@ class VoiceSession {
 		const load = () =>
 			Promise.all([
 				transcribe(this.sessionKey, silence),
-				synthesize(this.sessionKey, "OK.", "fr"),
-				synthesize(this.sessionKey, "OK.", "en"),
+				wholeClip(this.sessionKey, "OK.", "fr"),
+				wholeClip(this.sessionKey, "OK.", "en"),
 			]);
 		warmPrompt(this.sessionKey);
 		load()
@@ -319,8 +436,31 @@ class VoiceSession {
 			.catch((error) => this.fail("speech", error));
 	}
 
+	/** As a stream, or whole where that fails: the gateway can then try its other voices. */
+	private async synthesize(
+		text: string,
+		language: string | null,
+		signal: AbortSignal,
+	): Promise<ArrayBuffer | SpeechStream> {
+		if (!this.streams) return wholeClip(this.sessionKey, text, language);
+		try {
+			const url = sessionUrl(this.sessionKey, "speech");
+			return await openSpeech(url, speechRequest(text, language), signal, SPEECH_TIMEOUT_MS);
+		} catch (error) {
+			if (signal.aborted) throw error;
+			if (error instanceof SpeechRefused) this.refused(error.status);
+			return wholeClip(this.sessionKey, text, language);
+		}
+	}
+
+	private refused(status: number): void {
+		if (status === 401 && familyMode()) showSignedOut();
+		if (status === 501) this.streams = false;
+	}
+
 	private onLevel(rms: number, loud: boolean, ms: number): void {
-		this.panel.level(rms);
+		this.panel.level(this.state === "speaking" ? this.player.level : rms);
+		this.unsaid.tick(this.player.now);
 		this.conversation.level(loud, ms);
 		this.offline = S.connected ? 0 : this.offline + ms;
 		if (this.offline > OFFLINE_LIMIT_MS) this.fail("connection", new Error("gateway disconnected"));
@@ -349,8 +489,22 @@ function showNotice(text: string): void {
 	clearNotice();
 	const notice = el("p", "family-voice-notice");
 	notice.id = "familyVoiceNotice";
-	notice.setAttribute("role", "alert");
-	notice.textContent = text;
+	const words = el("span", "");
+	words.setAttribute("role", "alert");
+	words.textContent = text;
+	const retry = el("button", "family-voice-retry");
+	retry.type = "button";
+	retry.textContent = t("chat:familyVoice.retry");
+	retry.disabled = !S.connected;
+	retry.addEventListener("click", startVoice);
+	window.addEventListener(
+		CONNECTED_EVENT,
+		() => {
+			retry.disabled = false;
+		},
+		{ once: true },
+	);
+	notice.append(words, retry);
 	document.getElementById("chatComposer")?.insertAdjacentElement("beforebegin", notice);
 	document.getElementById("chatInput")?.addEventListener("input", clearNotice, { once: true });
 }
@@ -358,6 +512,12 @@ function showNotice(text: string): void {
 /** Browsers only offer the microphone on HTTPS or localhost. */
 function supported(): boolean {
 	return Boolean(navigator.mediaDevices?.getUserMedia) && typeof AudioWorkletNode !== "undefined";
+}
+
+function startVoice(): void {
+	if (session || !S.connected) return;
+	session = new VoiceSession();
+	void session.start();
 }
 
 /** Adds the voice button to the composer when `[voice]` is configured. No-op outside family mode. */
@@ -371,11 +531,7 @@ export function mountFamilyVoice(): void {
 	button.title = t("chat:familyVoice.start");
 	button.setAttribute("aria-label", t("chat:familyVoice.start"));
 	button.appendChild(familyIconEl("audioLines"));
-	button.addEventListener("click", () => {
-		if (session || !S.connected) return;
-		session = new VoiceSession();
-		void session.start();
-	});
+	button.addEventListener("click", startVoice);
 	send.insertAdjacentElement("beforebegin", button);
 	session?.attach();
 }

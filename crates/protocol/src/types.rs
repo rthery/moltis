@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 4;
 pub const MAX_PAYLOAD_BYTES: usize = 524_288; // 512 KB
+/// For the member behind the front door: several photos in one message.
+pub const MAX_MEMBER_PAYLOAD_BYTES: usize = 4_194_304; // 4 MB
 pub const MAX_BUFFERED_BYTES: usize = 1_572_864; // 1.5 MB
 pub const TICK_INTERVAL_MS: u64 = 30_000; // 30s
 pub const HANDSHAKE_TIMEOUT_MS: u64 = 10_000; // 10s

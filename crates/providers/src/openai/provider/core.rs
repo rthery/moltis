@@ -1,4 +1,8 @@
-use std::{pin::Pin, time::Duration};
+use std::{
+    pin::Pin,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use {
     async_trait::async_trait,
@@ -60,6 +64,7 @@ impl OpenAiProvider {
             context_window_global: std::collections::HashMap::new(),
             context_window_provider: std::collections::HashMap::new(),
             probe_timeout_secs: None,
+            refuses_images: Arc::default(),
         }
     }
 
@@ -156,6 +161,7 @@ impl OpenAiProvider {
             context_window_global: self.context_window_global.clone(),
             context_window_provider: self.context_window_provider.clone(),
             probe_timeout_secs: self.probe_timeout_secs,
+            refuses_images: Arc::clone(&self.refuses_images),
         }
     }
 
@@ -215,7 +221,34 @@ impl OpenAiProvider {
         Some(retry_after.min(Duration::from_secs(30)))
     }
 
+    /// A server without vision refuses the whole chat for one photo in it: it is asked again
+    /// without them. Asked each time, since the server may be started with vision later.
     pub(crate) async fn send_chat_completions_request(
+        &self,
+        body: &serde_json::Value,
+    ) -> reqwest::Result<reqwest::Response> {
+        let response = self.post_chat_completions(body).await?;
+        if !holds_image(body) {
+            return Ok(response);
+        }
+        if response.status().is_success() {
+            self.refuses_images.store(false, Ordering::Relaxed);
+            return Ok(response);
+        }
+        let (status, headers) = (response.status(), response.headers().clone());
+        let text = response.text().await?;
+        if says_no_vision(&text) {
+            self.refuses_images.store(true, Ordering::Relaxed);
+            debug!(model = %self.model, "no vision here: asking again without the photos");
+            return self.post_chat_completions(&without_images(body)).await;
+        }
+        let mut refused = http::Response::new(text);
+        *refused.status_mut() = status;
+        *refused.headers_mut() = headers;
+        Ok(refused.into())
+    }
+
+    async fn post_chat_completions(
         &self,
         body: &serde_json::Value,
     ) -> reqwest::Result<reqwest::Response> {
@@ -376,6 +409,61 @@ impl OpenAiProvider {
     }
 }
 
+/// Stands where a photo was, for a model that cannot see it.
+const UNSEEN_PHOTO: &str = "[The user sent a photo with this message. You cannot open it right now. Tell the user, in their language: you cannot look at the photo at the moment, it stays in the conversation, and they can ask again later or write what is on it. Do not guess its content, and do nothing that depends on it.]";
+
+/// The words of Splash and of llama-server.
+fn says_no_vision(error: &str) -> bool {
+    error.contains("image input is not supported")
+}
+
+fn is_image(part: &serde_json::Value) -> bool {
+    part["type"] == "image_url"
+}
+
+fn parts(message: &serde_json::Value) -> &[serde_json::Value] {
+    message["content"].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn holds_image(body: &serde_json::Value) -> bool {
+    body["messages"]
+        .as_array()
+        .is_some_and(|messages| messages.iter().flat_map(parts).any(is_image))
+}
+
+fn without_images(body: &serde_json::Value) -> serde_json::Value {
+    let mut fields = serde_json::Map::new();
+    for (name, value) in body.as_object().into_iter().flatten() {
+        let value = match value.as_array() {
+            Some(messages) if name == "messages" => messages.iter().map(without_image).collect(),
+            _ => value.clone(),
+        };
+        fields.insert(name.clone(), value);
+    }
+    fields.into()
+}
+
+/// One line for all the photos of a message.
+fn without_image(message: &serde_json::Value) -> serde_json::Value {
+    if !parts(message).iter().any(is_image) {
+        return message.clone();
+    }
+    let mut kept: Vec<_> = parts(message)
+        .iter()
+        .filter(|part| !is_image(part))
+        .cloned()
+        .collect();
+    kept.push(serde_json::json!({ "type": "text", "text": UNSEEN_PHOTO }));
+    let mut fields = serde_json::Map::new();
+    for (name, value) in message.as_object().into_iter().flatten() {
+        if name != "content" {
+            fields.insert(name.clone(), value.clone());
+        }
+    }
+    fields.insert("content".into(), kept.into());
+    fields.into()
+}
+
 fn default_capabilities_for_provider(provider_name: &str) -> OpenAiProviderCapabilities {
     if provider_name == "gemini" {
         return OpenAiProviderCapabilities {
@@ -399,9 +487,9 @@ impl LlmProvider for OpenAiProvider {
     }
 
     fn with_reasoning_effort(
-        self: std::sync::Arc<Self>,
+        self: Arc<Self>,
         effort: moltis_agents::model::ReasoningEffort,
-    ) -> Option<std::sync::Arc<dyn LlmProvider>> {
+    ) -> Option<Arc<dyn LlmProvider>> {
         if matches!(
             self.capabilities.reasoning_effort_policy,
             ReasoningEffortPolicy::Unsupported
@@ -410,7 +498,7 @@ impl LlmProvider for OpenAiProvider {
         }
         let mut forked = self.fork();
         forked.reasoning_effort = Some(effort);
-        Some(std::sync::Arc::new(forked))
+        Some(Arc::new(forked))
     }
 
     fn id(&self) -> &str {
@@ -439,7 +527,7 @@ impl LlmProvider for OpenAiProvider {
     }
 
     fn supports_vision(&self) -> bool {
-        self.model_capabilities.vision
+        self.model_capabilities.vision && !self.refuses_images.load(Ordering::Relaxed)
     }
 
     async fn model_metadata(&self) -> anyhow::Result<ModelMetadata> {
@@ -661,7 +749,7 @@ pub(crate) fn apply_openai_chat_tool_choice(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use {super::*, moltis_agents::model::ReasoningEffort, std::sync::Arc};
+    use {super::*, moltis_agents::model::ReasoningEffort};
 
     fn provider() -> OpenAiProvider {
         OpenAiProvider::new_with_name(
@@ -856,5 +944,78 @@ mod tests {
         );
 
         assert_eq!(provider.context_window(), 654_000);
+    }
+
+    #[tokio::test]
+    async fn a_server_without_vision_is_asked_again_without_the_photos() {
+        use {
+            axum::{Json, Router, http::StatusCode, routing::post},
+            moltis_agents::model::ContentPart,
+            std::sync::Mutex,
+        };
+        let asked = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let error = Arc::new(Mutex::new(""));
+        let (seen, answer) = (Arc::clone(&asked), Arc::clone(&error));
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<serde_json::Value>| async move {
+                let photo = body.to_string().contains("image_url");
+                seen.lock().unwrap().push(body);
+                let error = *answer.lock().unwrap();
+                if photo && !error.is_empty() {
+                    return (StatusCode::BAD_REQUEST, error.to_string());
+                }
+                let reply = serde_json::json!({ "choices": [{ "message": { "content": "ok" } }] });
+                (StatusCode::OK, reply.to_string())
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let server = OpenAiProvider::new_with_name(
+            secrecy::Secret::new("k".into()),
+            "qwen3.5-4b".into(),
+            url,
+            "custom-splash".into(),
+        );
+        let photo = || ContentPart::Image {
+            media_type: "image/jpeg".into(),
+            data: "AAAA".into(),
+        };
+        let chat = [
+            ChatMessage::user_multimodal(vec![
+                ContentPart::Text("what is this".into()),
+                photo(),
+                photo(),
+            ]),
+            ChatMessage::assistant("a letter"),
+            ChatMessage::user("and tomorrow?"),
+        ];
+
+        *error.lock().unwrap() =
+            "image input is not supported: this model is serving without vision";
+        let answered = server.complete(&chat, &[]).await.unwrap();
+        assert_eq!(answered.text.as_deref(), Some("ok"));
+        assert!(!server.supports_vision());
+        assert!(!server.fork().supports_vision());
+        let sent = asked.lock().unwrap().split_off(0);
+        assert_eq!(sent.len(), 2);
+        let parts = sent[1]["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["text"], "what is this");
+        assert_eq!(parts[1]["text"], UNSEEN_PHOTO);
+        assert_eq!(sent[1]["messages"][2], sent[0]["messages"][2]);
+
+        // Another error is given as it is.
+        *error.lock().unwrap() = "prompt too long";
+        let refused = server.complete(&chat, &[]).await.unwrap_err();
+        assert!(refused.to_string().contains("prompt too long"));
+        assert_eq!(asked.lock().unwrap().split_off(0).len(), 1);
+
+        // Started again with vision.
+        *error.lock().unwrap() = "";
+        server.complete(&chat, &[]).await.unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert!(server.supports_vision());
     }
 }

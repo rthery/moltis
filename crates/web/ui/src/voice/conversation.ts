@@ -3,6 +3,7 @@
 // network here: `Ports` carries every side effect, so tests can drive it.
 
 import type { SpeechEvent } from "./endpointer";
+import type { SpeechStream } from "./speech-stream";
 import { isEcho, SentenceStream } from "./speech-text";
 
 export type VoiceState = "listening" | "transcribing" | "thinking" | "speaking" | "approval";
@@ -20,6 +21,8 @@ export interface VoiceSnapshot {
 	/** Vesta heard itself: only a tap interrupts from here on. */
 	tapOnly: boolean;
 	canInterrupt: boolean;
+	/** The user turned the microphone off. */
+	muted: boolean;
 }
 
 export interface RunEvent {
@@ -30,7 +33,8 @@ export interface RunEvent {
 
 export interface Speaker {
 	readonly playing: boolean;
-	play(audio: ArrayBuffer): Promise<void>;
+	/** Resolves once all of it is queued; `began` runs as its first sound is. */
+	play(audio: ArrayBuffer | SpeechStream, began: () => void): Promise<void>;
 	pause(): void;
 	resume(): void;
 	stop(): void;
@@ -41,7 +45,9 @@ export interface Ports {
 	/** Sends the turn as a chat message; resolves to its run id. */
 	send(text: string, language: string | null): Promise<string | undefined>;
 	abort(runId: string): Promise<unknown>;
-	synthesize(text: string, language: string | null): Promise<ArrayBuffer>;
+	synthesize(text: string, language: string | null, signal: AbortSignal): Promise<ArrayBuffer | SpeechStream>;
+	/** The same as one clip, for a stream that broke before it was heard. */
+	wholeClip(text: string, language: string | null): Promise<ArrayBuffer>;
 	/** What to say when a tool waits for a tap. */
 	approvalNotice(language: string | null): string;
 	speaker: Speaker;
@@ -49,6 +55,10 @@ export interface Ports {
 	setGuarded(guarded: boolean): void;
 	changed(snapshot: VoiceSnapshot): void;
 	failed(reason: VoiceFailure, error: unknown): void;
+	/** A typed message was accepted, and the conversation ended before its turn. */
+	left?(text: string): void;
+	/** A sentence is queued, right after the ones before it. */
+	saying?(text: string): void;
 	/** Milliseconds from the end of a turn being detected to the first sound. */
 	firstSound?(ms: number): void;
 }
@@ -59,6 +69,8 @@ interface Turn {
 	readonly stream: SentenceStream;
 	readonly queue: string[];
 	readonly endedAt: number;
+	/** Stops the speech still being made for it. */
+	readonly speech: AbortController;
 	spoken: string;
 	received: boolean;
 	pumping: boolean;
@@ -93,6 +105,10 @@ export class Conversation {
 	private hearing = false;
 	private tapOnly = false;
 	private tail = false;
+	private muted = false;
+	private readonly typedTexts: string[] = [];
+	/** The sound under way began before a typed message, which replaces it. */
+	private skipping = false;
 	private language: string | null = null;
 
 	constructor(private readonly ports: Ports) {}
@@ -104,8 +120,19 @@ export class Conversation {
 	close(): void {
 		if (this.closed) return;
 		this.closed = true;
+		this.turn?.speech.abort();
 		this.turn = null;
 		this.ports.speaker.stop();
+		for (const text of this.typedTexts.splice(0)) this.ports.left?.(text);
+	}
+
+	/** After a cut: a turn whose run is over gets nothing more. */
+	async resumed(isRunning: () => Promise<boolean>): Promise<void> {
+		const turn = this.turn;
+		if (!turn?.runId || turn.done || (await isRunning()) || this.closed || turn !== this.turn) return;
+		this.approvals.clear();
+		turn.done = true;
+		this.settle();
 	}
 
 	/** Stops the sound and the answer. */
@@ -116,10 +143,36 @@ export class Conversation {
 		this.refresh();
 	}
 
+	/** Vesta goes on speaking; only the microphone stops counting. */
+	mute(muted: boolean): void {
+		this.muted = muted;
+		this.refresh();
+	}
+
+	/** A message written during the conversation: it takes the place of what was going on, and is answered aloud. */
+	typed(text: string): void {
+		if (this.closed) return;
+		this.typedTexts.push(text);
+		this.skipping = this.hearing;
+		this.hearing = false;
+		this.ahead = null;
+		this.work = this.work.then(async () => {
+			this.hold = null;
+			await this.dropTurn();
+			if (!this.closed) await this.ask(this.typedTexts.shift() ?? text, performance.now(), null);
+		});
+		this.refresh();
+	}
+
 	speech(event: SpeechEvent, wav: ArrayBuffer | null): void {
 		if (this.closed) return;
+		if (this.skipping && event !== "start") {
+			if (event === "cancel" || event === "end") this.skipping = false;
+			return;
+		}
 		switch (event) {
 			case "start":
+				this.skipping = false;
 				this.hearing = true;
 				this.ahead = null;
 				if (this.ports.speaker.playing) {
@@ -143,8 +196,10 @@ export class Conversation {
 				this.ahead = null;
 				if (!transcript) break;
 				const endedAt = performance.now();
+				// Kept with the sound: the hold may be gone once its words are known.
+				const over = this.hold?.overSound && this.turn ? { hold: this.hold, spoken: this.turn.spoken } : null;
 				this.transcribing++;
-				this.work = this.work.then(() => this.heard(transcript, endedAt));
+				this.work = this.work.then(() => this.heard(transcript, endedAt, over));
 				break;
 			}
 		}
@@ -226,35 +281,37 @@ export class Conversation {
 		return result;
 	}
 
-	private async heard(pending: Promise<Transcript>, endedAt: number): Promise<void> {
+	private async heard(
+		pending: Promise<Transcript>,
+		endedAt: number,
+		over: { hold: Hold; spoken: string } | null,
+	): Promise<void> {
 		try {
 			const transcript = await pending;
 			this.transcribing--;
 			if (this.closed) return;
 			const text = transcript.text.trim();
-			const hold = this.hold;
-			if (hold && this.turn) {
-				if (!text) return this.falseAlarm();
-				if (hold.overSound && isEcho(text, this.turn.spoken, hold.loud >= CONTINUED_MS)) {
-					this.tapOnly = true;
-					return this.release();
-				}
+			if (!text && this.hold && this.turn) return this.falseAlarm();
+			if (text && over && isEcho(text, over.spoken, over.hold.loud >= CONTINUED_MS)) {
+				this.tapOnly = true;
+				return this.release();
 			}
 			this.hold = null;
 			if (!text) return this.refresh();
 			this.language = transcript.language || this.language;
 			await this.dropTurn();
-			if (!this.closed) await this.ask(text, endedAt);
+			if (!this.closed) await this.ask(text, endedAt, this.language);
 		} catch (error) {
 			this.fail("speech", error);
 		}
 	}
 
-	private async ask(text: string, endedAt: number): Promise<void> {
+	private async ask(text: string, endedAt: number, language: string | null): Promise<void> {
 		const turn: Turn = {
 			stream: new SentenceStream(),
 			queue: [],
 			endedAt,
+			speech: new AbortController(),
 			spoken: "",
 			received: false,
 			pumping: false,
@@ -264,7 +321,7 @@ export class Conversation {
 		this.turn = turn;
 		this.refresh();
 		try {
-			const runId = await this.ports.send(text, this.language);
+			const runId = await this.ports.send(text, language);
 			turn.runId = runId;
 			if (this.turn !== turn && runId && !turn.done) {
 				this.dead.add(runId);
@@ -280,6 +337,7 @@ export class Conversation {
 	private async dropTurn(): Promise<void> {
 		const turn = this.turn;
 		this.turn = null;
+		turn?.speech.abort();
 		this.approvals.clear();
 		this.ports.speaker.stop();
 		if (!turn || turn.done) return;
@@ -303,17 +361,8 @@ export class Conversation {
 		turn.pumping = true;
 		try {
 			for (let text = turn.queue.shift(); text; text = turn.queue.shift()) {
-				const audio = await this.ports.synthesize(text, this.language);
+				await this.speak(turn, text);
 				if (this.closed || turn !== this.turn) return;
-				turn.spoken += ` ${text}`;
-				this.holdForUser();
-				await this.ports.speaker.play(audio);
-				if (this.closed || turn !== this.turn) return;
-				if (!turn.sounded) {
-					turn.sounded = true;
-					this.ports.firstSound?.(performance.now() - turn.endedAt);
-				}
-				this.refresh();
 			}
 		} catch (error) {
 			if (turn === this.turn) this.fail("speech", error);
@@ -322,6 +371,39 @@ export class Conversation {
 			turn.pumping = false;
 		}
 		this.settle();
+	}
+
+	private async speak(turn: Turn, text: string): Promise<void> {
+		let heard = false;
+		const began = (): void => {
+			heard = true;
+			this.began(turn, text);
+		};
+		const language = this.language;
+		const audio = await this.ports.synthesize(text, language, turn.speech.signal);
+		if (this.closed || turn !== this.turn) return;
+		try {
+			await this.ports.speaker.play(audio, began);
+		} catch (error) {
+			if (audio instanceof ArrayBuffer) throw error;
+			// What was heard is not said twice: the answer goes on with its next sentence.
+			if (heard || this.closed || turn !== this.turn) return;
+			const clip = await this.ports.wholeClip(text, language);
+			if (this.closed || turn !== this.turn) return;
+			await this.ports.speaker.play(clip, began);
+		}
+	}
+
+	private began(turn: Turn, text: string): void {
+		if (this.closed || turn !== this.turn) return;
+		turn.spoken += ` ${text}`;
+		this.ports.saying?.(text);
+		this.holdForUser();
+		if (!turn.sounded) {
+			turn.sounded = true;
+			this.ports.firstSound?.(performance.now() - turn.endedAt);
+		}
+		this.refresh();
 	}
 
 	private settle(): void {
@@ -370,7 +452,7 @@ export class Conversation {
 	private refresh(): void {
 		if (this.closed) return;
 		const playing = this.ports.speaker.playing;
-		const deaf = this.approvals.size > 0 || (this.tapOnly && (playing || this.tail));
+		const deaf = this.muted || this.approvals.size > 0 || (this.tapOnly && (playing || this.tail));
 		if (deaf) {
 			this.hearing = false;
 			this.ahead = null;
@@ -386,6 +468,7 @@ export class Conversation {
 			hearing: this.hearing,
 			tapOnly: this.tapOnly,
 			canInterrupt: this.canInterrupt(),
+			muted: this.muted,
 		});
 	}
 }

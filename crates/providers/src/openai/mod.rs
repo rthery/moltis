@@ -139,6 +139,8 @@ pub struct OpenAiProvider {
     /// Provider-scoped per-model context window overrides from
     /// `[providers.<name>.model_overrides.<id>]` config.
     context_window_provider: std::collections::HashMap<String, u32>,
+    /// The server refused the last images it was sent.
+    refuses_images: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Optional override for the completion-based probe timeout (seconds).
     /// `None` uses the trait default (30s).
     probe_timeout_secs: Option<u64>,

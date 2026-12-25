@@ -133,7 +133,12 @@ async fn front_door_gates_http_and_websocket() {
     let addr = start().await;
 
     // HTTP: an API route and a page that is public without a front door.
-    for path in ["/api/sessions", "/login", "/"] {
+    for path in [
+        "/api/sessions",
+        "/api/sessions/main/photos/0/0",
+        "/login",
+        "/",
+    ] {
         assert_eq!(
             http_status(addr, path, None, Some("romain")).await,
             401,
@@ -194,6 +199,22 @@ async fn front_door_gates_http_and_websocket() {
         );
     }
 
+    // Speech: nobody, another member, then the owner (this test has no voice).
+    for (secret, user, status) in [
+        (None, "romain", 401),
+        (Some(SECRET), "alice", 403),
+        (Some(SECRET), "romain", 501),
+    ] {
+        let mut req = reqwest::Client::new()
+            .post(format!("http://{addr}/api/sessions/main/speech"))
+            .header(USER_HEADER, user)
+            .json(&serde_json::json!({ "text": "Bonjour" }));
+        if let Some(secret) = secret {
+            req = req.header(SECRET_HEADER, secret);
+        }
+        assert_eq!(req.send().await.unwrap().status(), status, "{user}");
+    }
+
     let page = reqwest::Client::new()
         .get(format!("http://{addr}/chats/main"))
         .header(SECRET_HEADER, SECRET)
@@ -238,4 +259,46 @@ async fn front_door_gates_http_and_websocket() {
         serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert_eq!(frame["ok"], true, "{frame}");
     assert_eq!(frame["payload"]["type"], "hello-ok");
+    assert_eq!(frame["payload"]["policy"]["maxPayload"], 4 << 20);
+
+    // Several photos fit in one request, a larger one is refused without ending the connection.
+    let send = |id: &str, bytes: usize| {
+        let request = serde_json::json!({
+            "type": "req", "id": id, "method": "no.such", "params": { "text": "x".repeat(bytes) }
+        });
+        Message::Text(request.to_string().into())
+    };
+    ws.send(send("photos", 3 << 20)).await.unwrap();
+    let frame = answer(&mut ws, |frame| frame["id"] == "photos").await;
+    assert_eq!(frame["error"]["code"], "UNKNOWN_METHOD", "{frame}");
+    ws.send(send("over", 5 << 20)).await.unwrap();
+    let frame = answer(&mut ws, |frame| frame["event"] == "error").await;
+    assert_eq!(frame["payload"]["code"], "PAYLOAD_TOO_LARGE", "{frame}");
+    ws.send(send("after", 10)).await.unwrap();
+    answer(&mut ws, |frame| frame["id"] == "after").await;
+    // Far over it, the connection ends before the whole is in memory.
+    let _ = ws.send(send("huge", 9 << 20)).await;
+    let ended = async { while let Some(Ok(_)) = ws.next().await {} };
+    tokio::time::timeout(std::time::Duration::from_secs(10), ended)
+        .await
+        .unwrap();
+}
+
+async fn answer<S>(ws: &mut S, wanted: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value
+where
+    S: futures::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let read = async {
+        loop {
+            let message = ws.next().await.unwrap().unwrap();
+            if let Ok(frame) = serde_json::from_str(message.to_text().unwrap_or_default())
+                && wanted(&frame)
+            {
+                return frame;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), read)
+        .await
+        .unwrap()
 }

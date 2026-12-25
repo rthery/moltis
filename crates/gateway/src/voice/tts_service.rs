@@ -3,6 +3,7 @@
 use {
     async_trait::async_trait,
     base64::Engine,
+    futures::{StreamExt, TryStreamExt},
     moltis_common::private_chat,
     serde_json::{Value, json},
     tracing::{debug, info, warn},
@@ -13,12 +14,15 @@ use moltis_voice::{
     TtsConfig, TtsProvider, TtsProviderId, parse_tts_directives, strip_ssml_tags,
 };
 
-use crate::services::{ServiceError, ServiceResult, TtsService};
+use crate::services::{ServiceError, ServiceResult, SpeechStream, TtsService};
 
 use super::{
-    is_local_endpoint, load_voice_config, private_speech_refusal, resolve_openai_key,
-    resolve_openai_tts_base_url,
+    SPEECH_PLACES, is_local_endpoint, load_voice_config, private_speech_refusal,
+    resolve_openai_key, resolve_openai_tts_base_url,
 };
+
+/// How long a whole clip waits for one of the `SPEECH_PLACES`.
+const PLACE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Live TTS service that delegates to voice providers.
 /// Reads fresh config on each operation to pick up changes.
@@ -206,73 +210,57 @@ impl LiveTtsService {
     }
 }
 
-#[async_trait]
-impl TtsService for LiveTtsService {
-    async fn status(&self) -> ServiceResult {
-        let config = Self::load_config();
-        let providers = Self::list_providers();
-        let any_configured = providers.iter().any(|(_, configured)| *configured);
-        let resolved = Self::resolve_provider(config.provider);
+/// `TtsService::convert` in the voice of the session's persona, once there is a place.
+pub async fn whole_speech(
+    services: &crate::services::GatewayServices,
+    mut params: Value,
+) -> ServiceResult {
+    let _place = tokio::time::timeout(PLACE_WAIT, SPEECH_PLACES.acquire())
+        .await
+        .map_err(|_| ServiceError::message("too much speech at once"))?;
+    crate::voice_persona::resolve_into_params(services, &mut params).await;
+    services.tts.convert(params).await
+}
 
-        Ok(json!({
-            "enabled": config.enabled && any_configured,
-            "provider": resolved.map(|p| p.to_string()).unwrap_or_default(),
-            "auto": format!("{:?}", config.auto).to_lowercase(),
-            "maxTextLength": config.max_text_length,
-            "configured": any_configured,
-        }))
+/// `TtsService::convert_stream` in the voice of the session's persona. The caller holds one of
+/// the `SPEECH_PLACES` for as long as the stream lives.
+pub async fn stream_speech(
+    services: &crate::services::GatewayServices,
+    mut params: Value,
+) -> ServiceResult<Option<SpeechStream>> {
+    crate::voice_persona::resolve_into_params(services, &mut params).await;
+    services.tts.convert_stream(params).await
+}
+
+/// A checked request, with the provider that speaks it.
+struct Prepared {
+    provider_id: TtsProviderId,
+    provider: Box<dyn TtsProvider + Send + Sync>,
+    request: SynthesizeRequest,
+    persona: Option<moltis_voice::VoicePersona>,
+    persona_binding: &'static str,
+    explicit_provider: bool,
+    private: bool,
+}
+
+impl Prepared {
+    fn loggable(&self, error: &dyn std::fmt::Display) -> String {
+        loggable(self.private, error)
     }
+}
 
-    async fn providers(&self) -> ServiceResult {
-        let providers: Vec<_> = Self::list_providers()
-            .into_iter()
-            .map(|(id, configured)| {
-                json!({
-                    "id": id,  // Uses serde serialization for consistent IDs
-                    "name": id.name(),
-                    "configured": configured,
-                })
-            })
-            .collect();
-
-        Ok(json!(providers))
+/// A provider's error may quote the text.
+fn loggable(private: bool, error: &dyn std::fmt::Display) -> String {
+    if private {
+        "(private chat)".to_owned()
+    } else {
+        error.to_string()
     }
+}
 
-    async fn enable(&self, params: Value) -> ServiceResult {
-        let config = Self::load_config();
-        let provider_id = Self::resolve_from_params(&params, config.provider)?;
-
-        if Self::create_provider(provider_id).is_none() {
-            return Err(format!("provider '{}' not configured", provider_id).into());
-        }
-
-        // Update config file
-        moltis_config::update_config(|cfg| {
-            cfg.voice.tts.provider = Some(provider_id);
-            cfg.voice.tts.enabled = true;
-        })
-        .map_err(|e| format!("failed to update config: {}", e))?;
-
-        debug!("TTS enabled with provider: {}", provider_id);
-
-        Ok(json!({
-            "enabled": true,
-            "provider": provider_id,  // Uses serde serialization
-        }))
-    }
-
-    async fn disable(&self) -> ServiceResult {
-        moltis_config::update_config(|cfg| {
-            cfg.voice.tts.enabled = false;
-        })
-        .map_err(|e| format!("failed to update config: {}", e))?;
-
-        debug!("TTS disabled");
-
-        Ok(json!({ "enabled": false }))
-    }
-
-    async fn convert(&self, params: Value) -> ServiceResult {
+impl LiveTtsService {
+    /// Checks a request and settles who speaks it, and how.
+    fn prepare(params: &Value) -> Result<Prepared, ServiceError> {
         let config = Self::load_config();
 
         if !config.enabled {
@@ -342,14 +330,6 @@ impl TtsService for LiveTtsService {
         if private && !Self::is_local(provider_id) {
             return Err(private_speech_refusal(provider_id));
         }
-        // A provider's error may quote the text.
-        let loggable = |error: &dyn std::fmt::Display| {
-            if private {
-                "(private chat)".to_owned()
-            } else {
-                error.to_string()
-            }
-        };
 
         let text = text_after_directives.as_ref();
 
@@ -437,6 +417,98 @@ impl TtsService for LiveTtsService {
             request.similarity_boost = Some(s);
         }
 
+        Ok(Prepared {
+            provider_id,
+            provider,
+            request,
+            persona,
+            persona_binding,
+            explicit_provider,
+            private,
+        })
+    }
+}
+
+#[async_trait]
+impl TtsService for LiveTtsService {
+    async fn status(&self) -> ServiceResult {
+        let config = Self::load_config();
+        let providers = Self::list_providers();
+        let any_configured = providers.iter().any(|(_, configured)| *configured);
+        let resolved = Self::resolve_provider(config.provider);
+
+        Ok(json!({
+            "enabled": config.enabled && any_configured,
+            "provider": resolved.map(|p| p.to_string()).unwrap_or_default(),
+            "auto": format!("{:?}", config.auto).to_lowercase(),
+            "maxTextLength": config.max_text_length,
+            "configured": any_configured,
+        }))
+    }
+
+    async fn providers(&self) -> ServiceResult {
+        let providers: Vec<_> = Self::list_providers()
+            .into_iter()
+            .map(|(id, configured)| {
+                json!({
+                    "id": id,  // Uses serde serialization for consistent IDs
+                    "name": id.name(),
+                    "configured": configured,
+                })
+            })
+            .collect();
+
+        Ok(json!(providers))
+    }
+
+    async fn enable(&self, params: Value) -> ServiceResult {
+        let config = Self::load_config();
+        let provider_id = Self::resolve_from_params(&params, config.provider)?;
+
+        if Self::create_provider(provider_id).is_none() {
+            return Err(format!("provider '{}' not configured", provider_id).into());
+        }
+
+        // Update config file
+        moltis_config::update_config(|cfg| {
+            cfg.voice.tts.provider = Some(provider_id);
+            cfg.voice.tts.enabled = true;
+        })
+        .map_err(|e| format!("failed to update config: {}", e))?;
+
+        debug!("TTS enabled with provider: {}", provider_id);
+
+        Ok(json!({
+            "enabled": true,
+            "provider": provider_id,  // Uses serde serialization
+        }))
+    }
+
+    async fn disable(&self) -> ServiceResult {
+        moltis_config::update_config(|cfg| {
+            cfg.voice.tts.enabled = false;
+        })
+        .map_err(|e| format!("failed to update config: {}", e))?;
+
+        debug!("TTS disabled");
+
+        Ok(json!({ "enabled": false }))
+    }
+
+    async fn convert(&self, params: Value) -> ServiceResult {
+        let prepared = Self::prepare(&params)?;
+        let loggable = |error: &dyn std::fmt::Display| prepared.loggable(error);
+        let Prepared {
+            provider,
+            request,
+            persona,
+            ..
+        } = &prepared;
+        let provider_id = prepared.provider_id;
+        let persona_binding = prepared.persona_binding;
+        let explicit_provider = prepared.explicit_provider;
+        let private = prepared.private;
+
         // Provider fallback chain: try the selected provider, then fall through
         // to other configured providers if synthesis fails.
         // Explicit provider selection disables fallback — fail immediately.
@@ -461,7 +533,7 @@ impl TtsService for LiveTtsService {
                     if let Some(fallback_provider) = Self::create_provider(fallback_id) {
                         // Re-apply persona for the new provider if applicable.
                         let mut fb_request = request.clone();
-                        if let Some(ref persona) = persona {
+                        if let Some(persona) = persona {
                             let _ = crate::voice_persona::apply_persona_to_request(
                                 &mut fb_request,
                                 persona,
@@ -509,6 +581,32 @@ impl TtsService for LiveTtsService {
             "personaBinding": persona_binding,
             "providersAttempted": attempted_providers.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
         }))
+    }
+
+    /// The chosen provider only: whoever needs the fallbacks calls `convert`.
+    async fn convert_stream(&self, params: Value) -> ServiceResult<Option<SpeechStream>> {
+        let prepared = Self::prepare(&params)?;
+        if !prepared.provider.supports_streaming() {
+            return Ok(None);
+        }
+        let provider = prepared.provider_id;
+        let private = prepared.private;
+        let stream = prepared
+            .provider
+            .synthesize_stream(prepared.request.clone())
+            .await
+            .map_err(|e| {
+                warn!(%provider, error = %prepared.loggable(&e), "speech stream refused");
+                ServiceError::message(format!("TTS synthesis failed: {e}"))
+            })?;
+        let Some(stream) = stream else {
+            return Ok(None);
+        };
+        let stream = stream.map_err(move |e| {
+            warn!(%provider, error = %loggable(private, &e), "speech stream cut");
+            ServiceError::message(e)
+        });
+        Ok(Some(stream.boxed()))
     }
 
     async fn set_provider(&self, params: Value) -> ServiceResult {
@@ -601,10 +699,16 @@ api_key = "k"
         private_chat::open(key);
         let service = LiveTtsService::new(TtsConfig::default());
         let refused = async |params: Value| {
-            matches!(
-                service.convert(params).await,
+            let whole = matches!(
+                service.convert(params.clone()).await,
                 Err(ServiceError::Forbidden { .. })
-            )
+            );
+            let streamed = matches!(
+                service.convert_stream(params).await,
+                Err(ServiceError::Forbidden { .. })
+            );
+            assert_eq!(whole, streamed, "both ways apply the same rule");
+            whole
         };
 
         let guard = VoiceConfigTestGuard::with_config(CLOUD);
@@ -685,5 +789,22 @@ api_key = "k"
         // Result depends on whether TTS is enabled and configured
         // We just verify it returns a proper result (ok or error)
         let _ = result;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn whole_clips_wait_for_a_place_like_streams() {
+        let services = crate::services::GatewayServices::noop();
+        let refusal = async || {
+            whole_speech(&services, json!({ "text": "Bonjour" }))
+                .await
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(refusal().await, "tts not available");
+        let all = SPEECH_PLACES.available_permits() as u32;
+        let held = SPEECH_PLACES.acquire_many(all).await.unwrap();
+        assert_eq!(refusal().await, "too much speech at once");
+        drop(held);
+        assert_eq!(refusal().await, "tts not available");
     }
 }

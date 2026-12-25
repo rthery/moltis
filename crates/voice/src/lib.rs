@@ -20,8 +20,8 @@ pub use {
         TranscribeRequest, Transcript, VoxtralLocalStt, WhisperCliStt, WhisperLocalStt, WhisperStt,
     },
     tts::{
-        AudioFormat, AudioOutput, CoquiTts, ElevenLabsTts, GoogleTts, OpenAiTts, PiperTts,
-        SynthesizeRequest, TtsDirectives, TtsProvider, Voice, contains_ssml, parse_tts_directives,
-        sanitize_text_for_tts, strip_ssml_tags,
+        AudioFormat, AudioOutput, AudioStream, CoquiTts, ElevenLabsTts, GoogleTts, OpenAiTts,
+        PiperTts, SynthesizeRequest, TtsDirectives, TtsProvider, Voice, contains_ssml,
+        parse_tts_directives, sanitize_text_for_tts, strip_ssml_tags,
     },
 };

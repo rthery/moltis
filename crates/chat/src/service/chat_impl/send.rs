@@ -45,7 +45,7 @@ use {
 };
 
 use super::{
-    queue_drain,
+    message_id, queue_drain,
     send_params::{SendParams, parse, turn_result},
 };
 
@@ -119,8 +119,25 @@ impl LiveChatService {
 
         // Carried through queueing/replay so reactions follow the message.
         let ack_keys = crate::channel_acks::ack_keys_from_params(&params);
+        let message_id = message_id::parse(&params)?;
+        if let Some(id) = &message_id
+            && !queued_replay
+            && message_id::is_kept(
+                &self
+                    .session_store
+                    .read_by_run_id(&session_key, id)
+                    .await
+                    .unwrap_or_default(),
+                id,
+            )
+        {
+            info!(session = %session_key, "chat.send: already received");
+            return Ok(message_id::duplicate());
+        }
         // This identity owns all activity and cleanup for the admitted turn.
-        let run_id = uuid::Uuid::new_v4().to_string();
+        let run_id = message_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
         // Track client-side sequence number for ordering diagnostics.
         // Note: seq resets to 1 on page reload, so a drop from a high value
@@ -228,6 +245,11 @@ impl LiveChatService {
                     .activate_channel_acks(&run_id, &session_key, ack_keys.clone())
                     .await;
                 p
+            },
+            TurnAdmission::Full => {
+                return Err(
+                    "too many messages are waiting: send this one after the next answer".into(),
+                );
             },
             TurnAdmission::Queued(position) => {
                 let queue_mode = message_queue_mode;
@@ -644,6 +666,15 @@ impl LiveChatService {
                 return Err(error);
             },
         };
+        // Sent again while its first copy was on its way.
+        if let Some(id) = &message_id
+            && message_id::is_kept(&history, id)
+        {
+            info!(session = %session_key, "chat.send: already received");
+            self.finish_unstarted_turn(&run_id, &session_key, permit, queued_replay)
+                .await;
+            return Ok(message_id::duplicate());
+        }
         let persisted_history_len = history.len();
         if !private_context {
             history = public_context::filter_public_history(history);

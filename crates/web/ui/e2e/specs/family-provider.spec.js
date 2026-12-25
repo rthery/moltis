@@ -35,6 +35,8 @@ function startHelper() {
 			server.closeAllConnections();
 		});
 	return new Promise((resolve) => {
+		// The gateway reuses idle connections: Node's 5 s would cut one under a question.
+		server.keepAliveTimeout = 120_000;
 		server.listen(Number(test.info().project.metadata.helperPort), "127.0.0.1", () => resolve({ asked, stop }));
 	});
 }

@@ -50,12 +50,16 @@ pub(in crate::service) struct QueuedMessage {
 #[derive(Debug, Default)]
 pub(in crate::service) struct SessionMessageQueue {
     pub(in crate::service) messages: VecDeque<QueuedMessage>,
+    /// Taken out of `messages` to run, until the replay has kept them or failed.
+    pub(in crate::service) replaying: Vec<Value>,
     pub(in crate::service) draining: bool,
 }
 
 pub(in crate::service) enum TurnAdmission {
     Acquired(OwnedSemaphorePermit),
     Queued(usize),
+    /// Too much is waiting already.
+    Full,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +357,8 @@ pub struct LiveChatService {
     pub(in crate::service) session_locks: Arc<RwLock<HashMap<String, Arc<Semaphore>>>>,
     /// Per-session message queue for messages arriving during an active run.
     pub(in crate::service) message_queue: Arc<RwLock<HashMap<String, SessionMessageQueue>>>,
+    /// Ids of the messages `send` is dealing with.
+    pub(in crate::service) arriving: super::chat_impl::message_id::Arriving,
     /// Per-session last-seen client sequence number for ordering diagnostics.
     pub(in crate::service) last_client_seq: Arc<RwLock<HashMap<String, u64>>>,
     /// Per-session accumulated thinking text for active runs, so it can be
@@ -432,6 +438,7 @@ impl LiveChatService {
             hook_registry: None,
             session_locks: Arc::new(RwLock::new(HashMap::new())),
             message_queue: Arc::new(RwLock::new(HashMap::new())),
+            arriving: Default::default(),
             last_client_seq: Arc::new(RwLock::new(HashMap::new())),
             active_thinking_text: Arc::new(RwLock::new(HashMap::new())),
             active_tool_calls: Arc::new(RwLock::new(HashMap::new())),
@@ -902,6 +909,28 @@ impl LiveChatService {
     }
 }
 
+/// What all the waiting messages may weigh together: they are kept in memory.
+const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
+
+fn weight(value: &Value) -> usize {
+    size_of::<Value>()
+        + match value {
+            Value::String(text) => text.len(),
+            Value::Array(items) => items.iter().map(weight).sum(),
+            Value::Object(fields) => fields.iter().map(|(key, v)| key.len() + weight(v)).sum(),
+            _ => 0,
+        }
+}
+
+fn has_room(queues: &HashMap<String, SessionMessageQueue>, params: &Value) -> bool {
+    let waiting: usize = queues
+        .values()
+        .flat_map(|queue| &queue.messages)
+        .map(|message| weight(&message.params))
+        .sum();
+    waiting + weight(params) <= MAX_QUEUED_BYTES
+}
+
 async fn admit_queued_turn(
     queues: &Arc<RwLock<HashMap<String, SessionMessageQueue>>>,
     session_sem: Arc<Semaphore>,
@@ -910,16 +939,29 @@ async fn admit_queued_turn(
     queued_replay: bool,
 ) -> TurnAdmission {
     let mut queues = queues.write().await;
+    let room = has_room(&queues, &params);
     let queue = queues.entry(session_key.to_string()).or_default();
     let reserved_replay = queued_replay && queue.draining;
 
+    if let Some(at) = queue
+        .messages
+        .iter()
+        .position(|queued| super::chat_impl::message_id::is_same(&queued.params, &params))
+    {
+        return TurnAdmission::Queued(at + 1);
+    }
+
     if !reserved_replay && (queue.draining || !queue.messages.is_empty()) {
+        if !room {
+            return TurnAdmission::Full;
+        }
         queue.messages.push_back(QueuedMessage { params });
         return TurnAdmission::Queued(queue.messages.len());
     }
 
     match session_sem.try_acquire_owned() {
         Ok(permit) => TurnAdmission::Acquired(permit),
+        Err(_) if !(room || reserved_replay) => TurnAdmission::Full,
         Err(_) => {
             let message = QueuedMessage { params };
             if reserved_replay {
@@ -1040,6 +1082,7 @@ mod tests {
                 .into_iter()
                 .collect(),
                 draining: true,
+                ..Default::default()
             },
         )])));
         let semaphore = Arc::new(Semaphore::new(1));
@@ -1066,6 +1109,19 @@ mod tests {
             .collect();
         assert_eq!(texts, ["second", "third"]);
         drop(permit);
+    }
+
+    #[tokio::test]
+    async fn a_message_sent_again_waits_once() {
+        let queues = Arc::new(RwLock::new(HashMap::new()));
+        let semaphore = Arc::new(Semaphore::new(1));
+        let _running = Arc::clone(&semaphore).acquire_owned().await.unwrap();
+        for (id, at) in [("one", 1), ("two", 2), ("one", 1)] {
+            let params = json!({"text": id, "_message_id": id});
+            let turn = admit_queued_turn(&queues, Arc::clone(&semaphore), "s", params, false).await;
+            assert!(matches!(turn, TurnAdmission::Queued(position) if position == at));
+        }
+        assert_eq!(queues.read().await["s"].messages.len(), 2);
     }
 
     #[tokio::test]
@@ -1368,11 +1424,38 @@ mod tests {
             .into_iter()
             .collect(),
             draining: true,
+            ..Default::default()
         })]);
         let removed = cancel_queued_messages(&mut queues, "s");
         assert_eq!(removed.len(), 1);
         assert!(queues["s"].draining);
         assert!(queues["s"].messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn waiting_messages_have_a_size_limit() {
+        let queues = Arc::default();
+        let busy = Arc::new(Semaphore::new(0));
+        let photo =
+            |id: usize| json!({ "_message_id": id.to_string(), "text": "x".repeat(4 << 20) });
+        let mut waiting = 0;
+        for id in 0..6 {
+            let session = format!("s{}", id % 2);
+            match admit_queued_turn(&queues, Arc::clone(&busy), &session, photo(id), false).await {
+                TurnAdmission::Queued(_) => waiting += 1,
+                TurnAdmission::Full => {},
+                TurnAdmission::Acquired(_) => panic!("the chat is busy"),
+            }
+        }
+        assert_eq!(waiting, 3);
+        let known = admit_queued_turn(&queues, Arc::clone(&busy), "s0", photo(0), false).await;
+        assert!(matches!(known, TurnAdmission::Queued(1)));
+        let small = json!({ "text": "and this" });
+        let small = admit_queued_turn(&queues, Arc::clone(&busy), "s0", small, false).await;
+        assert!(matches!(small, TurnAdmission::Queued(_)));
+        let free = Arc::new(Semaphore::new(1));
+        let elsewhere = admit_queued_turn(&queues, free, "s2", photo(9), false).await;
+        assert!(matches!(elsewhere, TurnAdmission::Acquired(_)));
     }
 
     #[test]

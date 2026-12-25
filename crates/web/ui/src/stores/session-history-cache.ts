@@ -4,19 +4,18 @@
 // immediately. Histories are patched incrementally from websocket events and
 // refreshed authoritatively from sessions.switch responses.
 
+import { activeSessionKey } from "../state";
 import type { HistoryMessage } from "../types";
 
 const historyByKey = new Map<string, HistoryMessage[]>();
 const revisionByKey = new Map<string, number>();
 const bytesByKey = new Map<string, number>();
 const lastAccessByKey = new Map<string, number>();
+const evicted = new Set<string>();
 let totalBytes = 0;
 const encoder: TextEncoder | null = typeof TextEncoder === "function" ? new TextEncoder() : null;
 
 const MAX_TOTAL_HISTORY_BYTES = 12 * 1024 * 1024;
-const MAX_SESSION_HISTORY_BYTES = 2 * 1024 * 1024;
-const MIN_SESSION_HISTORY_MESSAGES = 80;
-const TRIM_STEP_MESSAGES = 25;
 
 function deepClone<T>(value: T): T {
 	if (value === undefined) return undefined as T;
@@ -80,47 +79,21 @@ function dropHistoryKey(key: string): void {
 	if (totalBytes < 0) totalBytes = 0;
 }
 
-function trimSessionHistoryInPlace(list: HistoryMessage[]): number {
-	let bytes = estimateHistoryBytes(list);
-	while (list.length > MIN_SESSION_HISTORY_MESSAGES && list.length > 1 && bytes > MAX_SESSION_HISTORY_BYTES) {
-		const removable = list.length - MIN_SESSION_HISTORY_MESSAGES;
-		const trimCount = Math.min(TRIM_STEP_MESSAGES, removable);
-		list.splice(0, trimCount);
-		bytes = estimateHistoryBytes(list);
-	}
-
-	while (list.length > 1 && bytes > MAX_SESSION_HISTORY_BYTES) {
-		list.shift();
-		bytes = estimateHistoryBytes(list);
-	}
-
-	return bytes;
-}
-
-function evictGlobalHistoryBudget(preferredKey: string): void {
-	while (totalBytes > MAX_TOTAL_HISTORY_BYTES && historyByKey.size > 0) {
-		let victim: string | null = null;
-		let oldest = Number.POSITIVE_INFINITY;
-		for (const [key, ts] of lastAccessByKey.entries()) {
-			if (key === preferredKey && historyByKey.size > 1) continue;
-			if (ts < oldest) {
-				oldest = ts;
-				victim = key;
-			}
-		}
-		if (!victim) {
-			victim = historyByKey.keys().next().value ?? null;
-		}
-		if (!victim) break;
-		dropHistoryKey(victim);
+/** Drops whole chats, never part of one: the page shows what is kept here. */
+function evictGlobalHistoryBudget(changed: string): void {
+	const others = [...lastAccessByKey].filter(([key]) => key !== changed && key !== activeSessionKey);
+	others.sort((a, b) => a[1] - b[1]);
+	for (const [key] of others) {
+		if (totalBytes <= MAX_TOTAL_HISTORY_BYTES) return;
+		dropHistoryKey(key);
+		evicted.add(key);
 	}
 }
 
 function enforceHistoryBudgets(key: string): void {
 	const list = historyByKey.get(key);
 	if (!list) return;
-	const bytes = trimSessionHistoryInPlace(list);
-	updateHistorySize(key, bytes);
+	updateHistorySize(key, estimateHistoryBytes(list));
 	touchHistoryKey(key);
 	evictGlobalHistoryBudget(key);
 }
@@ -190,9 +163,19 @@ export function getSessionHistory(key: string): HistoryMessage[] | null {
 	return history;
 }
 
+/** The photos sent from this page stay as they are here: the server gives addresses to load them from. */
+function withOwnPhotos(message: HistoryMessage, before: HistoryMessage[]): HistoryMessage {
+	const { content, role, run_id } = message;
+	if (role !== "user" || !run_id || !Array.isArray(content)) return message;
+	const own = before.find((msg) => msg.role === "user" && msg.run_id === run_id)?.content;
+	return Array.isArray(own) && own.length === content.length ? { ...message, content: own } : message;
+}
+
 export function replaceSessionHistory(key: string, history: unknown[]): HistoryMessage[] {
-	const next = Array.isArray(history) ? history.map((msg) => normalizeMessage(msg)) : [];
+	const before = historyByKey.get(key) || [];
+	const next = Array.isArray(history) ? history.map((msg) => withOwnPhotos(normalizeMessage(msg), before)) : [];
 	historyByKey.set(key, next);
+	evicted.delete(key);
 	bumpRevision(key);
 	enforceHistoryBudgets(key);
 	return next;
@@ -203,12 +186,14 @@ export function upsertSessionHistoryMessage(
 	message: unknown,
 	historyIndex?: number | null,
 ): HistoryMessage {
+	const next = normalizeMessage(message, historyIndex);
 	let list = historyByKey.get(key);
 	if (!list) {
+		// What arrives after it was dropped would pass for the whole chat when it opens.
+		if (evicted.has(key) && key !== activeSessionKey) return next;
 		list = [];
 		historyByKey.set(key, list);
 	}
-	const next = normalizeMessage(message, historyIndex);
 	const idx = messageHistoryIndex(next);
 	if (idx === null) {
 		upsertWithoutIndex(list, next);

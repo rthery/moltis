@@ -2,9 +2,12 @@
 // Handles drag-and-drop file upload, clipboard paste, and
 // attachment preview strip above the chat input area.
 
+import { isUnreadablePhoto } from "./family-photos-fit";
+import { familyMode } from "./gon";
 import { documentIcon, formatDocSize } from "./helpers";
 import { t } from "./i18n";
 import * as S from "./state";
+import { showToast } from "./ui";
 
 export interface UploadedDocumentFile {
 	display_name: string;
@@ -23,6 +26,11 @@ export interface PendingAttachment {
 }
 
 let pendingAttachments: PendingAttachment[] = [];
+/** Files of the chats that are not open, until the page is left. */
+const parked = new Map<string, PendingAttachment[]>();
+/** Files attached before the page was loaded again: only their number is known. */
+let lostFiles = 0;
+let filesChanged: (() => void) | null = null;
 let previewStrip: HTMLElement | null = null;
 let chatMsgBoxRef: HTMLElement | null = null;
 
@@ -40,7 +48,8 @@ const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
 const MAX_INLINE_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 function isImageFile(file: File): boolean {
-	return file.type.split("/", 1)[0] === "image" && file.size <= MAX_INLINE_IMAGE_SIZE;
+	// Vesta makes them smaller when they are sent.
+	return file.type.split("/", 1)[0] === "image" && (familyMode() || file.size <= MAX_INLINE_IMAGE_SIZE);
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -57,6 +66,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 function addAttachment(file: File, dataUrl?: string): void {
+	lostFiles = 0;
 	pendingAttachments.push({
 		file,
 		name: file.name,
@@ -64,19 +74,25 @@ function addAttachment(file: File, dataUrl?: string): void {
 		sizeBytes: file.size,
 		dataUrl,
 	});
-	renderPreview();
+	showFiles();
 }
 
 function removeAttachment(index: number): void {
 	pendingAttachments.splice(index, 1);
+	showFiles();
+}
+
+function showFiles(): void {
 	renderPreview();
+	filesChanged?.();
 }
 
 function renderPreview(): void {
 	if (!previewStrip) return;
 	previewStrip.textContent = "";
+	if (lostFiles > 0) previewStrip.appendChild(lostFilesNote());
 
-	if (pendingAttachments.length === 0) {
+	if (pendingAttachments.length === 0 && lostFiles === 0) {
 		previewStrip.classList.add("hidden");
 		return;
 	}
@@ -127,9 +143,73 @@ function renderPreview(): void {
 	}
 }
 
+function lostFilesNote(): HTMLElement {
+	const note = document.createElement("div");
+	note.className = "family-lost-files";
+	note.setAttribute("role", "status");
+	const text = document.createElement("span");
+	const key = lostFiles === 1 ? "lostFile" : "lostFiles";
+	text.textContent = t(`chat:family.session.${key}`, { count: lostFiles });
+	const close = document.createElement("button");
+	close.type = "button";
+	close.className = "media-preview-remove";
+	close.textContent = "\u2715";
+	close.title = t("common:actions.dismiss");
+	close.setAttribute("aria-label", close.title);
+	close.addEventListener("click", () => noteLostFiles(0));
+	note.append(text, close);
+	return note;
+}
+
+/** Says that `count` files must be added again. */
+export function noteLostFiles(count: number): void {
+	lostFiles = count;
+	showFiles();
+}
+
+/** How many files the message being written has, those to add again included. */
+export function draftFileCount(): number {
+	return pendingAttachments.length + lostFiles;
+}
+
+export function onFilesChanged(changed: () => void): void {
+	filesChanged = changed;
+}
+
+export function parkAttachments(chat: string): void {
+	if (pendingAttachments.length) parked.set(chat, pendingAttachments);
+	pendingAttachments = [];
+	lostFiles = 0;
+}
+
+/** Puts back the files of `chat`, out of `count` its draft had. */
+export function unparkAttachments(chat: string, count: number): void {
+	pendingAttachments = parked.get(chat) || pendingAttachments;
+	parked.delete(chat);
+	lostFiles = Math.max(0, count - pendingAttachments.length);
+	renderPreview();
+}
+
+/** Puts the files of an unsent message back in its chat. Returns how many the chat has then. */
+export function returnAttachments(chat: string, files: readonly PendingAttachment[], open: boolean): number {
+	if (!open) {
+		const all = [...files, ...(parked.get(chat) || [])];
+		if (all.length) parked.set(chat, all);
+		return all.length;
+	}
+	pendingAttachments = [...files, ...pendingAttachments];
+	showFiles();
+	return pendingAttachments.length;
+}
+
 async function handleFiles(files: FileList | File[]): Promise<void> {
-	for (const file of files) {
+	// The input empties its own list while the first one is read.
+	for (const file of [...files]) {
 		if (file.size > MAX_FILE_SIZE) continue;
+		if (familyMode() && (await isUnreadablePhoto(file))) {
+			showToast(t("chat:family.session.photoFormat", { name: file.name }));
+			continue;
+		}
 		try {
 			const dataUrl = isImageFile(file) ? await readFileAsDataUrl(file) : undefined;
 			addAttachment(file, dataUrl);
@@ -228,6 +308,7 @@ export function initMediaDrop(msgBox: HTMLElement, inputArea: HTMLElement): void
 		attachBtn.addEventListener("click", boundAttachClick);
 		attachInput.addEventListener("change", boundAttachChange);
 	}
+	renderPreview();
 }
 
 /** Remove all listeners and clean up. */
@@ -269,7 +350,13 @@ export function getPendingAttachments(): PendingAttachment[] {
 export function removePendingAttachments(attachments: readonly PendingAttachment[]): void {
 	const consumed = new Set(attachments);
 	pendingAttachments = pendingAttachments.filter((attachment) => !consumed.has(attachment));
-	renderPreview();
+	lostFiles = 0;
+	for (const [chat, files] of parked) {
+		const left = files.filter((attachment) => !consumed.has(attachment));
+		if (left.length) parked.set(chat, left);
+		else parked.delete(chat);
+	}
+	showFiles();
 }
 
 export function hasPendingAttachments(): boolean {

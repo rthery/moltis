@@ -92,6 +92,10 @@ fn build_api_routes() -> Router<AppState> {
             "/api/sessions/{session_key}/media/{filename}",
             get(api::api_session_media_handler),
         )
+        .route(
+            "/api/sessions/{session_key}/photos/{message}/{part}",
+            get(api::api_session_photo_handler),
+        )
         .route("/api/logs/download", get(api::api_logs_download_handler));
 
     // Add metrics API routes (read-scoped).
@@ -145,6 +149,12 @@ fn build_api_routes() -> Router<AppState> {
             "/api/sessions/{session_key}/upload",
             axum::routing::post(moltis_httpd::upload_routes::session_upload).layer(
                 axum::extract::DefaultBodyLimit::max(moltis_httpd::upload_routes::MAX_UPLOAD_SIZE),
+            ),
+        )
+        .route(
+            "/api/sessions/{session_key}/speech",
+            axum::routing::post(moltis_httpd::speech_routes::session_speech).layer(
+                axum::extract::DefaultBodyLimit::max(moltis_httpd::speech_routes::MAX_BODY),
             ),
         )
         .route_layer(from_fn(require_write_middleware));

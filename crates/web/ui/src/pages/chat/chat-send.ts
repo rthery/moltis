@@ -1,9 +1,13 @@
 // ── Chat send logic ──────────────────────────────────────────
 
-import { chatAddMsg, chatAddMsgWithAttachments, setComposerStopButton } from "../../chat-ui";
+import { chatAddMsg, chatAddMsgWithAttachments, type DocumentAttachment, setComposerStopButton } from "../../chat-ui";
 import { highlightCodeBlocks } from "../../code-highlight";
+import { dropDraft, type Unsent } from "../../family-drafts";
 import { refreshLocation } from "../../family-location";
-import { renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
+import { bubble, giveBack, hold, isCommand, redraw, sendOnce, setQueuedRenderer } from "../../family-outbox";
+import { fitPhotos } from "../../family-photos-fit";
+import { familyMode } from "../../gon";
+import { newId, renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
 import { t } from "../../i18n";
 import {
 	getPendingAttachments,
@@ -31,7 +35,7 @@ import { modelStore } from "../../stores/model-store";
 import { sessionStore } from "../../stores/session-store";
 import type { RpcResponse } from "../../types/rpc";
 import type { SessionMeta } from "../../types/session";
-import { requestConfirm } from "../../ui";
+import { requestConfirm, showToast } from "../../ui";
 import { handleSlashCommand, parseSlashCommand, shouldHandleSlashLocally, slashHideMenu } from "./slash-commands";
 
 // ── Types ────────────────────────────────────────────────────
@@ -44,6 +48,7 @@ export interface ChatSendParams {
 	_input_medium?: "conversation";
 	_spoken_language?: string;
 	_seq: number;
+	_message_id?: string;
 	model?: string;
 }
 
@@ -87,6 +92,7 @@ export function tryHandleLocalSlashCommand(text: string, hasAttachments: boolean
 	const slash = parseSlashCommand(text);
 	if (!(slash && shouldHandleSlashLocally(slash.name, slash.args))) return false;
 	(S.chatInput as HTMLTextAreaElement).value = "";
+	dropDraft(S.activeSessionKey);
 	chatAutoResize();
 	slashHideMenu();
 	handleSlashCommand(slash.name, slash.args);
@@ -123,10 +129,15 @@ export function rememberChatHistory(text: string): void {
 	if (!text || sessionStore.activeSession.value?.private) return;
 	S.chatHistory.push(text);
 	if (S.chatHistory.length > 200) S.setChatHistory(S.chatHistory.slice(-200));
-	localStorage.setItem("moltis-chat-history", JSON.stringify(S.chatHistory));
+	try {
+		localStorage.setItem("moltis-chat-history", JSON.stringify(S.chatHistory));
+	} catch {
+		// Full: the arrow keys find it until the page is left.
+	}
 }
 
 export function resetComposerAfterSend(): void {
+	dropDraft(S.activeSessionKey);
 	S.setChatHistoryIdx(-1);
 	S.setChatHistoryDraft("");
 	(S.chatInput as HTMLTextAreaElement).value = "";
@@ -141,8 +152,11 @@ export function normalizeOutgoingText(text: string, hasAttachments: boolean): st
 	return `/sh ${text}`;
 }
 
-export function applySelectedModelToChatParams(chatParams: ChatSendParams, sessionKey: string): void {
-	const effectiveId = modelStore.effectiveModelId.value;
+export function applySelectedModelToChatParams(
+	chatParams: ChatSendParams,
+	sessionKey: string,
+	effectiveId: string | null = modelStore.effectiveModelId.value,
+): void {
 	if (!effectiveId) return;
 	chatParams.model = effectiveId;
 	setSessionModel(sessionKey, effectiveId);
@@ -172,6 +186,20 @@ export function handleChatSendRpcResponse(
 	}
 }
 
+function paramsWithFiles(
+	text: string,
+	seq: number,
+	images: readonly PendingImageAttachment[],
+	documents: UploadedDocumentFile[],
+): ChatSendParams {
+	const content: ChatContentPart[] = [];
+	if (text) content.push({ type: "text", text });
+	for (const img of images) content.push({ type: "image_url", image_url: { url: img.dataUrl } });
+	const params: ChatSendParams = content.length > 0 ? { content, _seq: seq } : { text, _seq: seq };
+	if (documents.length > 0) params._document_files = documents;
+	return params;
+}
+
 export async function buildChatMessage(
 	text: string,
 	seq: number,
@@ -186,11 +214,7 @@ export async function buildChatMessage(
 		const uploadedDocuments = await Promise.all(
 			documents.map((attachment) => uploadDocumentAttachment(attachment, sessionKey)),
 		);
-		const content: ChatContentPart[] = [];
-		if (text) content.push({ type: "text", text });
-		for (const img of images) if (img.dataUrl) content.push({ type: "image_url", image_url: { url: img.dataUrl } });
-		const params: ChatSendParams = content.length > 0 ? { content, _seq: seq } : { text, _seq: seq };
-		if (uploadedDocuments.length > 0) params._document_files = uploadedDocuments;
+		const params = paramsWithFiles(text, seq, images, uploadedDocuments);
 		const el =
 			forActiveSession(sessionKey, () =>
 				chatAddMsgWithAttachments("user", userText ? renderMarkdown(userText) : "", images, uploadedDocuments),
@@ -227,6 +251,28 @@ function markMessageQueued(el: HTMLElement | null, sessionKey: string): void {
 	tray.classList.remove("hidden");
 }
 
+setQueuedRenderer(markMessageQueued);
+
+/** During a cut, a plain message is sent at the next connection. Anything else stays in the box. */
+function waitsForConnection(text: string, hasAttachments: boolean): boolean {
+	if (!familyMode()) return false;
+	if (hasAttachments) {
+		showToast(t("chat:family.session.filesWait"));
+		return false;
+	}
+	if (isCommand(normalizeOutgoingText(text, false))) {
+		showToast(t("chat:family.session.commandsWait"));
+		return false;
+	}
+	const slash = parseSlashCommand(text);
+	return !(slash && shouldHandleSlashLocally(slash.name, slash.args));
+}
+
+function stopWaitingForReply(sessionKey: string): void {
+	setSessionReplying(sessionKey, false);
+	forActiveSession(sessionKey, () => setComposerStopButton(false, sessionKey));
+}
+
 // ── Main sendChat function ──────────────────────────────────
 // Exposed so ChatPage and slash-commands can call it.
 
@@ -237,7 +283,109 @@ export function setMaybeRefreshFullContextFn(fn: () => void): void {
 	maybeRefreshFullContextFn = fn;
 }
 
+/** A message out of the box, on its way to its chat whatever the page shows since. */
+interface Outgoing {
+	entry: Unsent;
+	text: string;
+	seq: number;
+	model: string | null;
+	images: PendingImageAttachment[];
+	documents: PendingAttachment[];
+	/** What its bubble links to. */
+	links: DocumentAttachment[];
+}
+
+/** The last message of each chat still being sent: the next one goes after it. */
+const lastSends = new Map<string, Promise<void>>();
+
+function takeFromBox(sessionKey: string, typed: string, text: string): Outgoing {
+	const files = [...getPendingAttachments()];
+	const outgoing = {
+		text,
+		seq: S.chatSeq,
+		model: modelStore.effectiveModelId.value,
+		images: files.filter((file): file is PendingImageAttachment => Boolean(file.dataUrl)),
+		documents: files.filter((file) => !file.dataUrl),
+		links: [] as DocumentAttachment[],
+	};
+	outgoing.links = outgoing.documents.map((file) => ({
+		display_name: file.name,
+		stored_filename: "",
+		mime_type: file.mimeType,
+		size_bytes: file.sizeBytes,
+	}));
+	const draw = (): HTMLElement | null => {
+		const html = typed ? renderMarkdown(typed) : "";
+		const el = files.length
+			? chatAddMsgWithAttachments("user", html, outgoing.images, outgoing.links)
+			: chatAddMsg("user", html, true);
+		if (el) highlightCodeBlocks(el);
+		return el;
+	};
+	const kept = isCommand(text) ? text : typed;
+	const entry = hold({ id: newId(), key: sessionKey, text: kept, files: files.length }, draw, files);
+	rememberChatHistory(typed);
+	resetComposerAfterSend();
+	if (files.length) removePendingAttachments(files);
+	return Object.assign(outgoing, { entry });
+}
+
+async function finishSend(outgoing: Outgoing): Promise<void> {
+	const { entry, text, seq, model } = outgoing;
+	const { id, key } = entry;
+	let params: ChatSendParams = { text, _seq: seq };
+	if (entry.files) {
+		try {
+			const { fitted, asFiles } = await fitPhotos(outgoing.images, text);
+			const documents = [...outgoing.documents, ...asFiles];
+			const uploaded = await Promise.all(documents.map((file) => uploadDocumentAttachment(file, key)));
+			params = paramsWithFiles(text, seq, fitted, uploaded);
+			outgoing.images = fitted;
+			outgoing.links = uploaded;
+			if (uploaded.length) redraw(id);
+		} catch {
+			giveBack(entry);
+			handleChatSendFailure(key, "File upload failed");
+			return;
+		}
+	}
+	params._session_key = key;
+	params._message_id = id;
+	applySelectedModelToChatParams(params, key, model);
+	bumpSessionCount(key, 1);
+	cacheOutgoingUserMessage(key, params);
+	seedSessionPreviewFromUserText(key, entry.text || text);
+	setSessionReplying(key, true);
+	forActiveSession(key, () => setComposerStopButton(true, key));
+	try {
+		const res = await sendOnce(entry, params);
+		if (res) handleChatSendRpcResponse(res, bubble(id), key);
+		else stopWaitingForReply(key);
+	} catch {
+		handleChatSendFailure(key, "Request failed");
+	}
+	forActiveSession(key, () => maybeRefreshFullContextFn?.());
+}
+
+function sendInOrder(outgoing: Outgoing): void {
+	const { key } = outgoing.entry;
+	const before = lastSends.get(key);
+	const send = before ? before.then(() => finishSend(outgoing)) : finishSend(outgoing);
+	lastSends.set(key, send);
+	void send.finally(() => {
+		if (lastSends.get(key) === send) lastSends.delete(key);
+	});
+}
+
 let sendInProgress = false;
+
+/** Takes a typed message of this chat into the voice conversation. False when it is sent as usual. */
+let toVoice: ((text: string, sessionKey: string, hasFiles: boolean) => boolean) | null = null;
+
+export function setVoiceForTyped(take: typeof toVoice): void {
+	toVoice = take;
+}
+
 const confirmedChannelSendTargets = new Set<string>();
 
 export function sendChat(): void {
@@ -287,7 +435,8 @@ async function sendChatAsync(): Promise<void> {
 	if (sendInProgress) return;
 	const text = (S.chatInput as HTMLTextAreaElement).value.trim();
 	const hasAttachments = hasPendingAttachments();
-	if (!((text || hasAttachments) && S.connected)) return;
+	if (!(text || hasAttachments)) return;
+	if (!(S.connected || waitsForConnection(text, hasAttachments))) return;
 	const sessionKey = S.activeSessionKey;
 	sendInProgress = true;
 	warmAudioPlayback();
@@ -301,7 +450,16 @@ async function sendChatAsync(): Promise<void> {
 		if (tryHandleLocalSlashCommand(text, hasAttachments)) return;
 		if (!(await confirmActiveChannelSend(sessionKey))) return;
 		const outgoingText = normalizeOutgoingText(text, hasAttachments);
+		if (toVoice?.(outgoingText, sessionKey, hasAttachments)) {
+			rememberChatHistory(text);
+			resetComposerAfterSend();
+			return;
+		}
 		S.setChatSeq(S.chatSeq + 1);
+		if (familyMode()) {
+			sendInOrder(takeFromBox(sessionKey, text, outgoingText));
+			return;
+		}
 		const msg = await buildChatMessage(outgoingText, S.chatSeq, text, sessionKey);
 		rememberChatHistory(text);
 		forActiveSession(sessionKey, resetComposerAfterSend);
@@ -339,12 +497,14 @@ export async function sendSpokenTurn(
 ): Promise<string | undefined> {
 	void refreshLocation();
 	S.setChatSeq(S.chatSeq + 1);
-	const userEl = forActiveSession(sessionKey, () => chatAddMsg("user", renderMarkdown(text), true)) ?? null;
+	const id = newId();
+	const entry = hold({ id, key: sessionKey, text, files: 0 }, () => chatAddMsg("user", renderMarkdown(text), true));
 	const params: ChatSendParams = {
 		text,
 		_seq: S.chatSeq,
 		_session_key: sessionKey,
 		_input_medium: "conversation",
+		_message_id: id,
 		...(language && { _spoken_language: language }),
 	};
 	applySelectedModelToChatParams(params, sessionKey);
@@ -353,8 +513,13 @@ export async function sendSpokenTurn(
 	seedSessionPreviewFromUserText(sessionKey, text);
 	setSessionReplying(sessionKey, true);
 	forActiveSession(sessionKey, () => setComposerStopButton(true, sessionKey));
-	const res = await sendRpc<ChatSendPayload>("chat.send", params);
-	handleChatSendRpcResponse(res, userEl, sessionKey);
+	const res = await sendOnce(entry, params);
+	if (!res) {
+		stopWaitingForReply(sessionKey);
+		// It leaves at the next connection, and runs under this id.
+		return id;
+	}
+	handleChatSendRpcResponse(res, bubble(id), sessionKey);
 	if (!res.ok) throw new Error(res.error?.message || "chat.send failed");
 	return res.payload?.runId;
 }

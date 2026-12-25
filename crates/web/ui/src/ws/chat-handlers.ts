@@ -12,7 +12,9 @@ import {
 } from "../chat-ui";
 import { highlightCodeBlocks } from "../code-highlight";
 import { familyAsleepError } from "../family";
+import { confirmSent, dropQueued } from "../family-outbox";
 import { familyRememberOffer } from "../family-remember";
+import { familyMode } from "../gon";
 import { localizeStructuredError, renderAudioPlayer, renderMarkdown } from "../helpers";
 import { t } from "../i18n";
 import { maybeRefreshFullContext, renderCompactCard } from "../pages/ChatPage";
@@ -192,6 +194,8 @@ function handleChatChannelUser(p: ChatPayload, isActive: boolean, isChatPage: bo
 // so we skip rendering when the broadcast's seq matches a seq this client
 // has already sent (seq <= S.chatSeq).
 function handleChatUserMessage(p: ChatPayload, isActive: boolean, isChatPage: boolean, eventSession: string): void {
+	const sent = familyMode() ? confirmSent(p.runId) : null;
+	if (sent === "known") return;
 	// Suppress the echo for the originating client.
 	if (p.seq !== undefined && p.seq !== null && p.seq <= S.chatSeq) return;
 
@@ -202,13 +206,14 @@ function handleChatUserMessage(p: ChatPayload, isActive: boolean, isChatPage: bo
 			role: "user",
 			content: p.text || "",
 			created_at: Date.now(),
+			...(p.runId && { run_id: p.runId }),
 		},
 		p.messageIndex,
 	);
 	if (!isActive) {
 		setSessionUnread(eventSession, true);
 	}
-	if (!(isChatPage && isActive)) return;
+	if (!(isChatPage && isActive) || sent === "shown") return;
 	// Safe: renderMarkdown calls esc() first -- all user input is
 	// HTML-escaped before formatting tags are applied.
 	chatAddMsg("user", renderMarkdown(p.text || ""), true);
@@ -289,7 +294,13 @@ function handleChatFinal(p: ChatPayload, isActive: boolean, isChatPage: boolean,
 	if (p.messageIndex !== undefined && p.messageIndex <= lastIdx) {
 		setSessionReplying(eventSession, false);
 		setSessionActiveRunId(eventSession, null);
-		if (isActive && isChatPage) setComposerStopButton(false);
+		if (isActive && isChatPage) {
+			setComposerStopButton(false);
+			removeThinking();
+			S.streamEl?.remove();
+			S.setStreamEl(null);
+			S.setStreamText("");
+		}
 		return;
 	}
 	updateSessionHistoryIndex(eventSession, p.messageIndex);
@@ -688,7 +699,8 @@ function handleChatNotice(p: ChatPayload, isActive: boolean, isChatPage: boolean
 	}
 }
 
-function handleChatQueueCleared(_p: ChatPayload, isActive: boolean, isChatPage: boolean): void {
+function handleChatQueueCleared(_p: ChatPayload, isActive: boolean, isChatPage: boolean, eventSession: string): void {
+	dropQueued(eventSession);
 	if (!(isActive && isChatPage)) return;
 	const tray = document.getElementById("queuedMessages");
 	if (tray) {

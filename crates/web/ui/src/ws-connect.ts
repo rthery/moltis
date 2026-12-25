@@ -40,6 +40,9 @@ interface HelloPayload {
 		version: string;
 		[key: string]: unknown;
 	};
+	/** `vestaUser`: whose Vesta answers, behind the front door. */
+	extensions?: { vestaUser?: string };
+	policy?: { maxPayload?: number };
 	[key: string]: unknown;
 }
 
@@ -67,6 +70,8 @@ interface WsRpcFrame {
 /** Options for connectWs. */
 export interface ConnectOptions {
 	onFrame?: (frame: EventWsFrame) => void;
+	/** Before anything is sent on the connection. True leaves it unused. */
+	refused?: (hello: HelloPayload) => boolean;
 	onConnected?: (hello: HelloPayload) => void | Promise<void>;
 	onHandshakeFailed?: (frame: WsRpcFrame) => void;
 	onDisconnected?: (wasConnected: boolean) => void;
@@ -105,6 +110,7 @@ export function connectWs(opts: ConnectOptions): void {
 			if (res.ok && res.payload) {
 				const hello = res.payload as HelloPayload;
 				if (hello.type === "hello-ok") {
+					if (opts.refused?.(hello)) return;
 					S.setConnected(true);
 					S.setReconnectDelay(1000);
 					if (opts.onConnected) opts.onConnected(hello);
@@ -203,6 +209,17 @@ export function connectWs(opts: ConnectOptions): void {
 	};
 }
 
+/** Leaves a connection that no longer answers, without waiting for its close, and opens another. */
+export function dropConnection(): void {
+	const { ws } = S;
+	if (!ws) return;
+	const closed = ws.onclose;
+	ws.onclose = null;
+	ws.onmessage = null;
+	ws.close();
+	closed?.call(ws, new CloseEvent("close"));
+}
+
 /** Handle server-initiated RPC request (v4). */
 function handleServerRequest(ws: WebSocket, frame: WsRpcFrame): void {
 	const method = frame.method ?? "";
@@ -261,7 +278,7 @@ function checkAuthOrReconnect(opts: ConnectOptions, backoff: BackoffConfig): voi
 			return r.ok ? (r.json() as Promise<AuthStatusResponse>) : null;
 		})
 		.then((auth) => {
-			if (auth?.setup_required) {
+			if (auth?.setup_required && !familyMode()) {
 				window.location.assign("/onboarding");
 			} else if (auth && !auth.authenticated) {
 				if (familyMode()) showSignedOut();

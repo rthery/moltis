@@ -3,6 +3,10 @@
 //! This module provides concrete implementations of the `TtsService` and
 //! `SttService` traits using the moltis-voice crate's providers.
 
+/// Sentences made at once for the web page, streamed or whole. A family gateway serves one
+/// member, so this is also the limit of each.
+pub static SPEECH_PLACES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+
 #[cfg(feature = "voice")]
 mod stt_service;
 #[cfg(feature = "voice")]
@@ -11,7 +15,15 @@ mod tts_service;
 #[cfg(feature = "voice")]
 pub use stt_service::{LiveSttService, SttServiceConfig};
 #[cfg(feature = "voice")]
-pub use tts_service::LiveTtsService;
+pub use tts_service::{LiveTtsService, stream_speech, whole_speech};
+
+#[cfg(not(feature = "voice"))]
+pub async fn stream_speech(
+    services: &crate::services::GatewayServices,
+    params: serde_json::Value,
+) -> crate::services::ServiceResult<Option<crate::services::SpeechStream>> {
+    services.tts.convert_stream(params).await
+}
 
 // `SttService` trait and `NoopSttService` are defined in `moltis-service-traits`
 // and re-exported via `crate::services::*`.

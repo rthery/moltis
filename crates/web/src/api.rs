@@ -128,6 +128,8 @@ fn shared_home_config_payload(config: &moltis_config::MoltisConfig) -> serde_jso
 
 #[path = "api/media.rs"]
 mod media;
+#[path = "api/photos.rs"]
+mod photos;
 
 #[derive(serde::Deserialize, Default)]
 pub struct SessionListQuery {
@@ -195,6 +197,9 @@ pub struct SessionHistoryQuery {
     cursor: Option<u64>,
     #[serde(default)]
     limit: Option<usize>,
+    /// Gives the address of each photo instead of its bytes.
+    #[serde(default)]
+    photo_links: bool,
 }
 
 fn filter_ui_history(messages: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
@@ -375,6 +380,9 @@ pub async fn api_session_history_handler(
     if history_cache_hit {
         history.clear();
     }
+    if query.photo_links {
+        photos::link(&session_key, &mut history);
+    }
 
     Json(serde_json::json!({
         "history": history,
@@ -398,6 +406,26 @@ pub async fn api_session_media_handler(
     match store.read_media(&session_key, &filename).await {
         Ok(data) => media::build_media_response(&filename, data),
         Err(_) => (StatusCode::NOT_FOUND, "media file not found").into_response(),
+    }
+}
+
+pub async fn api_session_photo_handler(
+    Path((session_key, message, part)): Path<(String, usize, usize)>,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    let photo = match state.gateway.services.session_store {
+        Some(ref store) => store.read(&session_key).await.ok(),
+        None => None,
+    }
+    .and_then(|history| photos::read(&history, message, part));
+    match photo {
+        // Nothing on the disk of the browser: the chat may be a private one.
+        Some((name, data)) => (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            media::build_media_response(name, data),
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "photo not found").into_response(),
     }
 }
 

@@ -14,9 +14,10 @@ function setup(overrides = {}) {
 	const speaker = {
 		playing: false,
 		paused: false,
-		async play(audio) {
+		async play(audio, began) {
 			log.spoken.push(audio);
 			this.playing = true;
+			began();
 		},
 		pause() {
 			this.paused = true;
@@ -37,6 +38,7 @@ function setup(overrides = {}) {
 		},
 		abort: async (runId) => log.aborted.push(runId),
 		synthesize: async (text) => text,
+		wholeClip: async () => assert.fail("nothing broke"),
 		approvalNotice: (language) => `notice:${language}`,
 		speaker,
 		setDeaf: (deaf) => {
@@ -231,6 +233,71 @@ test("a dead speech server ends the conversation once", async () => {
 	assert.deepEqual(answering.log.failed, ["speech"]);
 });
 
+/** Streams that break in the first sentence, before or after it is heard. */
+function breaking(heard, wholeClip) {
+	const c = setup({
+		synthesize: async (text) => ({ text }),
+		wholeClip: async (text) => {
+			c.log.whole.push(text);
+			return wholeClip();
+		},
+	});
+	c.log.whole = [];
+	const play = c.speaker.play;
+	c.speaker.play = async function (audio, began) {
+		if (audio.text !== "Un matin calme.") return play.call(this, audio, began);
+		if (heard) began();
+		throw new Error("cut");
+	};
+	return c;
+}
+
+const TWO = { state: "delta", runId: "run-1", text: "Un matin calme. Un soir plus calme. " };
+
+test("a stream broken before it is heard is asked again whole", async () => {
+	const clip = new ArrayBuffer(8);
+	const c = breaking(false, () => clip);
+	await c.say("Raconte");
+	await c.run(TWO);
+	assert.deepEqual(c.log.whole, ["Un matin calme."]);
+	assert.deepEqual(c.log.spoken, [clip, { text: "Un soir plus calme." }]);
+	assert.deepEqual(c.log.failed, []);
+	assert.equal(c.log.snapshot.state, "speaking");
+});
+
+test("a stream broken once heard goes on with the next sentence", async () => {
+	const c = breaking(true, () => assert.fail("it would be said twice"));
+	await c.say("Raconte");
+	await c.run(TWO);
+	await c.run({ state: "final", runId: "run-1" });
+	assert.deepEqual(c.log.spoken, [{ text: "Un soir plus calme." }]);
+	assert.deepEqual(c.log.failed, []);
+	await c.finishPlaying();
+	assert.equal(c.log.snapshot.state, "listening");
+});
+
+test("a whole clip that fails too ends the conversation with a notice", async () => {
+	const c = breaking(false, () => {
+		throw new Error("down");
+	});
+	await c.say("Raconte");
+	await c.run(TWO);
+	assert.deepEqual(c.log.failed, ["speech"]);
+});
+
+test("an answer stopped while its stream breaks is not asked again", async () => {
+	let cut;
+	const c = breaking(false, () => assert.fail("nobody waits for it"));
+	c.speaker.play = () => new Promise((_, reject) => (cut = reject));
+	await c.say("Raconte");
+	await c.run(TWO);
+	c.conversation.tap();
+	cut(new Error("cut"));
+	await settled();
+	assert.deepEqual(c.log.whole, []);
+	assert.deepEqual(c.log.failed, []);
+});
+
 test("a message that cannot be sent goes back to listening", async () => {
 	const c = setup({
 		send: async () => {
@@ -249,4 +316,108 @@ test("a failed or stopped run goes back to listening", async () => {
 		await c.run({ state, runId: "run-1" });
 		assert.equal(c.log.snapshot.state, "listening");
 	}
+});
+
+test("talking over the answer stops the speech still being made", async () => {
+	const signals = [];
+	const c = setup({
+		synthesize: async (text, _language, signal) => {
+			signals.push(signal);
+			return text;
+		},
+	});
+	await c.say("Raconte.");
+	await c.run({ state: "delta", runId: "run-1", text: "Il était une fois un chat très curieux. " });
+	assert.equal(signals.length, 1);
+	assert.equal(signals[0].aborted, false);
+	await c.say("Arrête.", "fr", 300);
+	assert.equal(signals[0].aborted, true);
+});
+
+test("a typed message replaces the answer and is spoken", async () => {
+	const c = await speaking();
+	c.conversation.typed("Et à Lyon ?");
+	await settled();
+	assert.equal(c.log.sent.at(-1), "Et à Lyon ?");
+	assert.deepEqual(c.log.aborted, ["run-1"]);
+	await c.run({ state: "delta", runId: "run-2", text: "Il pleuvra à Lyon demain. " });
+	assert.equal(c.log.spoken.at(-1), "Il pleuvra à Lyon demain.");
+});
+
+test("a muted microphone hears nothing, and the answer goes on", async () => {
+	const c = await speaking();
+	c.conversation.speech("start", null);
+	assert.equal(c.speaker.paused, true);
+	c.conversation.mute(true);
+	assert.equal(c.log.deaf, true);
+	assert.equal(c.speaker.paused, false);
+	assert.equal(c.log.snapshot.state, "speaking");
+	await c.run({ state: "final", runId: "run-1" });
+	await c.finishPlaying();
+	assert.equal(c.log.snapshot.state, "listening");
+	assert.equal(c.log.snapshot.muted, true);
+	c.conversation.mute(false);
+	assert.equal(c.log.deaf, false);
+});
+
+test("a typed message still waiting when the conversation ends is handed over", async () => {
+	const left = [];
+	const c = setup({ transcribe: () => Promise.reject(new Error("down")), left: (text) => left.push(text) });
+	c.conversation.speech("start", null);
+	c.conversation.speech("end", new ArrayBuffer(0));
+	c.conversation.typed("Et à Lyon ?");
+	await settled();
+	assert.deepEqual(c.log.failed, ["speech"]);
+	assert.deepEqual(left, ["Et à Lyon ?"]);
+	assert.deepEqual(c.log.sent, []);
+});
+
+test("the voice of Vesta is not sent when the microphone is turned off meanwhile", async () => {
+	let transcript;
+	let first = true;
+	const c = setup({
+		transcribe: () => {
+			if (!first) return new Promise((resolve) => (transcript = resolve));
+			first = false;
+			return Promise.resolve({ text: "Quel temps fait-il ?", language: "fr" });
+		},
+	});
+	await c.say("");
+	await c.run({ state: "delta", runId: "run-1", text: "Il fait beau aujourd'hui à Paris. " });
+	c.conversation.speech("start", null);
+	c.conversation.speech("end", new ArrayBuffer(0));
+	c.conversation.mute(true);
+	transcript({ text: "Il fait beau aujourd'hui à Paris", language: "fr" });
+	await settled();
+	assert.deepEqual(c.log.sent, ["Quel temps fait-il ?"]);
+	assert.deepEqual(c.log.aborted, []);
+});
+
+test("a sound that began before a typed message does not take its place", async () => {
+	const c = await speaking();
+	c.conversation.speech("start", null);
+	c.conversation.typed("Et à Lyon ?");
+	c.conversation.speech("end", new ArrayBuffer(0));
+	await settled();
+	assert.equal(c.log.sent.at(-1), "Et à Lyon ?");
+	assert.equal(c.log.sent.length, 2);
+	await c.say("Et à Nantes ?");
+	assert.equal(c.log.sent.at(-1), "Et à Nantes ?");
+});
+
+test("after a cut, a turn whose run is over ends, and one still running goes on", async () => {
+	const c = setup();
+	await c.say("Question");
+	assert.equal(c.log.snapshot.state, "thinking");
+	await c.conversation.resumed(async () => true);
+	assert.equal(c.log.snapshot.state, "thinking");
+	await c.conversation.resumed(async () => false);
+	assert.equal(c.log.snapshot.state, "listening");
+});
+
+test("after a cut, a message only just sent is left alone", async () => {
+	const c = setup({ send: () => new Promise(() => undefined) });
+	await c.say("Question");
+	await c.conversation.resumed(async () => false);
+	assert.equal(c.log.snapshot.state, "thinking");
 });

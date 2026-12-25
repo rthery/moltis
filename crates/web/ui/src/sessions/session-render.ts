@@ -2,6 +2,7 @@
 
 import {
 	appendChannelFooter,
+	appendImageAttachments,
 	appendReasoningDisclosure,
 	appendSanitizedHtml,
 	chatAddMsg,
@@ -24,6 +25,7 @@ import {
 	renderFamilyMemoryLine,
 	renderFamilyToolLine,
 } from "../family";
+import { showUnsent } from "../family-outbox";
 import * as gon from "../gon";
 import {
 	formatAssistantTokenUsage,
@@ -199,18 +201,7 @@ function renderHistoryUserMessage(msg: UserMsg): HTMLElement | null {
 				appendSanitizedHtml(textWrap, renderMarkdown(text));
 				el.appendChild(textWrap);
 			}
-			if (images.length > 0) {
-				const thumbRow = document.createElement("div");
-				thumbRow.className = "msg-image-row";
-				for (const img of images) {
-					const thumb = document.createElement("img");
-					thumb.className = "msg-image-thumb";
-					thumb.src = img.dataUrl;
-					thumb.alt = img.name;
-					thumbRow.appendChild(thumb);
-				}
-				el.appendChild(thumbRow);
-			}
+			appendImageAttachments(el, images);
 		}
 	} else if (images.length > 0) {
 		el = chatAddMsgWithImages("user", text ? renderMarkdown(text) : "", images);
@@ -699,6 +690,11 @@ export function renderHistory(
 	});
 	S.setChatBatchLoading(false);
 	if (S.chatMsgBox) highlightCodeBlocks(S.chatMsgBox);
+	// An answer that began while the history was on its way goes on after it.
+	const last = history[history.length - 1];
+	const isKept = last?.role === "assistant" && last.run_id === sessionStore.getByKey(key)?.activeRunId.value;
+	if (S.streamEl && !isKept) S.chatMsgBox?.appendChild(S.streamEl);
+	else S.setStreamEl(null);
 	const historyTailIndex = computeHistoryTailIndex(history);
 	syncHistoryState(key, history, historyTailIndex, totalCountHint);
 
@@ -720,5 +716,6 @@ export function renderHistory(
 		const element = chatAddMsg("error", error);
 		element?.setAttribute("data-chat-send-error", "true");
 	}
+	if (gon.familyMode()) showUnsent(key, history);
 	postHistoryLoadActions(key, searchContext, msgEls, thinkingText, skipAutoScroll === true);
 }

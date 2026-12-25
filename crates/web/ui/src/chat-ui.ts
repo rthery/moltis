@@ -498,13 +498,37 @@ function appendHtmlContent(el: HTMLElement, htmlContent: string): void {
 	el.appendChild(textDiv);
 }
 
-function appendImageAttachments(el: HTMLElement, images: ImageAttachment[]): void {
+const shownPhotos = new Map<string, HTMLImageElement>();
+
+/** Draws the chat again with `draw`, which takes the photos on screen instead of loading them again. */
+export function keepingPhotos(draw: () => void): void {
+	for (const photo of S.chatMsgBox?.querySelectorAll<HTMLImageElement>(".msg-image-thumb") || []) {
+		if (photo.loading === "lazy" && photo.naturalWidth) shownPhotos.set(photo.getAttribute("src") || "", photo);
+	}
+	try {
+		draw();
+	} finally {
+		shownPhotos.clear();
+	}
+}
+
+export function appendImageAttachments(el: HTMLElement, images: ImageAttachment[]): void {
 	if (images.length === 0) return;
 	const thumbRow = document.createElement("div");
 	thumbRow.className = "msg-image-row";
 	for (const img of images) {
+		const shown = shownPhotos.get(img.dataUrl);
+		if (shown) {
+			thumbRow.appendChild(shown);
+			continue;
+		}
 		const thumb = document.createElement("img");
 		thumb.className = "msg-image-thumb";
+		if (!img.dataUrl.startsWith("data:")) {
+			// Its place is kept, so that the chat does not move when it comes.
+			thumb.loading = "lazy";
+			thumb.style.height = "90px";
+		}
 		thumb.src = img.dataUrl;
 		thumb.alt = img.name;
 		thumbRow.appendChild(thumb);
@@ -960,6 +984,14 @@ export function chatAutoResize(): void {
 	S.chatInput.style.height = `${Math.min(S.chatInput.scrollHeight, 120)}px`;
 }
 
+let status: string | null = null;
+
+/** Shows a status in the empty message box, in place of its usual hint. */
+export function showStatusInComposer(text: string | null): void {
+	status = text;
+	updateCommandInputUI();
+}
+
 export function updateCommandInputUI(): void {
 	if (!S.chatInput) return;
 	const row = S.chatInput.closest(".chat-input-row");
@@ -982,12 +1014,15 @@ export function updateCommandInputUI(): void {
 			: defaultChatInputPlaceholder(activeSession ? activeSession.toMeta() : null);
 		S.chatInput.setAttribute("aria-label", "Chat input");
 	}
+	if (status !== null) (S.chatInput as HTMLTextAreaElement).placeholder = status;
 	updateTokenBar();
 }
 
 export function setComposerStopButton(active: boolean, sessionKey: string = S.activeSessionKey): void {
 	const btn = S.$<HTMLButtonElement>("sendBtn");
 	if (!btn) return;
+	// A voice conversation has its own stop button: this one sends what is typed.
+	if (btn.closest("[data-voice]")) active = false;
 	const icon = btn.querySelector(".icon");
 	btn.classList.toggle("is-stop", active);
 	btn.classList.remove("is-stopping");
@@ -995,7 +1030,7 @@ export function setComposerStopButton(active: boolean, sessionKey: string = S.ac
 	btn.dataset.stopSessionKey = active ? sessionKey : "";
 	btn.title = active ? "Stop generation" : "Send";
 	btn.setAttribute("aria-label", active ? "Stop generation" : "Send");
-	btn.disabled = active ? false : !S.connected;
+	btn.disabled = !(active || S.connected || familyMode());
 	if (icon) {
 		icon.classList.toggle("icon-arrow-up", !active);
 		icon.classList.toggle("icon-stop", active);

@@ -22,12 +22,13 @@ import { SessionHeader } from "../components/SessionHeader";
 import { mountFamilyChatHeader } from "../family-chats";
 import { mountFamilyLocation, unmountFamilyLocation } from "../family-location";
 import { mountFamilyProvider, unmountFamilyProvider } from "../family-provider";
+import { openDraft } from "../family-session";
 import { mountFamilyComposerHint } from "../family-shell";
 import { mountFamilyVoice, unmountFamilyVoice } from "../family-voice";
 import { warmOnOpen } from "../family-warm";
 import * as gon from "../gon";
 import { formatTokens, sendRpc } from "../helpers";
-import { initMediaDrop, teardownMediaDrop } from "../media-drop";
+import { initMediaDrop, parkAttachments, teardownMediaDrop } from "../media-drop";
 import { bindModelComboEvents, fetchModels, modelDisplayLabel, modelTitle } from "../models";
 import { bindNodeComboEvents, fetchNodes, unbindNodeEvents } from "../nodes-selector";
 import { bindProjectComboEvents } from "../project-combo";
@@ -38,6 +39,7 @@ import { routes } from "../routes";
 import { bindSandboxImageEvents, bindSandboxToggleEvents, updateSandboxImageUI, updateSandboxUI } from "../sandbox";
 import { switchSession } from "../sessions";
 import * as S from "../state";
+import { sessionStore } from "../stores/session-store";
 import { copyToClipboard } from "../ui";
 import { initVadButton, initVoiceInput, teardownVoiceInput } from "../voice-input";
 import {
@@ -855,7 +857,15 @@ function resolveInitialSessionKey(sessionKeyFromUrl: string | null): string {
 }
 
 function startInitialChatSession(sessionKey: string): void {
-	if (!S.connected) return;
+	if (!S.connected) {
+		// The box, its draft and what is sent already belong to this chat.
+		if (gon.familyMode()) {
+			if (sessionKey !== S.activeSessionKey) parkAttachments(S.activeSessionKey);
+			sessionStore.setActive(sessionKey);
+			S.setActiveSessionKey(sessionKey);
+		}
+		return;
+	}
 	(S.chatSendBtn as HTMLButtonElement).disabled = false;
 	switchSession(sessionKey);
 }
@@ -953,9 +963,11 @@ registerPrefix(
 			initVadButton(S.$("vadBtn") as HTMLButtonElement | null);
 		}
 		initializeChatMediaDrop();
+		if (gon.familyMode()) openDraft();
 		S.chatInput?.focus();
 	},
 	function teardownChat() {
+		if (gon.familyMode()) parkAttachments(S.activeSessionKey);
 		if (chatScrollHandler) {
 			S.chatMsgBox?.removeEventListener("scroll", chatScrollHandler);
 			chatScrollHandler = null;
