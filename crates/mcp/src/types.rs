@@ -136,6 +136,8 @@ pub const PRIVATE_META_KEY: &str = "penates/private";
 
 /// `_meta` key naming the argument whose files the server describes before the approval.
 pub const PREPARE_META_KEY: &str = "penates/prepare";
+/// `true` on a tool whose server may object to a call before its approval.
+pub const CHECK_META_KEY: &str = "penates/check";
 
 /// Behaviour hints of an MCP tool (Vesta fork). A tool without `readOnlyHint: true`
 /// asks the user before each call; one with `openWorldHint: true` asks every time.
@@ -174,6 +176,12 @@ impl McpToolDef {
     /// The argument named by `_meta["penates/prepare"]`.
     pub fn prepared_argument(&self) -> Option<&str> {
         self.meta.as_ref()?.get(PREPARE_META_KEY)?.as_str()
+    }
+
+    /// True when `_meta["penates/check"]` is `true`.
+    pub fn is_checked(&self) -> bool {
+        let mark = self.meta.as_ref().and_then(|meta| meta.get(CHECK_META_KEY));
+        mark == Some(&serde_json::Value::Bool(true))
     }
 
     /// True when `_meta["penates/private"]` is set to anything but `false`.
