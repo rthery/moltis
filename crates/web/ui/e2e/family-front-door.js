@@ -12,15 +12,36 @@ const identity = {
 };
 let gatewayPort = 0;
 
+// The member's language is kept in a test cookie; without it no header is sent, like an older front door.
+function headersFor(req) {
+	const headers = { ...req.headers, ...identity };
+	delete headers["x-vesta-lang"];
+	const lang = /(?:^|; )e2e_vesta_lang=([^;]*)/.exec(req.headers.cookie || "")?.[1];
+	if (lang) headers["x-vesta-lang"] = lang;
+	return headers;
+}
+
+function setLang(req, res) {
+	let body = "";
+	req.on("data", (chunk) => {
+		body += chunk;
+	});
+	req.on("end", () => {
+		const { lang } = JSON.parse(body);
+		res.writeHead(204, { "Set-Cookie": `e2e_vesta_lang=${lang}; Path=/; SameSite=Lax` }).end();
+	});
+}
+
 // Host is forwarded untouched so the gateway's same-origin check still applies.
 function forwardRequest(req, res) {
+	if (req.method === "POST" && req.url === "/auth/lang") return setLang(req, res);
 	const upstream = http.request(
 		{
 			host: "127.0.0.1",
 			port: gatewayPort,
 			method: req.method,
 			path: req.url,
-			headers: { ...req.headers, ...identity },
+			headers: headersFor(req),
 		},
 		(reply) => {
 			res.writeHead(reply.statusCode, reply.rawHeaders);
@@ -38,7 +59,7 @@ function forwardRequest(req, res) {
 function forwardUpgrade(req, socket, head) {
 	const upstream = net.connect(gatewayPort, "127.0.0.1", () => {
 		const lines = [`${req.method} ${req.url} HTTP/1.1`];
-		for (const [name, value] of Object.entries({ ...req.headers, ...identity })) {
+		for (const [name, value] of Object.entries(headersFor(req))) {
 			lines.push(`${name}: ${value}`);
 		}
 		upstream.write(`${lines.join("\r\n")}\r\n\r\n`);

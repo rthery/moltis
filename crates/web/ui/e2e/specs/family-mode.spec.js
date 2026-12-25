@@ -1170,3 +1170,77 @@ test.describe("Family mode location", () => {
 		expect(calls).toEqual([]);
 	});
 });
+
+test.describe("Family mode interface language", () => {
+	test.use({ locale: "en-US" });
+
+	const sendLang = (context, baseURL, lang) =>
+		context.addCookies([{ name: "e2e_vesta_lang", value: lang, url: baseURL }]);
+	const row = (page) => page.locator("[data-profile-ui-language]");
+	const langPost = (page) => page.waitForRequest((r) => r.url().endsWith("/auth/lang") && r.method() === "POST");
+
+	test("fr from the front door beats the browser and the stored locale, from the first render", async ({
+		page,
+		context,
+		baseURL,
+	}) => {
+		await sendLang(context, baseURL, "fr");
+		await page.addInitScript(() => {
+			localStorage.setItem("moltis-locale", "en");
+			window.__sawEnglish = false;
+			new MutationObserver(() => {
+				const placeholder = document.getElementById("chatInput")?.getAttribute("placeholder");
+				const text = `${placeholder} ${document.getElementById("pageContent")?.textContent}`;
+				if (/Ask e2e-bot|Good (morning|afternoon|evening)/.test(text)) window.__sawEnglish = true;
+			}).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+		});
+		await page.goto("/chats/main");
+		await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+		await expect(page.locator(".family-welcome-title")).toHaveText(/^(Bonjour|Bonsoir)/);
+		expect(await page.evaluate(() => window.__sawEnglish)).toBe(false);
+	});
+
+	test("without the header the stored locale applies and no interface language is offered", async ({ page }) => {
+		await page.addInitScript(() => localStorage.setItem("moltis-locale", "fr"));
+		await page.goto("/settings/profile");
+		await expect(page.locator(".family-settings-title")).toHaveText("Profil");
+		await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+		await expect(row(page)).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Utiliser cette langue partout" })).toHaveCount(0);
+	});
+
+	test("choosing a language posts it to the front door and reloads", async ({ page, context, baseURL }) => {
+		await sendLang(context, baseURL, "en");
+		await page.goto("/settings/profile");
+		await expect(row(page).getByRole("button")).toHaveText(["English", "Français"]);
+		const post = langPost(page);
+		await row(page).getByRole("button", { name: "Français", exact: true }).click();
+		expect((await post).postDataJSON()).toEqual({ lang: "fr" });
+		await expect(page.locator(".family-settings-title")).toHaveText("Profil");
+
+		const everywhere = langPost(page);
+		const reloaded = page.waitForEvent("load");
+		await page.getByRole("button", { name: "Utiliser cette langue partout" }).click();
+		expect((await everywhere).postDataJSON()).toEqual({ lang: "fr", everywhere: true });
+		await reloaded;
+		await expect(page.locator(".family-settings-title")).toHaveText("Profil");
+		expect(await page.evaluate(() => localStorage.getItem("moltis-locale"))).toBeNull();
+	});
+
+	test("a refused language change shows an error", async ({ page, context, baseURL }) => {
+		await sendLang(context, baseURL, "en");
+		await page.route("**/auth/lang", (route) => route.fulfill({ status: 503 }));
+		await page.goto("/settings/profile");
+		await row(page).getByRole("button", { name: "Français", exact: true }).click();
+		await expect(page.getByText("The language did not change. Try again.", { exact: true })).toBeVisible();
+		await expect(page.locator(".family-settings-title")).toHaveText("Profile");
+	});
+
+	test("the theme button keeps the other preferences", async ({ page, context, baseURL }) => {
+		await context.addCookies([{ name: "penates_prefs", value: "lang=fr&icons=latin&extra=1", url: baseURL }]);
+		await page.goto("/settings/profile");
+		await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }).click();
+		const cookie = (await context.cookies()).find((c) => c.name === "penates_prefs");
+		expect(cookie?.value).toBe("theme=dark&lang=fr&icons=latin&extra=1");
+	});
+});

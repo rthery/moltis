@@ -153,6 +153,7 @@ export interface ChatPayload {
 	arguments?: Record<string, unknown>;
 	executionMode?: string;
 	success?: boolean;
+	rejected?: boolean;
 	result?: ToolResult;
 	error?: ChatError;
 	message?: string;

@@ -260,6 +260,8 @@ export interface GonData {
 	/** Vesta family UI, set behind the front door. */
 	family_mode: boolean;
 	family?: FamilyGon;
+	/** The member's interface language, from the front door. */
+	lang?: "en" | "fr";
 	vault_status?: VaultStatus;
 }
 
