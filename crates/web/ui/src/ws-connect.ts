@@ -69,6 +69,8 @@ interface WsRpcFrame {
 /** Options for connectWs. */
 export interface ConnectOptions {
 	onFrame?: (frame: EventWsFrame) => void;
+	/** Before anything is sent on the connection. True leaves it unused. */
+	refused?: (hello: HelloPayload) => boolean;
 	onConnected?: (hello: HelloPayload) => void | Promise<void>;
 	onHandshakeFailed?: (frame: WsRpcFrame) => void;
 	onDisconnected?: (wasConnected: boolean) => void;
@@ -107,6 +109,7 @@ export function connectWs(opts: ConnectOptions): void {
 			if (res.ok && res.payload) {
 				const hello = res.payload as HelloPayload;
 				if (hello.type === "hello-ok") {
+					if (opts.refused?.(hello)) return;
 					S.setConnected(true);
 					S.setReconnectDelay(1000);
 					if (opts.onConnected) opts.onConnected(hello);

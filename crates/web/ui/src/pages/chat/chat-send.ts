@@ -1,10 +1,10 @@
 // ── Chat send logic ──────────────────────────────────────────
 
-import { chatAddMsg, chatAddMsgWithAttachments, setComposerStopButton } from "../../chat-ui";
+import { chatAddMsg, chatAddMsgWithAttachments, type DocumentAttachment, setComposerStopButton } from "../../chat-ui";
 import { highlightCodeBlocks } from "../../code-highlight";
-import { dropDraft } from "../../family-drafts";
+import { dropDraft, type Unsent } from "../../family-drafts";
 import { refreshLocation } from "../../family-location";
-import { isCommand, sendOnce, setQueuedRenderer } from "../../family-outbox";
+import { bubble, giveBack, hold, isCommand, redraw, sendOnce, setQueuedRenderer } from "../../family-outbox";
 import { familyMode } from "../../gon";
 import { newId, renderMarkdown, sendRpc, warmAudioPlayback } from "../../helpers";
 import { t } from "../../i18n";
@@ -128,7 +128,11 @@ export function rememberChatHistory(text: string): void {
 	if (!text || sessionStore.activeSession.value?.private) return;
 	S.chatHistory.push(text);
 	if (S.chatHistory.length > 200) S.setChatHistory(S.chatHistory.slice(-200));
-	localStorage.setItem("moltis-chat-history", JSON.stringify(S.chatHistory));
+	try {
+		localStorage.setItem("moltis-chat-history", JSON.stringify(S.chatHistory));
+	} catch {
+		// Full: the arrow keys find it until the page is left.
+	}
 }
 
 export function resetComposerAfterSend(): void {
@@ -147,8 +151,11 @@ export function normalizeOutgoingText(text: string, hasAttachments: boolean): st
 	return `/sh ${text}`;
 }
 
-export function applySelectedModelToChatParams(chatParams: ChatSendParams, sessionKey: string): void {
-	const effectiveId = modelStore.effectiveModelId.value;
+export function applySelectedModelToChatParams(
+	chatParams: ChatSendParams,
+	sessionKey: string,
+	effectiveId: string | null = modelStore.effectiveModelId.value,
+): void {
 	if (!effectiveId) return;
 	chatParams.model = effectiveId;
 	setSessionModel(sessionKey, effectiveId);
@@ -178,6 +185,20 @@ export function handleChatSendRpcResponse(
 	}
 }
 
+function paramsWithFiles(
+	text: string,
+	seq: number,
+	images: readonly PendingImageAttachment[],
+	documents: UploadedDocumentFile[],
+): ChatSendParams {
+	const content: ChatContentPart[] = [];
+	if (text) content.push({ type: "text", text });
+	for (const img of images) content.push({ type: "image_url", image_url: { url: img.dataUrl } });
+	const params: ChatSendParams = content.length > 0 ? { content, _seq: seq } : { text, _seq: seq };
+	if (documents.length > 0) params._document_files = documents;
+	return params;
+}
+
 export async function buildChatMessage(
 	text: string,
 	seq: number,
@@ -192,11 +213,7 @@ export async function buildChatMessage(
 		const uploadedDocuments = await Promise.all(
 			documents.map((attachment) => uploadDocumentAttachment(attachment, sessionKey)),
 		);
-		const content: ChatContentPart[] = [];
-		if (text) content.push({ type: "text", text });
-		for (const img of images) if (img.dataUrl) content.push({ type: "image_url", image_url: { url: img.dataUrl } });
-		const params: ChatSendParams = content.length > 0 ? { content, _seq: seq } : { text, _seq: seq };
-		if (uploadedDocuments.length > 0) params._document_files = uploadedDocuments;
+		const params = paramsWithFiles(text, seq, images, uploadedDocuments);
 		const el =
 			forActiveSession(sessionKey, () =>
 				chatAddMsgWithAttachments("user", userText ? renderMarkdown(userText) : "", images, uploadedDocuments),
@@ -265,6 +282,97 @@ export function setMaybeRefreshFullContextFn(fn: () => void): void {
 	maybeRefreshFullContextFn = fn;
 }
 
+/** A message out of the box, on its way to its chat whatever the page shows since. */
+interface Outgoing {
+	entry: Unsent;
+	text: string;
+	seq: number;
+	model: string | null;
+	images: PendingImageAttachment[];
+	documents: PendingAttachment[];
+	/** What its bubble links to. */
+	links: DocumentAttachment[];
+}
+
+/** The last message of each chat still being sent: the next one goes after it. */
+const lastSends = new Map<string, Promise<void>>();
+
+function takeFromBox(sessionKey: string, typed: string, text: string): Outgoing {
+	const files = [...getPendingAttachments()];
+	const outgoing = {
+		text,
+		seq: S.chatSeq,
+		model: modelStore.effectiveModelId.value,
+		images: files.filter((file): file is PendingImageAttachment => Boolean(file.dataUrl)),
+		documents: files.filter((file) => !file.dataUrl),
+		links: [] as DocumentAttachment[],
+	};
+	outgoing.links = outgoing.documents.map((file) => ({
+		display_name: file.name,
+		stored_filename: "",
+		mime_type: file.mimeType,
+		size_bytes: file.sizeBytes,
+	}));
+	const draw = (): HTMLElement | null => {
+		const html = typed ? renderMarkdown(typed) : "";
+		const el = files.length
+			? chatAddMsgWithAttachments("user", html, outgoing.images, outgoing.links)
+			: chatAddMsg("user", html, true);
+		if (el) highlightCodeBlocks(el);
+		return el;
+	};
+	const kept = isCommand(text) ? text : typed;
+	const entry = hold({ id: newId(), key: sessionKey, text: kept, files: files.length }, draw, files);
+	rememberChatHistory(typed);
+	resetComposerAfterSend();
+	if (files.length) removePendingAttachments(files);
+	return Object.assign(outgoing, { entry });
+}
+
+async function finishSend(outgoing: Outgoing): Promise<void> {
+	const { entry, text, seq, model, images } = outgoing;
+	const { id, key } = entry;
+	let params: ChatSendParams = { text, _seq: seq };
+	if (entry.files) {
+		try {
+			const uploaded = await Promise.all(outgoing.documents.map((file) => uploadDocumentAttachment(file, key)));
+			params = paramsWithFiles(text, seq, images, uploaded);
+			outgoing.links = uploaded;
+			if (uploaded.length) redraw(id);
+		} catch {
+			giveBack(entry);
+			handleChatSendFailure(key, "File upload failed");
+			return;
+		}
+	}
+	params._session_key = key;
+	params._message_id = id;
+	applySelectedModelToChatParams(params, key, model);
+	bumpSessionCount(key, 1);
+	cacheOutgoingUserMessage(key, params);
+	seedSessionPreviewFromUserText(key, entry.text || text);
+	setSessionReplying(key, true);
+	forActiveSession(key, () => setComposerStopButton(true, key));
+	try {
+		const res = await sendOnce(entry, params);
+		if (res) handleChatSendRpcResponse(res, bubble(id), key);
+		else stopWaitingForReply(key);
+	} catch {
+		handleChatSendFailure(key, "Request failed");
+	}
+	forActiveSession(key, () => maybeRefreshFullContextFn?.());
+}
+
+function sendInOrder(outgoing: Outgoing): void {
+	const { key } = outgoing.entry;
+	const before = lastSends.get(key);
+	const send = before ? before.then(() => finishSend(outgoing)) : finishSend(outgoing);
+	lastSends.set(key, send);
+	void send.finally(() => {
+		if (lastSends.get(key) === send) lastSends.delete(key);
+	});
+}
+
 let sendInProgress = false;
 const confirmedChannelSendTargets = new Set<string>();
 
@@ -331,13 +439,15 @@ async function sendChatAsync(): Promise<void> {
 		if (!(await confirmActiveChannelSend(sessionKey))) return;
 		const outgoingText = normalizeOutgoingText(text, hasAttachments);
 		S.setChatSeq(S.chatSeq + 1);
-		const files = getPendingAttachments().length;
+		if (familyMode()) {
+			sendInOrder(takeFromBox(sessionKey, text, outgoingText));
+			return;
+		}
 		const msg = await buildChatMessage(outgoingText, S.chatSeq, text, sessionKey);
 		rememberChatHistory(text);
 		forActiveSession(sessionKey, resetComposerAfterSend);
 		const chatParams = msg.params;
 		chatParams._session_key = sessionKey;
-		if (familyMode()) chatParams._message_id = newId();
 		const userEl = msg.el;
 		if (userEl) highlightCodeBlocks(userEl);
 		applySelectedModelToChatParams(chatParams, sessionKey);
@@ -347,11 +457,8 @@ async function sendChatAsync(): Promise<void> {
 		setSessionReplying(sessionKey, true);
 		forActiveSession(sessionKey, () => setComposerStopButton(true, sessionKey));
 		try {
-			const res = familyMode()
-				? await sendOnce(chatParams, isCommand(outgoingText) ? outgoingText : text, files, userEl)
-				: await sendRpc<ChatSendPayload>("chat.send", chatParams);
-			if (res) handleChatSendRpcResponse(res, userEl, sessionKey);
-			else stopWaitingForReply(sessionKey);
+			const res = await sendRpc<ChatSendPayload>("chat.send", chatParams);
+			handleChatSendRpcResponse(res, userEl, sessionKey);
 		} catch {
 			handleChatSendFailure(sessionKey, "Request failed");
 		}
@@ -373,13 +480,14 @@ export async function sendSpokenTurn(
 ): Promise<string | undefined> {
 	void refreshLocation();
 	S.setChatSeq(S.chatSeq + 1);
-	const userEl = forActiveSession(sessionKey, () => chatAddMsg("user", renderMarkdown(text), true)) ?? null;
+	const id = newId();
+	const entry = hold({ id, key: sessionKey, text, files: 0 }, () => chatAddMsg("user", renderMarkdown(text), true));
 	const params: ChatSendParams = {
 		text,
 		_seq: S.chatSeq,
 		_session_key: sessionKey,
 		_input_medium: "conversation",
-		_message_id: newId(),
+		_message_id: id,
 		...(language && { _spoken_language: language }),
 	};
 	applySelectedModelToChatParams(params, sessionKey);
@@ -388,12 +496,12 @@ export async function sendSpokenTurn(
 	seedSessionPreviewFromUserText(sessionKey, text);
 	setSessionReplying(sessionKey, true);
 	forActiveSession(sessionKey, () => setComposerStopButton(true, sessionKey));
-	const res = await sendOnce(params, text, 0, userEl);
+	const res = await sendOnce(entry, params);
 	if (!res) {
 		stopWaitingForReply(sessionKey);
 		throw new Error("disconnected");
 	}
-	handleChatSendRpcResponse(res, userEl, sessionKey);
+	handleChatSendRpcResponse(res, bubble(id), sessionKey);
 	if (!res.ok) throw new Error(res.error?.message || "chat.send failed");
 	return res.payload?.runId;
 }

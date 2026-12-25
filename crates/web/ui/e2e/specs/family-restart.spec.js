@@ -3,6 +3,7 @@ const { expect, test } = require("../base-test");
 const { createSession, waitForChatRendered } = require("../helpers");
 
 const SLOW = "count slowly";
+const NOTE = { name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("x") };
 
 /** The second machine of the family gateway: answers at once, or stops after a few words when asked to be slow. */
 function startModel() {
@@ -47,6 +48,9 @@ function startModel() {
 
 const banner = (page) => page.locator("#familySessionBanner");
 const users = (page, text) => page.locator("#messages .msg.user", { hasText: text });
+/** Drafts and unsent messages, without what the arrow keys find again. */
+const kept = (page) =>
+	page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => key.startsWith("vesta_"))));
 const stored = (page) => page.evaluate(() => JSON.stringify({ ...localStorage }));
 
 function restart(page, { signal = "SIGTERM", down = 0 } = {}) {
@@ -213,6 +217,86 @@ test.describe("Family mode: the server restarts", () => {
 		await expect.poll(() => model.times("then the tab closed"), { timeout: 30_000 }).toBe(1);
 	});
 
+	test("a message sent again while the chat opens is on screen", async ({ page }) => {
+		await newChat(page);
+		const key = await page.evaluate(() => window.__moltis_state.activeSessionKey);
+		const user = await page.evaluate(() => window.__MOLTIS__.family.user);
+		const id = "0d9f6f0e-0000-4000-8000-00000000000a";
+		await leave(page, { user, id, key, text: "written before", files: 0, at: Date.now() });
+		await connections(page, (ws) => {
+			const server = ws.connectToServer();
+			ws.onMessage((data) => {
+				if (JSON.parse(data).method !== "chat.send") return server.send(data);
+				// The page opens the chat first.
+				setTimeout(() => server.send(data), 1_500);
+			});
+		});
+		await page.reload();
+		await page.evaluate((chat) => window.__moltis_modules.sessions.switchSession(chat), key);
+		await expect(page.locator("#messages .msg.assistant", { hasText: "written before" })).toBeVisible({
+			timeout: 30_000,
+		});
+		await page.waitForTimeout(1_000);
+		await expect(users(page, "written before")).toHaveCount(1);
+		await page.evaluate(() => window.__moltis_modules.sessions.switchSession("main"));
+		await expect(users(page, "written before")).toHaveCount(0);
+		await page.evaluate((chat) => window.__moltis_modules.sessions.switchSession(chat), key);
+		await expect(users(page, "written before")).toHaveCount(1);
+		expect(model.times("written before")).toBe(1);
+	});
+
+	test("an answer that begins while the chat opens is shown whole", async ({ page }) => {
+		await newChat(page);
+		await say(page, "first question");
+		const key = await page.evaluate(() => window.__moltis_state.activeSessionKey);
+		const open = (chat) => page.evaluate((to) => window.__moltis_modules.sessions.switchSession(to), chat);
+		await open("main");
+		await expect(users(page, "first question")).toHaveCount(0);
+		const event = (state, more) =>
+			page.evaluate(
+				(payload) => {
+					const data = JSON.stringify({ type: "event", event: "chat", payload });
+					window.__moltis_state.ws.dispatchEvent(new MessageEvent("message", { data }));
+				},
+				{ state, sessionKey: key, runId: "r", ...more },
+			);
+		// From another device, so that the page has something to draw again.
+		await event("user_message", { text: "second question" });
+		let release = null;
+		const held = new Promise((done) => {
+			release = done;
+		});
+		await page.route(/\/history\?/, async (route) => {
+			const response = await route.fetch();
+			const body = await response.json();
+			body.history.push({ role: "user", content: "second question", historyIndex: body.history.length });
+			await held;
+			await route.fulfill({ response, json: body });
+		});
+		const asked = page.waitForRequest(/\/history\?/);
+		await open(key);
+		await asked;
+		const answer = page.locator("#messages .msg.assistant", { hasText: "It begins" });
+		await event("delta", { text: "It begins" });
+		await expect(answer).toHaveCount(1);
+		const got = page.waitForResponse(/\/history\?/);
+		release();
+		await got;
+		await page.waitForTimeout(300);
+		await expect(answer).toHaveCount(1);
+		await event("delta", { text: " and it goes on" });
+		await expect(answer).toHaveText(/It begins and it goes on/);
+		await event("final", { text: "It begins and it ends.", messageIndex: 3 });
+		await expect(answer).toHaveCount(1);
+		await expect(answer).toContainText("It begins and it ends.");
+
+		// The history can be ahead of the events: this answer is on screen already.
+		await event("delta", { text: "It begins and it ends." });
+		await expect(answer).toHaveCount(2);
+		await event("final", { text: "It begins and it ends.", messageIndex: 3 });
+		await expect(answer).toHaveCount(1);
+	});
+
 	test("a message the server got before the cut does not run twice", async ({ page }) => {
 		let server = null;
 		let hold = null;
@@ -279,6 +363,30 @@ test.describe("Family mode: the server restarts", () => {
 		await expect(users(page, "second in line")).toHaveCount(1);
 		await expect(page.locator("#queuedMessages .msg")).toHaveCount(0);
 		expect(model.times(SLOW)).toBe(1);
+	});
+
+	test("a message with a file waiting behind an answer runs once after a reload", async ({ page }) => {
+		await newChat(page);
+		await page.locator("#chatInput").fill(SLOW);
+		await page.locator("#sendBtn").click();
+		await expect(page.locator("#messages .msg.assistant", { hasText: SLOW })).toBeVisible({ timeout: 30_000 });
+		await page.locator("#attachInput").setInputFiles(NOTE);
+		await page.locator("#chatInput").fill("read my note");
+		await page.locator("#chatInput").press("Enter");
+		await expect(page.locator("#queuedMessages .msg.user")).toContainText("read my note");
+
+		await page.reload();
+		await waitForChatRendered(page);
+		await connected(page);
+		await expect(page.locator("#queuedMessages .msg.user")).toContainText("read my note");
+		await expect(page.locator("#chatInput")).toHaveValue("");
+		await page.evaluate(() =>
+			window.__moltis_modules.helpers.sendRpc("chat.abort", { sessionKey: window.__moltis_state.activeSessionKey }),
+		);
+		await expect.poll(() => model.times("read my note"), { timeout: 30_000 }).toBe(1);
+		await expect(users(page, "read my note")).toHaveCount(1);
+		await expect(page.locator("#queuedMessages .msg")).toHaveCount(0);
+		expect(await kept(page)).not.toContain("read my note");
 	});
 
 	test("the chat does not scroll", async ({ page }) => {
@@ -421,6 +529,42 @@ test.describe("Family mode: messages on a bad connection", () => {
 		expect(asked).toEqual(["connect"]);
 	});
 
+	test("someone who signs in from another tab gets nothing of this page", async ({ page }) => {
+		const asked = [];
+		let socket = null;
+		await connections(page, (ws, number) => {
+			socket = ws;
+			const server = ws.connectToServer();
+			ws.onMessage((data) => {
+				if (number === 1) asked.push(JSON.parse(data).method);
+				server.send(data);
+			});
+			server.onMessage((data) => {
+				const frame = JSON.parse(data);
+				if (number === 1 && frame.payload?.type === "hello-ok") frame.payload.extensions.vestaUser = "someone-else";
+				ws.send(JSON.stringify(frame));
+			});
+		});
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await page.route("**/api/gon?*", async (route) => {
+			const data = await (await route.fetch()).json();
+			data.family.user = "someone-else";
+			await route.fulfill({ json: data });
+		});
+		// What turning a service off does.
+		await page.evaluate(() => window.__moltis_modules.gon.refresh());
+		expect(await page.evaluate(() => window.__MOLTIS__.family.user)).toBe("someone-else");
+		await page.evaluate(() => {
+			window.samePage = true;
+		});
+		await socket.close();
+		await expect
+			.poll(() => page.evaluate(() => window.samePage).catch(() => true), { timeout: 30_000 })
+			.toBeUndefined();
+		expect(asked).toEqual(["connect"]);
+	});
+
 	test("a full storage does not lose what is sent during a cut", async ({ page }) => {
 		let open = true;
 		const sent = [];
@@ -493,13 +637,13 @@ test.describe("Family mode: messages on a bad connection", () => {
 		const user = await page.evaluate(() => window.__MOLTIS__.family.user);
 		await leave(page, { user, id: "old-1", key: "main", text, files: 0, at: Date.now() - 2 * 60 * 60_000 });
 		let asked = 0;
-		await page.route(/\/api\/sessions\/[^/]+\/history\?.*limit=120/, async (route) => {
-			asked++;
-			await new Promise((done) => setTimeout(done, 4_000));
-			await route.continue().catch(() => undefined);
-		});
 		await connections(page, (ws, number) => {
-			ws.connectToServer();
+			const server = ws.connectToServer();
+			ws.onMessage((data) => {
+				if (JSON.parse(data).method !== "chat.peek") return server.send(data);
+				asked++;
+				setTimeout(() => server.send(data), 4_000);
+			});
 			if (number === 0) setTimeout(() => ws.close(), 1_500);
 		});
 		await page.reload();
@@ -512,7 +656,140 @@ test.describe("Family mode: messages on a bad connection", () => {
 	});
 });
 
+test.describe("Family mode: a file on its way", () => {
+	let model = null;
+	let arrive = null;
+
+	test.beforeEach(async ({ page }) => {
+		test.setTimeout(150_000);
+		model = await startModel();
+		await newChat(page);
+		const arrived = new Promise((done) => {
+			arrive = done;
+		});
+		await page.route("**/api/sessions/*/upload", async (route) => {
+			const fails = await arrived;
+			await (fails ? route.fulfill({ status: 500 }) : route.continue()).catch(() => undefined);
+		});
+		await page.locator("#attachInput").setInputFiles(NOTE);
+		await page.locator("#chatInput").fill("read my note");
+		const asked = page.waitForRequest("**/api/sessions/*/upload");
+		await page.locator("#chatInput").press("Enter");
+		await asked;
+	});
+
+	test.afterEach(async () => {
+		arrive();
+		await model?.stop();
+		model = null;
+	});
+
+	/** Sent once, and nothing of it left in the box. */
+	async function sentOnce(page) {
+		await expect.poll(() => model.times("read my note"), { timeout: 30_000 }).toBe(1);
+		await expect(users(page, "read my note")).toHaveCount(1);
+		await expect(users(page, "read my note")).toContainText("note.txt");
+		await expect(page.locator(".media-preview-item, .family-lost-files")).toHaveCount(0);
+		await expect.poll(() => kept(page)).not.toContain("read my note");
+	}
+
+	test("leaving the chat page does not stop the message", async ({ page }) => {
+		await page.locator(".family-sidebar-foot").getByRole("button", { name: "Settings" }).click();
+		await expect(page.locator("#chatInput")).toHaveCount(0);
+		arrive();
+		await expect.poll(() => model.times("read my note"), { timeout: 30_000 }).toBe(1);
+		await page.goBack();
+		await waitForChatRendered(page);
+		await expect(page.locator("#chatInput")).toHaveValue("");
+		await sentOnce(page);
+	});
+
+	test("opening another chat leaves no draft of it", async ({ page }) => {
+		const chat = await page.evaluate(() => window.__moltis_state.activeSessionKey);
+		await page.evaluate(() => window.__moltis_modules.sessions.switchSession("main"));
+		await expect(page.locator("#chatInput")).toHaveValue("");
+		arrive();
+		await expect.poll(() => model.times("read my note"), { timeout: 30_000 }).toBe(1);
+		await expect(users(page, "read my note")).toHaveCount(0);
+		await page.evaluate((key) => window.__moltis_modules.sessions.switchSession(key), chat);
+		await expect(page.locator("#chatInput")).toHaveValue("");
+		await sentOnce(page);
+	});
+
+	test("what is typed meanwhile stays", async ({ page }) => {
+		const input = page.locator("#chatInput");
+		await expect(input).toHaveValue("");
+		await expect(users(page, "read my note")).toHaveCount(1);
+		await input.fill("and one more thing");
+		arrive();
+		await sentOnce(page);
+		await expect(input).toHaveValue("and one more thing");
+		await page.reload();
+		await waitForChatRendered(page);
+		await expect(input).toHaveValue("and one more thing");
+	});
+
+	test("a failed upload gives the message and its file back", async ({ page }) => {
+		const input = page.locator("#chatInput");
+		await input.fill("and one more thing");
+		arrive("fails");
+		await expect(page.locator("[data-chat-send-error]")).toBeVisible();
+		await expect(input).toHaveValue("read my note\nand one more thing");
+		await expect(page.locator(".media-preview-item")).toHaveCount(1);
+		await expect(users(page, "read my note")).toHaveCount(0);
+		expect(model.times("read my note")).toBe(0);
+	});
+
+	test("a failed upload gives them back to a chat left meanwhile", async ({ page }) => {
+		const chat = await page.evaluate(() => window.__moltis_state.activeSessionKey);
+		await page.evaluate(() => window.__moltis_modules.sessions.switchSession("main"));
+		await expect(page.locator("#chatInput")).toHaveValue("");
+		arrive("fails");
+		await expect.poll(() => stored(page)).toContain("read my note");
+		await expect(page.locator(".media-preview-item")).toHaveCount(0);
+		await page.evaluate((key) => window.__moltis_modules.sessions.switchSession(key), chat);
+		await expect(page.locator("#chatInput")).toHaveValue("read my note");
+		await expect(page.locator(".media-preview-item")).toHaveCount(1);
+	});
+
+	test("a reload before the end gives the text back and asks for the file", async ({ page }) => {
+		await page.reload();
+		await waitForChatRendered(page);
+		await expect(page.locator("#chatInput")).toHaveValue("read my note");
+		await expect(page.locator(".family-lost-files")).toContainText("Add it again");
+		expect(model.times("read my note")).toBe(0);
+	});
+});
+
 test.describe("Family mode: drafts", () => {
+	test("a storage without any room left does not stop a message", async ({ page }) => {
+		const sent = [];
+		await page.routeWebSocket(/\/ws\/chat/, (ws) => {
+			const server = ws.connectToServer();
+			ws.onMessage((data) => {
+				const { id, method, params } = JSON.parse(data);
+				if (method !== "chat.send") return server.send(data);
+				sent.push(params.text);
+				ws.send(JSON.stringify({ type: "res", id, ok: true, payload: { runId: "r" } }));
+			});
+		});
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await page.evaluate(() => {
+			for (let size = 1 << 20; size; size >>= 1) {
+				try {
+					for (let n = 0; ; n++) localStorage.setItem(`fill-${size}-${n}`, "x".repeat(size));
+				} catch {
+					// No room for this size.
+				}
+			}
+		});
+		await page.locator("#chatInput").fill("there is no room left for this");
+		await page.locator("#sendBtn").click();
+		await expect.poll(() => sent).toEqual(["there is no room left for this"]);
+		await expect(page.locator("#messages .msg.error")).toHaveCount(0);
+	});
+
 	test("each chat keeps its own, and New chat goes back to the unsent one", async ({ page, context }) => {
 		await page.goto("/chats/main");
 		await waitForChatRendered(page);

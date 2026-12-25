@@ -7,8 +7,8 @@ import { chatAddMsg } from "./chat-ui";
 import { addUnsent, dropUnsent, isOrdinary, listUnsent, readDraft, type Unsent, writeDraft } from "./family-drafts";
 import { renderMarkdown, sendRpc } from "./helpers";
 import { t } from "./i18n";
-import { noteLostFiles } from "./media-drop";
-import { clearSessionHistoryCache, fetchSessionHistoryViaHttp } from "./sessions/session-history";
+import { noteLostFiles, type PendingAttachment, returnAttachments } from "./media-drop";
+import { clearSessionHistoryCache } from "./sessions/session-history";
 import * as S from "./state";
 import type { HistoryMessage } from "./types";
 import type { RpcResponse } from "./types/rpc";
@@ -33,12 +33,21 @@ const ATTEMPTS = 3;
 /** How long the page waits for unsent messages before it shows the chat. */
 const SHOW_CHAT_MS = 5_000;
 
+interface OnPage {
+	/** Shows the message, files included, in the open chat. */
+	draw: () => HTMLElement | null;
+	files: readonly PendingAttachment[];
+	/** Set once the files are on the server. */
+	params?: OutgoingParams;
+}
+
 /** What was sent, files included: gone with the page. */
-const params = new Map<string, OutgoingParams>();
+const onPage = new Map<string, OnPage>();
 /** Messages that may not or could not be written to the device. */
 const inMemory = new Map<string, Unsent>();
 /** Those of chats that are private, or could be. */
 const held = new Set<string>();
+/** Sent by this page, which has them in its history. */
 const sentHere = new Set<string>();
 const underWay = new Set<string>();
 const queued = new Set<string>();
@@ -56,13 +65,12 @@ export function isCommand(text: string): boolean {
 	return /^\/sh(\s|$)/i.test(text);
 }
 
-function bubble(id: string): HTMLElement | null {
+export function bubble(id: string): HTMLElement | null {
 	return document.querySelector(`[data-unsent="${id}"]`);
 }
 
-function markWaiting(el: HTMLElement, id: string): void {
-	if (el.dataset.unsent) return;
-	el.dataset.unsent = id;
+function markWaiting(el: HTMLElement): void {
+	if (el.querySelector(".family-waiting-note")) return;
 	const note = document.createElement("div");
 	note.className = "family-waiting-note";
 	note.textContent = t("chat:family.session.waiting");
@@ -73,7 +81,7 @@ function settle(id: string): void {
 	dropUnsent(id);
 	inMemory.delete(id);
 	held.delete(id);
-	params.delete(id);
+	onPage.delete(id);
 	queued.delete(id);
 	const el = bubble(id);
 	el?.querySelector(".family-waiting-note")?.remove();
@@ -83,7 +91,6 @@ function settle(id: string): void {
 /** Null when the connection was cut before an answer. */
 async function attempt(id: string, message: OutgoingParams): Promise<RpcResponse<SentPayload> | null> {
 	underWay.add(id);
-	sentHere.add(id);
 	try {
 		for (let left = ATTEMPTS; ; left--) {
 			if (!S.connected) return null;
@@ -96,7 +103,7 @@ async function attempt(id: string, message: OutgoingParams): Promise<RpcResponse
 				return null;
 			}
 			if (res.ok && res.payload?.queued) queued.add(id);
-			else settle(id);
+			else if (res.ok) settle(id);
 			return res;
 		}
 	} finally {
@@ -105,62 +112,86 @@ async function attempt(id: string, message: OutgoingParams): Promise<RpcResponse
 }
 
 /** Puts a message back in the box of its chat, before what is typed there. */
-function giveBack(message: Unsent): void {
-	settle(message.id);
-	const { key, files } = message;
+export function giveBack(message: Unsent): void {
+	const { id, key, files } = message;
+	const attached = onPage.get(id)?.files || [];
+	bubble(id)?.remove();
+	settle(id);
+	underWay.delete(id);
 	clearSessionHistoryCache(key);
 	const input = key === S.activeSessionKey ? (S.chatInput as HTMLTextAreaElement | null) : null;
 	const typed = input ? input.value : readDraft(key)?.text;
 	const text = [message.text, typed].filter(Boolean).join("\n");
+	const inChat = returnAttachments(key, attached, input !== null);
 	if (input) {
-		if (files) noteLostFiles(files);
+		if (files > attached.length) noteLostFiles(files - attached.length);
 		input.value = text;
 		input.dispatchEvent(new Event("input", { bubbles: true }));
-	} else writeDraft(key, text, files);
+	} else writeDraft(key, text, Math.max(files, inChat));
+}
+
+/** Keeps a message from the moment it leaves the box, and shows it. `sendOnce` or `giveBack` comes next. */
+export function hold(message: Omit<Unsent, "at">, draw: OnPage["draw"], files: OnPage["files"] = []): Unsent {
+	const entry: Unsent = { ...message, at: Date.now() };
+	const { id, key } = entry;
+	if (!isOrdinary(key)) held.add(id);
+	if (!addUnsent(entry)) inMemory.set(id, entry);
+	underWay.add(id);
+	sentHere.add(id);
+	const drawMarked = (): HTMLElement | null => {
+		const el = draw();
+		if (el) el.dataset.unsent = id;
+		return el;
+	};
+	onPage.set(id, { draw: drawMarked, files });
+	if (key === S.activeSessionKey) drawMarked();
+	return entry;
+}
+
+/** Shows a message again in place, its files being on the server. */
+export function redraw(id: string): void {
+	const before = bubble(id);
+	const after = before && onPage.get(id)?.draw();
+	if (before && after) before.replaceWith(after);
 }
 
 /** Null when the message waits for the connection. A refused one goes back to the box. */
-export async function sendOnce(
-	message: OutgoingParams,
-	text: string,
-	files: number,
-	el: HTMLElement | null,
-): Promise<RpcResponse<SentPayload> | null> {
-	const id = message._message_id as string;
-	const key = message._session_key as string;
-	const entry: Unsent = { id, key, text, files, at: Date.now() };
-	if (!isOrdinary(key)) held.add(id);
-	if (!addUnsent(entry)) inMemory.set(id, entry);
-	params.set(id, message);
+export async function sendOnce(entry: Unsent, message: OutgoingParams): Promise<RpcResponse<SentPayload> | null> {
+	const { id } = entry;
+	const shown = onPage.get(id);
+	if (shown) shown.params = message;
 	const res = await attempt(id, message);
+	const el = bubble(id);
 	if (!res) {
-		if (el?.isConnected) markWaiting(el, id);
-	} else if (!res.ok) {
-		el?.remove();
-		giveBack(entry);
-	}
+		if (el) markWaiting(el);
+	} else if (!res.ok) giveBack(entry);
 	return res;
 }
 
-async function giveBackUnlessKept(message: Unsent): Promise<void> {
-	underWay.add(message.id);
+/** The server may have it, in its history or behind an answer. Without a reply, asked at the next connection. */
+async function giveBackUnlessReceived(message: Unsent): Promise<void> {
+	const { id, key } = message;
+	underWay.add(id);
 	try {
-		const { history } = await fetchSessionHistoryViaHttp(message.key, { limit: 120 });
-		if (history?.some((kept) => kept.run_id === message.id)) settle(message.id);
+		const { ok, payload } = await sendRpc<{ message: "kept" | "waiting" | null }>("chat.peek", {
+			sessionKey: key,
+			messageId: id,
+		});
+		if (!ok) return;
+		if (payload?.message === "waiting") queued.add(id);
+		else if (payload?.message === "kept") settle(id);
 		else giveBack(message);
-	} catch {
-		// Asked again at the next connection.
 	} finally {
-		underWay.delete(message.id);
+		underWay.delete(id);
 	}
 }
 
 async function sendAgain(message: Unsent, failed: (chat: string, error: string) => void): Promise<void> {
 	const { id, key, text } = message;
-	const known = params.get(id);
+	const known = onPage.get(id)?.params;
 	// A private chat ends with a restart: its text must not start an ordinary one.
 	const late = Date.now() - message.at > (isCommand(text) ? RESEND_COMMAND_MS : RESEND_MS);
-	if (held.has(id) || (message.files && !known) || late) return giveBackUnlessKept(message);
+	if (held.has(id) || (message.files && !known) || late) return giveBackUnlessReceived(message);
 	const res = await attempt(id, known || { text, _session_key: key, _message_id: id });
 	if (!res || res.ok) return;
 	giveBack(message);
@@ -179,11 +210,13 @@ export function resendUnsent(failed: (chat: string, error: string) => void): Pro
 	return Promise.race([all(), new Promise<void>((done) => setTimeout(done, SHOW_CHAT_MS))]);
 }
 
-/** The server started on a message. True when this page shows it already. */
-export function confirmSent(runId: string | null | undefined): boolean {
-	if (!runId) return false;
+/** The server started on a message: is it in this page's history, or only on screen? */
+export function confirmSent(runId: string | null | undefined): "known" | "shown" | null {
+	if (!runId) return null;
+	const shown = bubble(runId) !== null;
 	settle(runId);
-	return sentHere.has(runId);
+	if (sentHere.has(runId)) return "known";
+	return shown ? "shown" : null;
 }
 
 export function dropQueued(chat: string): void {
@@ -194,9 +227,12 @@ export function dropQueued(chat: string): void {
 export function showUnsent(chat: string, history: readonly HistoryMessage[]): void {
 	for (const { id, key, text } of unsent()) {
 		if (key !== chat || history.some((message) => message.run_id === id)) continue;
-		const el = chatAddMsg("user", renderMarkdown(text), true);
+		const shown = onPage.get(id);
+		const el = shown ? shown.draw() : chatAddMsg("user", renderMarkdown(text), true);
 		if (!el) return;
+		el.dataset.unsent = id;
 		if (queued.has(id)) toTray?.(el, chat);
-		else markWaiting(el, id);
+		// Without its parameters, its files are still on their way.
+		else if (!(shown && !shown.params)) markWaiting(el);
 	}
 }

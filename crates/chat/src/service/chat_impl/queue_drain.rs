@@ -18,6 +18,8 @@ use crate::{
     },
 };
 
+use super::message_id;
+
 type MessageQueues = Arc<RwLock<HashMap<String, SessionMessageQueue>>>;
 
 impl LiveChatService {
@@ -99,7 +101,7 @@ async fn take_next(
         return Vec::new();
     };
     queue.draining = true;
-    match mode {
+    let taken: Vec<QueuedMessage> = match mode {
         MessageQueueMode::Followup => queue.messages.pop_front().into_iter().collect(),
         MessageQueueMode::Collect => {
             let queued = queue.messages.drain(..).collect();
@@ -109,13 +111,16 @@ async fn take_next(
             queue.messages.extend(rest);
             group
         },
-    }
+    };
+    queue.replaying = message_id::ids(&taken);
+    taken
 }
 
 async fn finish_draining(message_queue: &MessageQueues, session_key: &str) {
     let mut queues = message_queue.write().await;
     let remove = if let Some(queue) = queues.get_mut(session_key) {
         queue.draining = false;
+        queue.replaying.clear();
         queue.messages.is_empty()
     } else {
         false
@@ -485,6 +490,7 @@ mod tests {
                 .into_iter()
                 .collect(),
                 draining: false,
+                ..Default::default()
             },
         )])));
 
@@ -497,6 +503,23 @@ mod tests {
         };
         assert_eq!(first[0].params["text"], "one");
         assert_eq!(second[0].params["text"], "two");
+    }
+
+    #[tokio::test]
+    async fn a_message_being_replayed_is_still_known() {
+        let queues = Arc::new(RwLock::new(HashMap::from([(
+            "s".to_string(),
+            SessionMessageQueue {
+                messages: [msg(serde_json::json!({"_message_id": "one"}))]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        )])));
+        take_next(&queues, "s", MessageQueueMode::Followup).await;
+        assert_eq!(queues.read().await["s"].replaying, ["one"]);
+        take_next(&queues, "s", MessageQueueMode::Followup).await;
+        assert!(queues.read().await["s"].replaying.is_empty());
     }
 
     #[tokio::test]
@@ -520,6 +543,7 @@ mod tests {
                 .into_iter()
                 .collect(),
                 draining: false,
+                ..Default::default()
             },
         )])));
 
@@ -576,6 +600,7 @@ mod tests {
                     .into_iter()
                     .collect(),
                 draining: false,
+                ..Default::default()
             },
         )])));
         let chat = Arc::new(ReplayChat {

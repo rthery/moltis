@@ -58,6 +58,7 @@ use super::{
 #[async_trait]
 impl ChatService for LiveChatService {
     async fn send(&self, params: Value) -> ServiceResult {
+        let _arrival = self.arriving.enter(&params);
         self.send_impl(params, None, true).await
     }
 
@@ -1081,6 +1082,11 @@ impl ChatService for LiveChatService {
             .get("sessionKey")
             .and_then(|v| v.as_str())
             .unwrap_or("main");
+
+        if let Some(id) = params.get("messageId").and_then(Value::as_str) {
+            let found = self.find_message(session_key, id).await?;
+            return Ok(serde_json::json!({ "message": found }));
+        }
 
         let active = self
             .active_runs_by_session
