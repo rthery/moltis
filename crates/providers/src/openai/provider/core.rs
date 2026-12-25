@@ -65,6 +65,7 @@ impl OpenAiProvider {
             context_window_provider: std::collections::HashMap::new(),
             probe_timeout_secs: None,
             refuses_images: Arc::default(),
+            asked_images: Arc::default(),
         }
     }
 
@@ -162,6 +163,7 @@ impl OpenAiProvider {
             context_window_provider: self.context_window_provider.clone(),
             probe_timeout_secs: self.probe_timeout_secs,
             refuses_images: Arc::clone(&self.refuses_images),
+            asked_images: Arc::clone(&self.asked_images),
         }
     }
 
@@ -233,14 +235,21 @@ impl OpenAiProvider {
         }
         if response.status().is_success() {
             self.refuses_images.store(false, Ordering::Relaxed);
+            self.asked_images.store(true, Ordering::Relaxed);
             return Ok(response);
         }
         let (status, headers) = (response.status(), response.headers().clone());
         let text = response.text().await?;
         if says_no_vision(&text) {
             self.refuses_images.store(true, Ordering::Relaxed);
+            self.asked_images.store(true, Ordering::Relaxed);
             debug!(model = %self.model, "no vision here: asking again without the photos");
             return self.post_chat_completions(&without_images(body)).await;
+        }
+        // A prompt too long, say: the images were taken into account.
+        if status == http::StatusCode::BAD_REQUEST {
+            self.refuses_images.store(false, Ordering::Relaxed);
+            self.asked_images.store(true, Ordering::Relaxed);
         }
         let mut refused = http::Response::new(text);
         *refused.status_mut() = status;
@@ -530,6 +539,10 @@ impl LlmProvider for OpenAiProvider {
         self.model_capabilities.vision && !self.refuses_images.load(Ordering::Relaxed)
     }
 
+    fn counts_images(&self) -> bool {
+        self.asked_images.load(Ordering::Relaxed) && self.supports_vision()
+    }
+
     async fn model_metadata(&self) -> anyhow::Result<ModelMetadata> {
         let meta = self
             .metadata_cache
@@ -749,7 +762,10 @@ pub(crate) fn apply_openai_chat_tool_choice(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use {super::*, moltis_agents::model::ReasoningEffort};
+    use {
+        super::*,
+        moltis_agents::model::{ReasoningEffort, ToolCall, UserContent},
+    };
 
     fn provider() -> OpenAiProvider {
         OpenAiProvider::new_with_name(
@@ -972,7 +988,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let server = OpenAiProvider::new_with_name(
+        let mut server = OpenAiProvider::new_with_name(
             secrecy::Secret::new("k".into()),
             "qwen3.5-4b".into(),
             url,
@@ -994,7 +1010,49 @@ mod tests {
 
         *error.lock().unwrap() =
             "image input is not supported: this model is serving without vision";
+
+        // More photos than its context would hold, before it has said that it does not see.
+        server
+            .context_window_global
+            .insert("qwen3.5-4b".into(), 32_768);
+        *error.lock().unwrap() =
+            "image input is not supported: this model is serving without vision";
+        let large = || ContentPart::Image {
+            media_type: "image/jpeg".into(),
+            data: "A".repeat(100_000),
+        };
+        // The size is only looked at once a tool has answered.
+        let mut history = vec![
+            ChatMessage::user("what is planned?"),
+            ChatMessage::assistant_with_tools(None, vec![ToolCall {
+                id: "call_1".into(),
+                name: "calendar".into(),
+                arguments: serde_json::json!({}),
+                argument_diagnostic: None,
+                metadata: None,
+            }]),
+            ChatMessage::tool("call_1", "nothing"),
+        ];
+        for _ in 0..14 {
+            history.push(ChatMessage::user_multimodal(vec![large()]));
+            history.push(ChatMessage::assistant("a letter"));
+        }
+        let server = Arc::new(server);
+        assert!(server.supports_vision() && !server.counts_images());
+        moltis_agents::runner::run_agent_loop(
+            server.clone(),
+            &moltis_agents::tool_registry::ToolRegistry::new(),
+            "",
+            &UserContent::text("and tomorrow?"),
+            None,
+            Some(history),
+        )
+        .await
+        .unwrap();
+        assert_eq!(asked.lock().unwrap().split_off(0).len(), 2);
+
         let answered = server.complete(&chat, &[]).await.unwrap();
+        assert!(!server.counts_images());
         assert_eq!(answered.text.as_deref(), Some("ok"));
         assert!(!server.supports_vision());
         assert!(!server.fork().supports_vision());
@@ -1011,6 +1069,7 @@ mod tests {
         let refused = server.complete(&chat, &[]).await.unwrap_err();
         assert!(refused.to_string().contains("prompt too long"));
         assert_eq!(asked.lock().unwrap().split_off(0).len(), 1);
+        assert!(server.counts_images());
 
         // Started again with vision.
         *error.lock().unwrap() = "";

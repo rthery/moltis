@@ -342,6 +342,10 @@ impl LlmProvider for Right {
         self.0.supports_vision()
     }
 
+    fn counts_images(&self) -> bool {
+        self.0.counts_images()
+    }
+
     fn tool_mode(&self) -> Option<ToolMode> {
         self.0.tool_mode()
     }

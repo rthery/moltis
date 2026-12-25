@@ -141,6 +141,8 @@ pub struct OpenAiProvider {
     context_window_provider: std::collections::HashMap<String, u32>,
     /// The server refused the last images it was sent.
     refuses_images: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The server has said once whether it takes images.
+    asked_images: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Optional override for the completion-based probe timeout (seconds).
     /// `None` uses the trait default (30s).
     probe_timeout_secs: Option<u64>,
