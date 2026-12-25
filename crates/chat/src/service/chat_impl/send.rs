@@ -32,6 +32,7 @@ use crate::{
     },
     run_with_tools::run_with_tools,
     streaming::run_streaming,
+    turn_notes::turn_notes,
     types::*,
 };
 
@@ -307,6 +308,7 @@ impl LiveChatService {
                 channel: channel_meta,
                 seq: client_seq,
                 run_id: Some(run_id.clone()),
+                turn_notes: None,
             };
 
             let history = match self.load_turn_history(&session_key, history_limits).await {
@@ -825,7 +827,7 @@ impl LiveChatService {
             })
             .map(|s| s.to_string());
         let user_audio = user_audio_path_from_params(&params, &session_key);
-        let user_msg = PersistedMessage::User {
+        let mut user_msg = PersistedMessage::User {
             content: message_content,
             created_at: Some(now_ms()),
             audio: user_audio,
@@ -833,6 +835,7 @@ impl LiveChatService {
             channel: channel_meta,
             seq: client_seq,
             run_id: Some(run_id.clone()),
+            turn_notes: None,
         };
 
         // Discover enabled skills/plugins for prompt injection (gated on
@@ -1126,6 +1129,29 @@ impl LiveChatService {
             }
         }
 
+        let notes = if stream_only {
+            None
+        } else {
+            turn_notes(
+                &self.state,
+                &persona,
+                &user_content,
+                &history,
+                &session_key,
+                desired_reply_medium,
+                &runtime_context,
+                private_context,
+                emergency.is_some(),
+            )
+            .await
+        };
+        if let PersistedMessage::User {
+            turn_notes: stored, ..
+        } = &mut user_msg
+        {
+            stored.clone_from(&notes);
+        }
+
         // Persist the user message now that we know it won't be queued.
         // (Queued messages skip this; they are persisted when replayed.)
         if !ephemeral
@@ -1287,6 +1313,7 @@ impl LiveChatService {
                         &model_id,
                         &tool_registry,
                         &user_content,
+                        notes.as_deref(),
                         &provider_name,
                         &history,
                         &session_key_clone,

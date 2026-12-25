@@ -143,6 +143,7 @@ mod tests {
             channel: None,
             seq: None,
             run_id: None,
+            turn_notes: None,
         }
         .to_value()
     }
