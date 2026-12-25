@@ -404,7 +404,7 @@ export default {
 		muted: "Micro coupé",
 		stop: "Arrêter la réponse",
 		mute: "Couper le micro",
-		unmute: "Rallumer le micro",
+		filesInWriting: "Je réponds par écrit aux messages avec un fichier.",
 		retry: "Réessayer",
 	},
 	// ── Family memory save line ──────────────────────────────

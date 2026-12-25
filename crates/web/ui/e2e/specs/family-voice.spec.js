@@ -360,9 +360,86 @@ test.describe("Family voice conversation", () => {
 		await expect(panel(page)).toHaveAttribute("data-state", "muted", { timeout: 15_000 });
 		expect(await trackStates(page)).toEqual(["live"]);
 		expect(await page.evaluate(() => window.voiceTracks[0].enabled)).toBe(false);
-		await control(page, "Turn the microphone on").click();
+		await expect(control(page, "Mute the microphone")).toHaveAttribute("aria-pressed", "true");
+		await control(page, "Mute the microphone").click();
+		await expect(control(page, "Mute the microphone")).toHaveAttribute("aria-pressed", "false");
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
 		expect(await page.evaluate(() => window.voiceTracks[0].enabled)).toBe(true);
+	});
+
+	test("signing out closes the microphone first", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [], answer });
+		await open(page);
+		await talk(page).click();
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+		// The front door does not answer.
+		await page.route("**/auth/logout", () => undefined);
+		await page.evaluate(() => {
+			const { fetch } = window;
+			window.fetch = (url, ...rest) => {
+				if (url === "/auth/logout") window.atSignOut = window.voiceTracks.map((track) => track.readyState);
+				return fetch(url, ...rest);
+			};
+		});
+		await page.locator("#familyAccountBtn").click();
+		await page.getByRole("menuitem", { name: "Sign out" }).click();
+		await expect.poll(() => page.evaluate(() => window.atSignOut)).toEqual(["ended"]);
+		await expect(panel(page)).toHaveCount(0);
+	});
+
+	for (const lost of [false, true]) {
+		const end = lost ? "and one whose answer was missed ends" : "is answered aloud";
+		test(`a message typed during a short cut ${end}`, async ({ page }) => {
+			server = await startFakeVoiceServer(PORT, { heard: [], answer });
+			let socket = null;
+			let cut = false;
+			await page.routeWebSocket(/\/ws\/chat/, (ws) => {
+				if (cut) return ws.close();
+				socket = ws;
+				const gateway = ws.connectToServer();
+				gateway.onMessage((data) => {
+					if (!(lost && JSON.parse(data).event === "chat")) ws.send(data);
+				});
+			});
+			await open(page);
+			await talk(page).click();
+			await expect(panel(page)).toHaveAttribute("data-state", "listening");
+			await control(page, "Mute the microphone").click();
+			cut = true;
+			await socket.close();
+			await expect.poll(() => page.evaluate(() => window.__moltis_state.connected)).toBe(false);
+			await page.locator("#chatInput").fill("Et à Lyon ?");
+			await page.locator("#chatInput").press("Enter");
+			await expect(page.locator("#messages .msg.user")).toContainText("as soon as the connection is back");
+			await expect(panel(page)).toHaveAttribute("data-state", "thinking");
+			cut = false;
+			if (!lost) await expect.poll(() => server.log.spoken, { timeout: 15_000 }).toContain("À Lyon, il pleuvra.");
+			await expect.poll(() => server.log.chats.filter((chat) => chat.user.includes("Lyon")).length).toBe(1);
+			if (lost) {
+				await socket.close();
+			}
+			await expect(panel(page)).toHaveAttribute("data-state", "muted", { timeout: 15_000 });
+		});
+	}
+
+	test("a message with a file says that it is answered in writing", async ({ page }) => {
+		server = await startFakeVoiceServer(PORT, { heard: [], answer });
+		await open(page);
+		await talk(page).click();
+		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+		await control(page, "Mute the microphone").click();
+		const buffer = Buffer.from("x");
+		await page.locator("#attachInput").setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer });
+		await page.locator("#chatInput").fill("Et à Lyon ?");
+		await page.locator("#chatInput").press("Enter");
+		const line = page.getByText("I answer messages with a file in writing.");
+		await expect(line).toBeVisible();
+		await expect(page.locator("#messages .msg.assistant")).toContainText("il pleuvra");
+		await expect(line).toBeVisible();
+		expect(server.log.spoken).not.toContain("À Lyon, il pleuvra.");
+		await page.locator("#chatInput").fill("Quel temps fait-il ?");
+		await page.locator("#chatInput").press("Enter");
+		await expect(line).toHaveCount(0);
 	});
 
 	test("what was not heard yet is grey, until the end of the answer", async ({ page }) => {
@@ -392,7 +469,7 @@ test.describe("Family voice conversation", () => {
 		await input.press("Enter");
 		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
 		await input.fill("Et après ?");
-		await expect(control(page, "Turn the microphone on")).toBeVisible();
+		await expect(control(page, "Mute the microphone")).toBeVisible();
 		const send = await page.locator("#sendBtn").boundingBox();
 		const end = await control(page, "End voice").boundingBox();
 		expect((await input.boundingBox()).width).toBeGreaterThan(80);
@@ -424,7 +501,9 @@ test.describe("Family voice conversation", () => {
 		});
 		await talk(page).click();
 		await control(page, "Mute the microphone").click();
-		await control(page, "Turn the microphone on").click();
+		await expect(control(page, "Mute the microphone")).toHaveAttribute("aria-pressed", "true");
+		await control(page, "Mute the microphone").click();
+		await expect(control(page, "Mute the microphone")).toHaveAttribute("aria-pressed", "false");
 		await expect(panel(page)).toHaveAttribute("data-state", "starting");
 		await page.evaluate(() => window.allowMicrophone());
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");

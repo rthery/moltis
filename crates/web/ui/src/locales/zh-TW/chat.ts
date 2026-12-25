@@ -355,7 +355,7 @@ export default {
 		muted: "麥克風已關閉",
 		stop: "停止說話",
 		mute: "關閉麥克風",
-		unmute: "開啟麥克風",
+		filesInWriting: "帶檔案的訊息我會用文字回答。",
 		retry: "重試",
 	},
 	// ── Family memory save line ──────────────────────────────

@@ -126,6 +126,15 @@ export class Conversation {
 		for (const text of this.typedTexts.splice(0)) this.ports.left?.(text);
 	}
 
+	/** After a cut: a turn whose run is over gets nothing more. */
+	async resumed(isRunning: () => Promise<boolean>): Promise<void> {
+		const turn = this.turn;
+		if (!turn?.runId || turn.done || (await isRunning()) || this.closed || turn !== this.turn) return;
+		this.approvals.clear();
+		turn.done = true;
+		this.settle();
+	}
+
 	/** Stops the sound and the answer. */
 	tap(): void {
 		if (this.closed || !this.canInterrupt()) return;

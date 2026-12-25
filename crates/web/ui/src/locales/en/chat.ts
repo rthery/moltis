@@ -402,7 +402,7 @@ export default {
 		muted: "Microphone off",
 		stop: "Stop speaking",
 		mute: "Mute the microphone",
-		unmute: "Turn the microphone on",
+		filesInWriting: "I answer messages with a file in writing.",
 		retry: "Try again",
 	},
 	// ── Family memory save line ──────────────────────────────

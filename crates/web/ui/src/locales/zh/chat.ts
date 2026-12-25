@@ -355,7 +355,7 @@ export default {
 		muted: "麦克风已关闭",
 		stop: "停止说话",
 		mute: "关闭麦克风",
-		unmute: "打开麦克风",
+		filesInWriting: "带文件的消息我会用文字回答。",
 		retry: "重试",
 	},
 	// ── Family memory save line ──────────────────────────────

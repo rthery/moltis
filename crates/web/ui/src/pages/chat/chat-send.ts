@@ -375,8 +375,8 @@ function sendInOrder(outgoing: Outgoing): void {
 
 let sendInProgress = false;
 
-/** Takes a typed message of this chat into the voice conversation. False when there is none. */
-let toVoice: ((text: string, sessionKey: string) => boolean) | null = null;
+/** Takes a typed message of this chat into the voice conversation. False when it is sent as usual. */
+let toVoice: ((text: string, sessionKey: string, hasFiles: boolean) => boolean) | null = null;
 
 export function setVoiceForTyped(take: typeof toVoice): void {
 	toVoice = take;
@@ -446,7 +446,7 @@ async function sendChatAsync(): Promise<void> {
 		if (tryHandleLocalSlashCommand(text, hasAttachments)) return;
 		if (!(await confirmActiveChannelSend(sessionKey))) return;
 		const outgoingText = normalizeOutgoingText(text, hasAttachments);
-		if (!hasAttachments && toVoice?.(outgoingText, sessionKey)) {
+		if (toVoice?.(outgoingText, sessionKey, hasAttachments)) {
 			rememberChatHistory(text);
 			resetComposerAfterSend();
 			return;
@@ -512,7 +512,8 @@ export async function sendSpokenTurn(
 	const res = await sendOnce(entry, params);
 	if (!res) {
 		stopWaitingForReply(sessionKey);
-		throw new Error("disconnected");
+		// It leaves at the next connection, and runs under this id.
+		return id;
 	}
 	handleChatSendRpcResponse(res, bubble(id), sessionKey);
 	if (!res.ok) throw new Error(res.error?.message || "chat.send failed");

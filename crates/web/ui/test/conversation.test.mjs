@@ -404,3 +404,20 @@ test("a sound that began before a typed message does not take its place", async 
 	await c.say("Et à Nantes ?");
 	assert.equal(c.log.sent.at(-1), "Et à Nantes ?");
 });
+
+test("after a cut, a turn whose run is over ends, and one still running goes on", async () => {
+	const c = setup();
+	await c.say("Question");
+	assert.equal(c.log.snapshot.state, "thinking");
+	await c.conversation.resumed(async () => true);
+	assert.equal(c.log.snapshot.state, "thinking");
+	await c.conversation.resumed(async () => false);
+	assert.equal(c.log.snapshot.state, "listening");
+});
+
+test("after a cut, a message only just sent is left alone", async () => {
+	const c = setup({ send: () => new Promise(() => undefined) });
+	await c.say("Question");
+	await c.conversation.resumed(async () => false);
+	assert.equal(c.log.snapshot.state, "thinking");
+});

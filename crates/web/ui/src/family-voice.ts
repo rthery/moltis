@@ -82,6 +82,11 @@ function speechRequest(text: string, language: string | null): { text: string; v
 	return { text, ...(short && { voiceId: spokenLanguage(language) }) };
 }
 
+async function isRunning(sessionKey: string): Promise<boolean> {
+	const res = await sendRpc<{ active?: boolean }>("chat.peek", { sessionKey });
+	return !(res.ok && res.payload?.active === false);
+}
+
 async function wholeClip(sessionKey: string, text: string, language: string | null): Promise<ArrayBuffer> {
 	const params = { _session_key: sessionKey, format: "wav", ...speechRequest(text, language) };
 	const res = await sendRpc<{ audio?: string }>("tts.convert", params, SPEECH_TIMEOUT_MS);
@@ -143,6 +148,8 @@ class VoicePanel {
 
 	private snapshot: VoiceSnapshot | null = null;
 	private noSound = false;
+	/** Stays under the states until the next message. */
+	private note = "";
 	private ready = false;
 
 	constructor(actions: PanelActions) {
@@ -210,13 +217,17 @@ class VoicePanel {
 		if (this.mute.getAttribute("aria-pressed") !== String(muted)) {
 			this.mute.setAttribute("aria-pressed", String(muted));
 			this.mute.replaceChildren(familyIconEl(muted ? "micOff" : "mic"));
-			setLabel(this.mute, t(muted ? "chat:familyVoice.unmute" : "chat:familyVoice.mute"));
 		}
 		this.root.toggleAttribute("data-hearing", snapshot.hearing);
 		this.showHeard(snapshot.hearing || state === "transcribing");
 		if (state !== "listening") this.show(state, hint);
 		else if (this.ready) this.show(muted ? "muted" : state, hint);
 		else this.show("starting", hint);
+	}
+
+	say(note: string): void {
+		this.note = note;
+		if (this.snapshot) this.update(this.snapshot);
 	}
 
 	level(rms: number): void {
@@ -247,7 +258,7 @@ class VoicePanel {
 		const status = t(`chat:familyVoice.${noSound ? "noSound" : state}`);
 		if (this.announcer.textContent !== status) this.announcer.textContent = status;
 		showStatusInComposer(status);
-		this.hint.textContent = noSound ? t("chat:familyVoice.noSoundHint") : hint;
+		this.hint.textContent = noSound ? t("chat:familyVoice.noSoundHint") : hint || this.note;
 	}
 }
 
@@ -282,6 +293,7 @@ class VoiceSession {
 			transcribe: (wav) => transcribe(this.sessionKey, wav),
 			send: (text, language) => {
 				this.unsaid.reset();
+				this.panel.say("");
 				return sendSpokenTurn(text, language, this.sessionKey);
 			},
 			abort: (runId) => sendRpc("chat.abort", { runId, sessionKey: this.sessionKey }),
@@ -334,8 +346,12 @@ class VoiceSession {
 	private mount(): void {
 		clearNotice();
 		this.attach();
-		setVoiceForTyped((text, sessionKey) => {
+		setVoiceForTyped((text, sessionKey, hasFiles) => {
 			if (sessionKey !== this.sessionKey) return false;
+			if (hasFiles) {
+				this.panel.say(t("chat:familyVoice.filesInWriting"));
+				return false;
+			}
 			this.conversation.typed(text);
 			return true;
 		});
@@ -384,6 +400,7 @@ class VoiceSession {
 			if (document.hidden) this.end();
 		});
 		listenTo(window, "pagehide", () => this.end());
+		listenTo(window, CONNECTED_EVENT, () => void this.conversation.resumed(() => isRunning(this.sessionKey)));
 		listenTo(document, "keydown", (e) => {
 			if ((e as KeyboardEvent).key === "Escape" && !e.defaultPrevented) this.end();
 		});
