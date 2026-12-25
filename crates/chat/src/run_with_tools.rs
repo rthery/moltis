@@ -141,6 +141,9 @@ pub(crate) async fn run_with_tools(
     };
     let runtime_limits = persona.config.agent_runtime_limits(agent_id);
     let family = moltis_auth::front_door::enabled();
+    let emergency = family
+        .then(|| crate::emergency::detect(user_text(user_content)?))
+        .flatten();
     let max_iterations = if family {
         runtime_limits.max_iterations.min(FAMILY_ITERATIONS)
     } else {
@@ -220,7 +223,7 @@ pub(crate) async fn run_with_tools(
     // next to that message as `<recalled_context>`: in the system prompt they
     // would change it every turn and lose a local model's cache.
     let mut recalled_context: Option<String> = None;
-    if private_context && persona.config.memory.enable_prefetch {
+    if private_context && emergency.is_none() && persona.config.memory.enable_prefetch {
         let query_text = match user_content {
             UserContent::Text(t) => Some(t.as_str()),
             UserContent::Multimodal(parts) => parts.iter().find_map(|p| match p {
@@ -1125,6 +1128,12 @@ pub(crate) async fn run_with_tools(
     }));
 
     let provider = match (user_text(user_content), prompt_runtime_context) {
+        (Some(text), context) if let Some(emergency) = emergency => {
+            let language = crate::language::written_language(text)
+                .or_else(|| context.and_then(|context| context.host.answer_language));
+            let english = language == Some(moltis_config::AnswerLanguage::En);
+            crate::emergency::guard(provider, emergency, !english)
+        },
         (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
             let language = crate::language::written_language(text).or(context.host.answer_language);
             crate::agenda::guard(
@@ -1309,7 +1318,7 @@ pub(crate) async fn run_with_tools(
     };
     drop(steer_task);
 
-    let remember_offer = moltis_auth::front_door::enabled()
+    let remember_offer = (family && emergency.is_none())
         .then(|| {
             save_check.offer(
                 &filtered_registry,
@@ -1318,7 +1327,9 @@ pub(crate) async fn run_with_tools(
             )
         })
         .flatten();
-    if let Ok(run) = &mut result {
+    if emergency.is_none()
+        && let Ok(run) = &mut result
+    {
         let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
         run.tool_calls_made += save_check
             .settle(
