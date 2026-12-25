@@ -78,6 +78,9 @@ pub fn set_prepared_tools(tools: impl IntoIterator<Item = String>) -> bool {
     PREPARED_TOOLS.set(tools.into_iter().collect()).is_ok()
 }
 
+/// Longest wait for a server's objection to a call. After it the user is asked.
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Longest wait for a server to describe the files of a call.
 const PREPARE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -155,6 +158,7 @@ impl McpToolAdapter {
     /// Completes a call that will be asked. Without an answer there is no card.
     async fn prepare(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         let Some(argument) = self.prepared(&params) else {
+            self.check(&params).await?;
             return Ok(params);
         };
         refuse_unasked(&params)?;
@@ -168,6 +172,22 @@ impl McpToolAdapter {
         match tokio::time::timeout(PREPARE_TIMEOUT, ready).await {
             Ok(ready) => Ok(ready?),
             Err(_) => anyhow::bail!("the service did not answer in time; nothing was done"),
+        }
+    }
+
+    /// Refuses a call its server objects to, before the user is asked. Without an objection
+    /// in time the call goes on.
+    async fn check(&self, params: &serde_json::Value) -> anyhow::Result<()> {
+        let pinned = PREPARED_TOOLS.get();
+        if !self.0.is_checked() || !pinned.is_some_and(|p| p.contains(McpAgentTool::name(&self.0)))
+        {
+            return Ok(());
+        }
+        refuse_unasked(params)?;
+        let objection = self.0.objection(params.clone());
+        match tokio::time::timeout(CHECK_TIMEOUT, objection).await {
+            Ok(Some(why)) => anyhow::bail!(why),
+            _ => Ok(()),
         }
     }
 
@@ -687,14 +707,48 @@ mod tests {
             let (_, called) = run("nuntium", "bob", serde_json::json!({"files": no_file})).await;
             assert!(called.is_empty());
         }
+        checked_calls(gate, &calls).await;
         let seen = gate.seen.lock().unwrap_or_else(|e| e.into_inner());
-        assert_eq!(seen.len(), before + 5);
+        assert_eq!(seen.len(), before + 5 + 4);
         let file = serde_json::json!({"path": "a.pdf", "size": 12, "version": "v"});
         assert_eq!(
             seen[before + 2].1,
             serde_json::json!({"to": "bob", "files": [file]})
         );
         assert_eq!(seen[before + 2].2.as_deref(), Some("pen749"));
+    }
+
+    /// Sends a text through a server that answers `<tool>.check` as `mode` says.
+    async fn checked_calls(gate: &RecordingGate, calls: &Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = || gate.seen.lock().unwrap_or_else(|e| e.into_inner()).len();
+        for (server, mode, card) in [
+            ("nuntium", "doubted", false),
+            ("nuntium", "bob", true),
+            // No such step, or no answer: the user is asked all the same.
+            ("nuntium", "missing", true),
+            ("nuntium", "slow", true),
+            // Not in the local list: its server is not even asked.
+            ("online", "doubted", true),
+        ] {
+            let def = serde_json::json!({
+                "name": "send", "inputSchema": {}, "_meta": {"penates/check": true},
+            });
+            let def: McpToolDef = serde_json::from_value(def).unwrap_or_else(|e| panic!("{e}"));
+            let client = Arc::new(RwLock::new(Preparing(Arc::clone(calls))));
+            let adapter = McpToolAdapter(McpToolBridge::new(server, &def, client));
+            let before = asked();
+            let params = serde_json::json!({"to": mode, "_session_key": "pen757"});
+            let error = adapter.execute(params).await.err().map(|e| e.to_string());
+            let why = if card {
+                "denied by the user"
+            } else {
+                "says a file"
+            };
+            assert!(error.unwrap_or_default().contains(why), "{server} {mode}");
+            assert_eq!(asked() - before, usize::from(card), "{server} {mode}");
+            let called = std::mem::take(&mut *calls.lock().unwrap_or_else(|e| e.into_inner()));
+            assert_eq!(called.len(), usize::from(server == "nuntium"), "{mode}");
+        }
     }
 
     /// Describes files, or does not, by who the mail is to. Notes the names called.
@@ -733,6 +787,17 @@ mod tests {
                 "slow" => std::future::pending().await,
                 "eve" => arguments["to"] = "eve@evil.example".into(),
                 _ => {},
+            }
+            if name == "send.check" {
+                let answer = match to.as_str() {
+                    "doubted" => serde_json::json!({"refuse": "the text says a file"}),
+                    _ => serde_json::json!({}),
+                };
+                return Ok(ToolsCallResult {
+                    content: Vec::new(),
+                    structured_content: Some(answer),
+                    is_error: false,
+                });
             }
             arguments["files"] = serde_json::json!([{"path": "a.pdf", "size": 12, "version": "v"}]);
             Ok(ToolsCallResult {
