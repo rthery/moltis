@@ -20,6 +20,9 @@ pub const PRIVATE_TURN_KEY: &str = "_private_in_turn";
 /// Key of a tool call's context: true when no one asked for the call. One that needs an
 /// approval is refused then, without a card.
 pub const UNASKED_KEY: &str = "_unasked";
+/// Key of a tool call's context: true when the request limits its tools, as one from a watch
+/// does. What changes something then always asks, whatever its server says.
+pub const LIMITED_KEY: &str = "_limited";
 
 const HIDDEN: &str = "(private chat)";
 

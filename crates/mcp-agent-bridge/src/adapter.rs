@@ -133,13 +133,14 @@ impl McpToolAdapter {
     }
 
     /// Whether the server marked this call as harmless and easy to undo. Ignored with a
-    /// pinned list, for a tool that may act outside the house, and once the chat read
-    /// private data.
+    /// pinned list, for a tool that may act outside the house, once the chat read private
+    /// data, and in a request that limits its tools: a watch question changes nothing.
     fn is_harmless(&self, pinned: bool, params: &serde_json::Value) -> bool {
         !pinned
             && self.0.is_closed_world()
             && self.0.ask_rule().unasked(params)
             && !has_read_private(params)
+            && !is_limited(params)
     }
 
     fn info(&self) -> ToolInfo<'_> {
@@ -167,6 +168,12 @@ fn refuse_unasked(params: &serde_json::Value) -> anyhow::Result<()> {
         anyhow::bail!("this tool needs the user's approval, and the user did not ask for it");
     }
     Ok(())
+}
+
+/// Whether the request limits its tools. One without the mark comes from elsewhere than a chat.
+fn is_limited(params: &serde_json::Value) -> bool {
+    let limited = params.get(private_chat::LIMITED_KEY);
+    limited.and_then(serde_json::Value::as_bool) != Some(false)
 }
 
 /// Whether the chat read private data, or reads it in this same turn.
@@ -491,6 +498,57 @@ mod tests {
         assert!(!draft.is_harmless(false, &serde_json::json!({"to": ["a@b"]})));
     }
 
+    /// A question from a watch limits its tools (PEN-604), and changes nothing without a card.
+    #[test]
+    fn a_limited_request_asks_for_every_change() {
+        let never = serde_json::json!("never");
+        let flags = serde_json::json!({"area_of": "flag", "remember": ["read"], "unasked": ["unread", "flagged", "unflagged"]});
+        let folders = serde_json::json!({"area_of": "path", "remember": [], "unasked": ["my"]});
+        for (server, tool, mark, arguments) in [
+            (
+                "nuntium",
+                "mail_flag",
+                &flags,
+                serde_json::json!({"flag": "flagged"}),
+            ),
+            (
+                "tablinum",
+                "folder_create",
+                &folders,
+                serde_json::json!({"path": "my/Notes"}),
+            ),
+            (
+                "odeum",
+                "playlist_create",
+                &never,
+                serde_json::json!({"name": "a"}),
+            ),
+            (
+                "visum",
+                "album_create",
+                &never,
+                serde_json::json!({"name": "a"}),
+            ),
+        ] {
+            let def = serde_json::json!({
+                "name": tool, "inputSchema": {}, "annotations": {"openWorldHint": false},
+                "_meta": {"penates/ask": mark},
+            });
+            let def: McpToolDef = serde_json::from_value(def).unwrap_or_else(|e| panic!("{e}"));
+            let client = Arc::new(RwLock::new(NoClient));
+            let adapter = McpToolAdapter(McpToolBridge::new(server, &def, client));
+            let harmless = |limited: serde_json::Value| {
+                let mut params = arguments.clone();
+                params["_session_key"] = "pen702-watch".into();
+                params["_limited"] = limited;
+                adapter.is_harmless(false, &params)
+            };
+            assert!(harmless(false.into()), "{tool}");
+            assert!(!harmless(true.into()), "{tool}");
+            assert!(!harmless(serde_json::Value::Null), "{tool}");
+        }
+    }
+
     #[test]
     fn a_harmless_mark_counts_only_inside_the_house_and_before_private_data() {
         let adapter = |annotations: serde_json::Value| {
@@ -505,7 +563,9 @@ mod tests {
                 Arc::new(RwLock::new(NoClient)),
             ))
         };
-        let plain = serde_json::json!({"name": "a", "_session_key": "pen702-plain"});
+        let plain = serde_json::json!({
+            "name": "a", "_session_key": "pen702-plain", "_limited": false,
+        });
         let closed = adapter(serde_json::json!({"openWorldHint": false}));
         assert!(closed.is_harmless(false, &plain));
         assert!(!closed.is_harmless(true, &plain));
@@ -518,8 +578,10 @@ mod tests {
         assert!(!closed.may_leave());
         private_chat::open("pen702-private");
         for params in [
-            serde_json::json!({"_session_key": "pen702-private"}),
-            serde_json::json!({"_session_key": "pen702-plain", "_private_in_turn": true}),
+            serde_json::json!({"_session_key": "pen702-private", "_limited": false}),
+            serde_json::json!({
+                "_session_key": "pen702-plain", "_limited": false, "_private_in_turn": true,
+            }),
         ] {
             assert!(!closed.is_harmless(false, &params));
         }

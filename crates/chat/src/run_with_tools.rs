@@ -133,6 +133,7 @@ pub(crate) async fn run_with_tools(
     private_context: bool,
     accepted: Option<crate::offer::Accepted>,
     emergency: Option<String>,
+    limited: bool,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
     let skills = if private_context {
@@ -1097,6 +1098,7 @@ pub(crate) async fn run_with_tools(
     tool_context["_trace_correlation_key"] = serde_json::json!(run_id);
     // Always set, so that the model's own arguments cannot set it.
     tool_context[private_chat::ALLOWED_KEY] = serde_json::json!(private_allowed);
+    tool_context[private_chat::LIMITED_KEY] = serde_json::json!(limited);
     if let Some(controls) = tool_controls {
         if let Some(active_tools) = controls.active_tools {
             tool_context["active_tools"] = serde_json::json!(active_tools);
