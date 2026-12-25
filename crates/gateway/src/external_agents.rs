@@ -634,6 +634,7 @@ impl ExternalAgentChatService {
             channel: params.get("channel").cloned(),
             seq,
             run_id: Some(run_id.clone()),
+            turn_notes: None,
         };
         self.session_store
             .append(&session_key, &user_msg.to_value())

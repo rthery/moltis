@@ -513,7 +513,7 @@ pub fn save_user(user: &UserProfile) -> crate::Result<PathBuf> {
         "---\n{}\n---\n\n# USER.md\n\nThis file is managed by Moltis settings.\n",
         yaml
     );
-    std::fs::write(&path, content)?;
+    atomic_write(&path, content)?;
     Ok(path)
 }
 

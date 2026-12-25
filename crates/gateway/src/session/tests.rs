@@ -56,6 +56,15 @@ mod tests {
     }
 
     #[test]
+    fn filter_ui_history_keeps_the_notes_for_the_model() {
+        let message =
+            serde_json::json!({"role": "user", "content": "hi", "turn_notes": "[Spoken.]"});
+        let filtered = filter_ui_history(vec![message]);
+        assert_eq!(filtered[0]["content"], "hi");
+        assert!(filtered[0].get("turn_notes").is_none());
+    }
+
+    #[test]
     fn filter_ui_history_removes_whitespace_only_assistant() {
         let messages = vec![
             serde_json::json!({"role": "user", "content": "hello"}),

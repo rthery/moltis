@@ -138,6 +138,7 @@ async fn run(message: &str, reply: &str, model_saved: Option<bool>, fails: bool)
         &UserContent::Text(message.to_string()),
         None,
         None,
+        None,
         false,
         Box::new(move |event| {
             log.lock().unwrap().push(match event {
@@ -258,6 +259,7 @@ async fn a_private_chat_saves_nothing_and_says_so() {
         &UserContent::Text("Retiens que le code est 12.".into()),
         None,
         None,
+        None,
         false,
         Box::new(|_| {}),
     );
@@ -300,6 +302,7 @@ fn offer_after(message: &str, tool: Option<(&str, bool)>, memory: &str) -> Optio
         &UserContent::Text(message.into()),
         None,
         None,
+        None,
         false,
         Box::new(|_| {}),
     );
@@ -312,7 +315,7 @@ fn offer_after(message: &str, tool: Option<(&str, bool)>, memory: &str) -> Optio
             result: None,
         });
     }
-    check.offer(&tools, &serde_json::json!({}), memory)
+    check.offer(&tools, &serde_json::json!({}), memory, "")
 }
 
 #[test]
@@ -339,21 +342,22 @@ fn a_private_chat_or_one_without_the_tool_offers_nothing() {
         &UserContent::Text("Je suis allergique aux noix.".into()),
         None,
         None,
+        None,
         false,
         Box::new(|_| {}),
     );
     let context = serde_json::json!({});
-    assert_eq!(check.offer(&ToolRegistry::new(), &context, ""), None);
+    assert_eq!(check.offer(&ToolRegistry::new(), &context, "", ""), None);
     let mut tools = ToolRegistry::new();
     tools.register(Box::new(Save {
         kept: Arc::default(),
         fails: false,
     }));
-    assert!(check.offer(&tools, &context, "").is_some());
+    assert!(check.offer(&tools, &context, "", "").is_some());
     let key = "session:offer-private";
     moltis_common::private_chat::open(key);
     let context = serde_json::json!({ "_session_key": key });
-    assert_eq!(check.offer(&tools, &context, ""), None);
+    assert_eq!(check.offer(&tools, &context, "", ""), None);
 }
 
 /// One run where she calls `memory_save` by herself: what is kept, shown, offered, answered.
@@ -377,6 +381,7 @@ async fn unasked(
         &user,
         held,
         None,
+        None,
         looked,
         Box::new(move |_| *count.lock().unwrap() += 1),
     );
@@ -399,7 +404,7 @@ async fn unasked(
     on_event(end(SAVE_TOOL, tool_result_failure(&result).is_none()));
     let context = serde_json::json!({});
     let mut reply = "C'est noté.".to_owned();
-    let offer = check.offer(&tools, &context, "");
+    let offer = check.offer(&tools, &context, "", "");
     check
         .settle(
             &tools,
@@ -649,6 +654,7 @@ async fn said_yes(model_saves: Option<&str>) -> (Vec<String>, usize) {
         &UserContent::Text("oui".into()),
         None,
         Some(fact.clone()),
+        None,
         true,
         Box::new(move |event| {
             if let RunnerEvent::ToolCallStart { arguments, .. } = event {
@@ -691,7 +697,7 @@ async fn said_yes(model_saves: Option<&str>) -> (Vec<String>, usize) {
         )
         .await;
     assert_eq!(reply, "C'est noté.");
-    assert_eq!(check.offer(&tools, &context, ""), None);
+    assert_eq!(check.offer(&tools, &context, "", ""), None);
     assert!(
         shown
             .lock()
@@ -711,4 +717,120 @@ async fn a_yes_saves_the_offered_text_once() {
     let wanted = vec!["Tom a son brevet le 14 janvier (noté le 2026-12-24)".to_owned()];
     assert_eq!(said_yes(None).await, (wanted.clone(), 2));
     assert_eq!(said_yes(Some("Le mot de passe de Paul")).await, (wanted, 2));
+}
+
+/// Her answer once settled, and the offer that comes with it.
+async fn answered(
+    message: &str,
+    unasked: Option<&str>,
+    tool: Option<&str>,
+    said: &str,
+) -> (String, Option<String>) {
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::default(),
+        fails: false,
+    }));
+    let (check, on_event) = SaveCheck::watch(
+        &UserContent::Text(message.into()),
+        None,
+        None,
+        unasked.map(Into::into),
+        true,
+        Box::new(|_| {}),
+    );
+    if let Some(name) = tool {
+        on_event(RunnerEvent::ToolCallEnd {
+            id: "1".into(),
+            name: name.into(),
+            success: true,
+            error: None,
+            result: None,
+        });
+    }
+    let (context, mut reply) = (serde_json::json!({}), said.to_owned());
+    let offer = check.offer(&tools, &context, "", &reply);
+    check
+        .settle(
+            &tools,
+            &context,
+            "2026-12-25",
+            1,
+            offer.as_deref(),
+            &on_event,
+            &mut reply,
+        )
+        .await;
+    (reply, offer)
+}
+
+#[tokio::test]
+async fn an_offer_asks_whatever_words_claim_it_is_kept() {
+    let fact = "Olive passe son examen de piano le 14 mars";
+    let question = crate::offer::question(fact, true);
+    for said in [
+        "Je garde ces dates dans ma mémoire pour ne pas les oublier.",
+        "Je garde cette information pour quand tu voudras la consulter.",
+        "Je me souviens de cette information pour te la rappeler.",
+        "Bien sûr. Noté !",
+    ] {
+        let (reply, offer) = answered(fact, None, Some("mcp__diarium__events_list"), said).await;
+        assert_eq!(offer.as_deref(), Some(fact));
+        assert_eq!(reply, format!("{said}\n\n{question}"));
+        // Without an offer these words are no claim.
+        let (reply, _) = answered("Il pleut", None, None, said).await;
+        assert_eq!(reply, said);
+    }
+}
+
+#[tokio::test]
+async fn a_yes_to_nothing_asked_brings_the_question_when_she_claims() {
+    let fact = "Ulysse passe son examen de piano le 15 mars";
+    for said in [
+        "D'accord, je l'ai ajouté à ta liste.",
+        "C'est noté, Ann. Je garde cette information.",
+    ] {
+        let (reply, offer) = answered("oui", Some(fact), None, said).await;
+        assert_eq!(offer.as_deref(), Some(fact));
+        assert!(
+            reply.ends_with(&crate::offer::question(fact, true)),
+            "{reply}"
+        );
+    }
+    let said = "Voici trois conseils pour réviser.";
+    let (reply, offer) = answered("oui", Some(fact), None, said).await;
+    assert_eq!((reply.as_str(), offer), (said, None));
+}
+
+#[tokio::test]
+async fn the_question_stays_away_when_nothing_false_was_said() {
+    let fact = "Olive passe son examen de piano le 14 mars";
+    let asking = "Olive passe son examen le 14 mars, tu crois qu'elle sera prête ?";
+    let added = "C'est noté, je l'ai ajouté à l'album.";
+    for (message, tool, said) in [
+        (fact, Some("mcp__visum__album_add"), added),
+        (fact, None, "Je n'ai pas enregistré cela dans ma mémoire."),
+        (fact, None, "I don't have that in my notes."),
+        (fact, None, "Je garde le même temps de cuisson."),
+        (
+            fact,
+            None,
+            "J'ai ajouté des graines de tournesol à la place.",
+        ),
+        (asking, None, "Je le garde en tête."),
+    ] {
+        let (reply, _) = answered(message, None, tool, said).await;
+        assert_eq!(reply, said);
+    }
+}
+
+#[tokio::test]
+async fn a_yes_that_asks_to_keep_it_brings_the_question() {
+    let fact = "Olive passe son examen de piano le 14 mars";
+    let (reply, offer) = answered("Oui, retiens-le", Some(fact), None, "Très bien.").await;
+    assert_eq!(offer.as_deref(), Some(fact));
+    assert!(
+        reply.ends_with(&crate::offer::question(fact, true)),
+        "{reply}"
+    );
 }

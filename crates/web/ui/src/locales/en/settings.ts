@@ -414,7 +414,7 @@ export default {
 		reconnecting: "Reconnecting\u2026",
 		failed: "Couldn't change {{label}}. Try again.",
 		slow: "{{label}} is taking a while. Check back in a minute.",
-		footer: "{{name}} always asks you in the chat before changing anything.",
+		footer: "{{name}} always asks you in the chat before sending, deleting or sharing anything, and before other important changes.",
 	},
 	familyAbout: {
 		title: "About",

@@ -334,6 +334,7 @@ async fn execute_mode(
             "test",
             &Arc::new(RwLock::new(registry)),
             &moltis_agents::UserContent::Text("hello".into()),
+            None,
             "test",
             &[],
             "session",
@@ -359,6 +360,7 @@ async fn execute_mode(
             true,
             None,
             None,
+            false,
         )
         .await;
         assert_eq!(*tool_calls.lock().unwrap(), 1);
@@ -646,6 +648,7 @@ async fn message_lifecycle_tools_empty_zero_token_response_has_no_completion_hoo
             moltis_agents::tool_registry::ToolRegistry::new(),
         )),
         &moltis_agents::UserContent::Text("hello".into()),
+        None,
         "test",
         &[],
         "session",
@@ -671,6 +674,7 @@ async fn message_lifecycle_tools_empty_zero_token_response_has_no_completion_hoo
         true,
         None,
         None,
+        false,
     )
     .await;
     assert!(output.is_none());
@@ -770,6 +774,7 @@ async fn the_final_index_is_where_the_answer_is_stored() {
             "test",
             &registry,
             &moltis_agents::UserContent::Text("hello".into()),
+            None,
             "test",
             &[],
             "session",
@@ -795,6 +800,7 @@ async fn the_final_index_is_where_the_answer_is_stored() {
             true,
             None,
             None,
+            false,
         )
         .await
         .unwrap();

@@ -407,7 +407,10 @@ impl AgentTool for SessionsHistoryTool {
 
         let end = total.saturating_sub(offset);
         let start = end.saturating_sub(limit);
-        let messages: Vec<Value> = all_messages[start..end].to_vec();
+        let mut messages: Vec<Value> = all_messages[start..end].to_vec();
+        for message in messages.iter_mut().filter_map(Value::as_object_mut) {
+            message.remove("turn_notes");
+        }
 
         Ok(serde_json::json!({
             "key": key,
@@ -601,7 +604,8 @@ mod tests {
                 "session:history",
                 &serde_json::json!({
                     "role": "user",
-                    "content": "three"
+                    "content": "three",
+                    "turn_notes": "[Spoken.]"
                 }),
             )
             .await?;
@@ -623,6 +627,7 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["content"], "two");
         assert_eq!(messages[1]["content"], "three");
+        assert!(messages[1].get("turn_notes").is_none());
         Ok(())
     }
 

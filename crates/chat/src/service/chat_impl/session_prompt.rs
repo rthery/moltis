@@ -123,8 +123,14 @@ impl LiveChatService {
             discovered_skills
         };
         let policy_ctx = build_policy_context(&agent_id, Some(&runtime_context), Some(params));
+        let offered = tool_policy::resolve_request_tool_registry(
+            &self.tool_registry,
+            tool_policy::parse_request_tool_policy(params)?.as_ref(),
+            tool_policy::parse_request_tool_audience(params)?,
+        )
+        .await;
         let mut registry = {
-            let registry_guard = self.tool_registry.read().await;
+            let registry_guard = offered.read().await;
             if tools_enabled {
                 apply_runtime_tool_filters(
                     &registry_guard,

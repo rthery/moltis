@@ -369,7 +369,7 @@ export default {
 		signOut: "Se déconnecter",
 		empty: "Tes conversations s'affichent ici.",
 		placeholder: "Demande à {{name}}\u2026",
-		hint: "{{name}} peut se tromper. Elle demande avant de changer quoi que ce soit.",
+		hint: "{{name}} peut se tromper. Elle demande avant d'envoyer, de supprimer ou de partager quoi que ce soit.",
 	},
 	// ── Family voice conversation ───────────────────────────
 	familyProvider: {

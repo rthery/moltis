@@ -367,7 +367,7 @@ export default {
 		signOut: "Sign out",
 		empty: "Your chats show up here.",
 		placeholder: "Ask {{name}}\u2026",
-		hint: "{{name}} can be wrong. She asks before changing anything.",
+		hint: "{{name}} can be wrong. She asks before sending, deleting or sharing anything.",
 	},
 	// ── Family voice conversation ───────────────────────────
 	familyProvider: {
