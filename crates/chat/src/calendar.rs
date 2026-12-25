@@ -121,7 +121,7 @@ pub fn calendar_block(today: NaiveDate) -> String {
 pub fn named_dates(message: &str, today: NaiveDate) -> Option<String> {
     let named = [
         named_days(message, today),
-        named_month_day(message, today),
+        named_month_day(message, today).or_else(|| named_in_figures(message)),
         named_seasons(message, today),
         named_years(message, today),
     ];
@@ -258,8 +258,32 @@ fn named_days(message: &str, today: NaiveDate) -> Option<String> {
     (!out.is_empty()).then(|| out.join("\n"))
 }
 
-/// A day and month without its year ("6 janvier", "January 6"). The weekday settles the year;
-/// otherwise the last and the next one are given, for a photo or for an event.
+/// A date in figures, the day first as in France ("14/07/2027"), unless only the month can be.
+fn named_in_figures(message: &str) -> Option<String> {
+    message
+        .split(|c: char| !c.is_ascii_digit() && !matches!(c, '/' | '.' | '-'))
+        .map(|word| word.trim_matches(['/', '.', '-']))
+        .find_map(|said| {
+            let mut parts = said.split(['/', '.', '-']);
+            let (a, b, c) = (parts.next()?, parts.next()?, parts.next()?);
+            if parts.next().is_some() {
+                return None;
+            }
+            let (year, month, day) = match (a.len(), b.len(), c.len()) {
+                (4, 2, 2) => (a, b, c),
+                (1..=2, 1..=2, 4) => (c, b, a),
+                _ => return None,
+            };
+            let (year, month, day) = (year.parse().ok()?, month.parse().ok()?, day.parse().ok()?);
+            let date = NaiveDate::from_ymd_opt(year, month, day)
+                .or_else(|| NaiveDate::from_ymd_opt(year, day, month).filter(|_| c.len() == 4))?;
+            Some(format!("[{said}: {} {date}]", date.format("%A")))
+        })
+}
+
+/// A day and month ("6 janvier", "January 6"), with its weekday when it has a year. Without
+/// one, the weekday in the message settles it; otherwise the last and the next one are given,
+/// for a photo or for an event.
 fn named_month_day(message: &str, today: NaiveDate) -> Option<String> {
     /// French, French without accents, English.
     const MONTHS: [[&str; 3]; 12] = [
@@ -304,14 +328,14 @@ fn named_month_day(message: &str, today: NaiveDate) -> Option<String> {
         })?;
         Some((at, day, month))
     })?;
-    if words
-        .get(at + 2)
-        .is_some_and(|word| word.len() == 4 && word.parse::<u16>().is_ok())
-    {
-        return None;
-    }
     let said = words[at..at + 2].join(" ");
     let on = |year| NaiveDate::from_ymd_opt(year, month, day);
+    if let Some(year) = words.get(at + 2).filter(|word| word.len() == 4)
+        && let Ok(number) = year.parse::<u16>()
+    {
+        let date = on(i32::from(number))?;
+        return Some(format!("[{said} {year}: {} {date}]", date.format("%A")));
+    }
     let weekday = at.checked_sub(1).and_then(|before| {
         WEEKDAYS
             .iter()
@@ -623,15 +647,36 @@ mod tests {
                 "[1er janvier: past 2026-01-01, coming Friday 2027-01-01]",
             ),
             ("Le 21 décembre", "[21 décembre: today]"),
+            (
+                "Quel jour tombe le 14 juillet 2027 ?",
+                "[14 juillet 2027: Wednesday 2027-07-14]",
+            ),
+            ("July 14th, 2027?", "[july 14th 2027: Wednesday 2027-07-14]"),
+            ("Le 14/07/2027 ?", "[14/07/2027: Wednesday 2027-07-14]"),
+            ("On 7/14/2027.", "[7/14/2027: Wednesday 2027-07-14]"),
+            ("2027-07-14", "[2027-07-14: Wednesday 2027-07-14]"),
+            (
+                "Le 29 février 2028",
+                "[29 février 2028: Tuesday 2028-02-29]",
+            ),
+            ("Le 6 janvier 2025", "[6 janvier 2025: Monday 2025-01-06]"),
+            ("Mardi 6 mars 2023", "[6 mars 2023: Monday 2023-03-06]"),
+            ("Né le 1er mai 1998", "[1er mai 1998: Friday 1998-05-01]"),
         ] {
             assert_eq!(named(message).as_deref(), Some(dates), "{message}");
         }
         for message in [
-            "Le 6 janvier 2025",
+            "Le 31 février 2027",
+            "Le 31/02/2027",
+            "31.02.2027 ou 0/0/2027",
+            "Le 29 février 2027",
+            "192.168.1.2027",
+            "14/07/27",
+            "06-12-3456-78",
+            "Version 1.2.3",
             "Le 31 février",
             "Le 29 février",
             "En janvier 5 photos",
-            "Lundi 6 mars 2023",
             "99999999999999999999 mai",
             "é 6é janvier",
         ] {
