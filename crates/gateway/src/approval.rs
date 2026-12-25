@@ -253,13 +253,7 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
             info!(tool, "MCP call allowed for this chat");
             return Ok(());
         }
-        if let Some(session) = session_key
-            && self.manager.pending_count_for_session(session).await >= MAX_PENDING_MCP_PER_SESSION
-        {
-            anyhow::bail!(
-                "too many approval requests are waiting in this chat; {tool} did not run"
-            );
-        }
+        self.may_ask(tool, session_key).await?;
         let command = escape_for_prompt(&format!("{tool} {}", call.arguments)).into_owned();
         let details = mcp_prompt_details(&call, self.manager.timeout.as_secs());
         let (request_id, receiver) = self
@@ -291,6 +285,17 @@ impl moltis_mcp_agent_bridge::McpCallGate for McpApprovalGate {
                 anyhow::bail!("nobody answered the approval request for {tool}; it did not run")
             },
         }
+    }
+
+    async fn may_ask(&self, tool: &str, session_key: Option<&str>) -> anyhow::Result<()> {
+        if let Some(session) = session_key
+            && self.manager.pending_count_for_session(session).await >= MAX_PENDING_MCP_PER_SESSION
+        {
+            anyhow::bail!(
+                "too many approval requests are waiting in this chat; {tool} did not run"
+            );
+        }
+        Ok(())
     }
 }
 

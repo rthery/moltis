@@ -108,11 +108,12 @@ icon = "image"
 }
 
 #[test]
-fn mcp_read_only_tools_is_known() {
+fn mcp_tool_lists_are_known() {
     let result = validate_toml_str(
         r#"
 [mcp]
 read_only_tools = ["mcp__visum__photos_search"]
+prepared_tools = ["mcp__nuntium__mail_send_files"]
 "#,
     );
     assert!(

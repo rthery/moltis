@@ -622,6 +622,7 @@ pub(super) async fn complete_startup(
         if let Some(tools) = state.config.mcp.read_only_tools.clone() {
             moltis_mcp_agent_bridge::set_read_only_tools(tools);
         }
+        moltis_mcp_agent_bridge::set_prepared_tools(state.config.mcp.prepared_tools.clone());
         moltis_mcp_agent_bridge::set_call_gate(Arc::new(
             crate::approval::McpApprovalGate::new(
                 Arc::clone(&approval_manager),
