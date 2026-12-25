@@ -115,7 +115,7 @@ fn compact_oldest_first_stops_once_budget_freed() {
 #[test]
 fn enforce_budget_ratio_zero_disables_compaction_ok_when_under_overflow() {
     let mut messages = vec![ChatMessage::tool("id1", "a".repeat(300))];
-    let result = enforce_tool_result_context_budget(&mut messages, &[], 100_000, 0, 90);
+    let result = enforce_tool_result_context_budget(&mut messages, &[], 100_000, 0, 90, true);
     assert!(result.is_ok());
 
     match &messages[0] {
@@ -129,7 +129,7 @@ fn enforce_budget_ratio_zero_disables_compaction_ok_when_under_overflow() {
 #[test]
 fn enforce_budget_ratio_zero_errors_on_overflow() {
     let mut messages = vec![ChatMessage::tool("id1", "a".repeat(500))];
-    let result = enforce_tool_result_context_budget(&mut messages, &[], 10, 0, 90);
+    let result = enforce_tool_result_context_budget(&mut messages, &[], 10, 0, 90, true);
     assert!(result.is_err());
     let err = result.unwrap_err();
     let msg = err.to_string();
@@ -145,7 +145,7 @@ fn enforce_budget_compacts_when_over_compaction_threshold() {
         ChatMessage::tool("id1", "a".repeat(300)),
         ChatMessage::tool("id2", "b".repeat(300)),
     ];
-    let result = enforce_tool_result_context_budget(&mut messages, &[], 100, 75, 90);
+    let result = enforce_tool_result_context_budget(&mut messages, &[], 100, 75, 90, true);
     assert!(result.is_ok());
 
     let compacted = messages
@@ -163,14 +163,14 @@ fn enforce_budget_errors_when_over_overflow_even_after_compaction() {
         ChatMessage::tool("id1", TOOL_RESULT_COMPACTION_PLACEHOLDER),
         ChatMessage::tool("id2", "tiny"),
     ];
-    let result = enforce_tool_result_context_budget(&mut messages, &[], 5, 75, 90);
+    let result = enforce_tool_result_context_budget(&mut messages, &[], 5, 75, 90, true);
     assert!(result.is_err());
 }
 
 #[test]
 fn enforce_budget_noop_when_no_tool_results() {
     let mut messages = vec![ChatMessage::user("hello")];
-    let result = enforce_tool_result_context_budget(&mut messages, &[], 100, 75, 90);
+    let result = enforce_tool_result_context_budget(&mut messages, &[], 100, 75, 90, true);
     assert!(result.is_ok());
 
     match &messages[0] {
@@ -182,6 +182,6 @@ fn enforce_budget_noop_when_no_tool_results() {
 #[test]
 fn enforce_budget_noop_when_context_window_zero() {
     let mut messages = vec![ChatMessage::tool("id1", "a".repeat(300))];
-    let result = enforce_tool_result_context_budget(&mut messages, &[], 0, 75, 90);
+    let result = enforce_tool_result_context_budget(&mut messages, &[], 0, 75, 90, true);
     assert!(result.is_ok());
 }

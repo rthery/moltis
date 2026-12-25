@@ -274,6 +274,7 @@ pub async fn run_agent_loop_streaming_with_limits(
             provider.context_window(),
             effective_ratio,
             overflow_ratio,
+            provider.supports_vision(),
         )?;
 
         if let Some(cb) = on_event {

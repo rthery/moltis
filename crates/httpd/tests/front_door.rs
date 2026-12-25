@@ -133,7 +133,12 @@ async fn front_door_gates_http_and_websocket() {
     let addr = start().await;
 
     // HTTP: an API route and a page that is public without a front door.
-    for path in ["/api/sessions", "/login", "/"] {
+    for path in [
+        "/api/sessions",
+        "/api/sessions/main/photos/0/0",
+        "/login",
+        "/",
+    ] {
         assert_eq!(
             http_status(addr, path, None, Some("romain")).await,
             401,

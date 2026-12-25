@@ -8,6 +8,8 @@ const NOTE = { name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("x"
 /** The second machine of the family gateway: answers at once, or stops after a few words when asked to be slow. */
 function startModel() {
 	const asked = [];
+	const model = { blind: false, last: () => last };
+	let last = "";
 	const server = http.createServer((req, res) => {
 		let body = "";
 		req.on("data", (part) => {
@@ -15,6 +17,11 @@ function startModel() {
 		});
 		req.on("end", () => {
 			if (req.method === "GET") return res.end('{"object":"list","data":[{"id":"big","object":"model"}]}');
+			if (model.blind && body.includes('"image_url"')) {
+				res.statusCode = 400;
+				return res.end('{"error":{"message":"image input is not supported: this model is serving without vision"}}');
+			}
+			last = body;
 			const { content } = JSON.parse(body).messages.at(-1);
 			const text = typeof content === "string" ? content : JSON.stringify(content);
 			asked.push(text);
@@ -42,7 +49,9 @@ function startModel() {
 	return new Promise((resolve) => {
 		// The gateway reuses idle connections: Node's 5 s would cut one under a question.
 		server.keepAliveTimeout = 120_000;
-		server.listen(Number(test.info().project.metadata.helperPort), "127.0.0.1", () => resolve({ times, stop }));
+		server.listen(Number(test.info().project.metadata.helperPort), "127.0.0.1", () =>
+			resolve(Object.assign(model, { times, stop })),
+		);
 	});
 }
 
@@ -1026,9 +1035,30 @@ test.describe("Family mode: more than one request can hold", () => {
 		expect(sizes[0]).toBeCloseTo(4 / 3, 1);
 		expect(sizes[1]).toBeCloseTo(5 / 4, 1);
 		await expect(users(page, "what is on these").locator("img")).toHaveCount(3);
+		const history = page.waitForResponse((response) => response.url().includes("/history?"));
 		await page.reload();
 		await waitForChatRendered(page);
-		await expect(users(page, "what is on these").locator("img")).toHaveCount(3);
+		expect((await (await history).body()).length).toBeLessThan(20_000);
+		const shown = users(page, "what is on these").locator("img");
+		await expect(shown).toHaveCount(3);
+		const widths = () => shown.evaluateAll((all) => all.map((img) => img.naturalWidth));
+		await expect.poll(async () => (await widths()).every((width) => width >= 40)).toBe(true);
+	});
+
+	test("a model without vision answers, and the photo stays for the others", async ({ page }) => {
+		model.blind = true;
+		await send(page, "what is on this", [await photo(page, "one.jpg", 1600, 1200)]);
+		await expect(page.locator("#messages .msg.assistant").last()).toContainText("Heard:");
+		await send(page, "and what day is it");
+		await expect.poll(() => model.times("what day is it")).toBe(1);
+		await expect(page.locator("#messages .msg.assistant")).toHaveCount(2);
+		await expect(page.locator("#messages")).not.toContainText("not supported");
+		expect(model.last()).toContain("You cannot open it right now");
+
+		model.blind = false;
+		await send(page, "look again now");
+		await expect.poll(() => model.times("look again now")).toBe(1);
+		expect(model.last()).toContain('"image_url"');
 	});
 
 	test("one the browser cannot open is refused with a reason", async ({ page }) => {

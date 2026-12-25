@@ -561,6 +561,11 @@ const MAX_IMAGE_TOKENS: usize = 4_096;
 
 #[must_use]
 pub(crate) fn estimate_message_tokens(message: &ChatMessage) -> usize {
+    message_tokens(message, true)
+}
+
+/// `sees`: whether the model takes images. One that does not gets a line in their place.
+fn message_tokens(message: &ChatMessage, sees: bool) -> usize {
     let ChatMessage::User {
         content: UserContent::Multimodal(parts),
         ..
@@ -573,6 +578,7 @@ pub(crate) fn estimate_message_tokens(message: &ChatMessage) -> usize {
         .map(|part| match part {
             ContentPart::Text(text) => estimate_prompt_text_tokens(text),
             // Its size in the prompt depends on its pixels, not on its bytes.
+            ContentPart::Image { .. } if !sees => 0,
             ContentPart::Image { data, .. } => data.len().div_ceil(4).min(MAX_IMAGE_TOKENS),
         })
         .sum()
@@ -582,8 +588,12 @@ pub(crate) fn estimate_message_tokens(message: &ChatMessage) -> usize {
 pub(crate) fn estimate_prompt_tokens(
     messages: &[ChatMessage],
     tool_schemas: &[serde_json::Value],
+    sees: bool,
 ) -> usize {
-    let message_tokens: usize = messages.iter().map(estimate_message_tokens).sum();
+    let message_tokens: usize = messages
+        .iter()
+        .map(|message| message_tokens(message, sees))
+        .sum();
     let tool_tokens: usize = tool_schemas
         .iter()
         .map(|schema| estimate_prompt_text_tokens(&schema.to_string()))
@@ -651,6 +661,7 @@ pub(crate) fn enforce_tool_result_context_budget(
     context_window: u32,
     compaction_ratio: usize,
     overflow_ratio: usize,
+    sees: bool,
 ) -> Result<(), AgentRunError> {
     let context_window = context_window as usize;
     if context_window == 0 || !has_tool_result_messages(messages) {
@@ -660,7 +671,7 @@ pub(crate) fn enforce_tool_result_context_budget(
     // Allow disabling per-iteration compaction entirely via config (ratio = 0).
     if compaction_ratio == 0 {
         let overflow_budget = context_window.saturating_mul(overflow_ratio) / 100;
-        let current_tokens = estimate_prompt_tokens(messages, tool_schemas);
+        let current_tokens = estimate_prompt_tokens(messages, tool_schemas, sees);
         if current_tokens > overflow_budget {
             return Err(AgentRunError::ContextWindowExceeded(format!(
                 "preemptive context overflow: estimated prompt size {current_tokens} tokens \
@@ -671,7 +682,7 @@ pub(crate) fn enforce_tool_result_context_budget(
     }
     let compaction_budget = context_window.saturating_mul(compaction_ratio) / 100;
     let overflow_budget = context_window.saturating_mul(overflow_ratio) / 100;
-    let current_tokens = estimate_prompt_tokens(messages, tool_schemas);
+    let current_tokens = estimate_prompt_tokens(messages, tool_schemas, sees);
 
     if current_tokens > compaction_budget {
         let needed = current_tokens.saturating_sub(compaction_budget);
@@ -686,7 +697,7 @@ pub(crate) fn enforce_tool_result_context_budget(
         );
     }
 
-    let post_compaction_tokens = estimate_prompt_tokens(messages, tool_schemas);
+    let post_compaction_tokens = estimate_prompt_tokens(messages, tool_schemas, sees);
     if post_compaction_tokens > overflow_budget {
         return Err(AgentRunError::ContextWindowExceeded(format!(
             "preemptive context overflow: estimated prompt size {post_compaction_tokens} tokens exceeds {overflow_budget} token budget after tool-result compaction"
@@ -816,12 +827,26 @@ mod tests {
         };
         let mut parts = vec![ContentPart::Text("what is on these".into())];
         parts.extend((0..5).map(|_| photo(800_000)));
-        let mut messages = vec![ChatMessage::user_multimodal(parts)];
-        assert_eq!(
-            estimate_prompt_tokens(&messages, &[]),
-            4 + 5 * MAX_IMAGE_TOKENS
+        let mut messages = vec![
+            ChatMessage::user_multimodal(parts),
+            ChatMessage::tool("call", "two events"),
+        ];
+        let words = estimate_prompt_tokens(&messages, &[], false);
+        let tokens = estimate_prompt_tokens(&messages, &[], true);
+        assert_eq!(tokens, words + 5 * MAX_IMAGE_TOKENS);
+        assert!(
+            enforce_tool_result_context_budget(&mut messages, &[], 65_536, 75, 90, true).is_ok()
         );
-        assert!(enforce_tool_result_context_budget(&mut messages, &[], 65_536, 75, 90).is_ok());
+        // Five photos are more than this window, for a model that would see them.
+        assert!(
+            enforce_tool_result_context_budget(&mut messages, &[], 8_192, 75, 90, false).is_ok()
+        );
+        assert!(
+            matches!(&messages[1], ChatMessage::Tool { content, .. } if content == "two events")
+        );
+        assert!(
+            enforce_tool_result_context_budget(&mut messages, &[], 8_192, 75, 90, true).is_err()
+        );
         assert_eq!(
             estimate_message_tokens(&ChatMessage::user_multimodal(vec![photo(400)])),
             100

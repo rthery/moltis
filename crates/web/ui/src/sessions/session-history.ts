@@ -1,6 +1,7 @@
 // ── Session history: loading, caching, pagination ─────────────────
 
 import { chatAddMsg } from "../chat-ui";
+import { familyMode } from "../gon";
 import * as S from "../state";
 import {
 	clearSessionHistory,
@@ -174,6 +175,7 @@ export async function fetchSessionHistoryViaHttp(
 	if (Number.isInteger(opts.limit) && (opts.limit as number) > 0) {
 		query.set("limit", String(opts.limit));
 	}
+	if (familyMode()) query.set("photo_links", "true");
 	let url = `/api/sessions/${encodeURIComponent(key)}/history`;
 	const qs = query.toString();
 	if (qs) url += `?${qs}`;

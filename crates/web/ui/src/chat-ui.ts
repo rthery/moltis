@@ -498,13 +498,18 @@ function appendHtmlContent(el: HTMLElement, htmlContent: string): void {
 	el.appendChild(textDiv);
 }
 
-function appendImageAttachments(el: HTMLElement, images: ImageAttachment[]): void {
+export function appendImageAttachments(el: HTMLElement, images: ImageAttachment[]): void {
 	if (images.length === 0) return;
 	const thumbRow = document.createElement("div");
 	thumbRow.className = "msg-image-row";
 	for (const img of images) {
 		const thumb = document.createElement("img");
 		thumb.className = "msg-image-thumb";
+		if (!img.dataUrl.startsWith("data:")) {
+			// Its place is kept, so that the chat does not move when it comes.
+			thumb.loading = "lazy";
+			thumb.style.height = "90px";
+		}
 		thumb.src = img.dataUrl;
 		thumb.alt = img.name;
 		thumbRow.appendChild(thumb);

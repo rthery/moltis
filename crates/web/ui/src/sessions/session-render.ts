@@ -2,6 +2,7 @@
 
 import {
 	appendChannelFooter,
+	appendImageAttachments,
 	appendReasoningDisclosure,
 	appendSanitizedHtml,
 	chatAddMsg,
@@ -200,18 +201,7 @@ function renderHistoryUserMessage(msg: UserMsg): HTMLElement | null {
 				appendSanitizedHtml(textWrap, renderMarkdown(text));
 				el.appendChild(textWrap);
 			}
-			if (images.length > 0) {
-				const thumbRow = document.createElement("div");
-				thumbRow.className = "msg-image-row";
-				for (const img of images) {
-					const thumb = document.createElement("img");
-					thumb.className = "msg-image-thumb";
-					thumb.src = img.dataUrl;
-					thumb.alt = img.name;
-					thumbRow.appendChild(thumb);
-				}
-				el.appendChild(thumbRow);
-			}
+			appendImageAttachments(el, images);
 		}
 	} else if (images.length > 0) {
 		el = chatAddMsgWithImages("user", text ? renderMarkdown(text) : "", images);
