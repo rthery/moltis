@@ -269,6 +269,221 @@ test.describe("Family mode: the server restarts", () => {
 	});
 });
 
+/** The page's connections, one after the other. `each` gets the page's side, the server's, and its number. */
+async function connections(page, each) {
+	let count = 0;
+	await page.routeWebSocket(/\/ws\/chat/, (ws) => each(ws, count++));
+}
+
+/** An unsent message already on the device. */
+function leave(page, message) {
+	return page.addInitScript((entry) => {
+		if (sessionStorage.getItem("left")) return;
+		sessionStorage.setItem("left", "1");
+		const user = encodeURIComponent(window.__MOLTIS__?.family?.user || entry.user);
+		localStorage.setItem("vesta_member", user);
+		localStorage.setItem(`vesta_unsent:${user}`, JSON.stringify([entry]));
+	}, message);
+}
+
+test.describe("Family mode: messages on a bad connection", () => {
+	test("before the connection, the box is the one of the chat in the address", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await page.locator("#chatInput").fill("for the main chat");
+		await createSession(page);
+		const other = new URL(page.url()).pathname;
+		await page.locator("#chatInput").fill("for the other chat");
+		await page.evaluate(() => window.__moltis_modules.sessions.switchSession("main"));
+
+		let open = false;
+		const sent = [];
+		await connections(page, (ws) => {
+			if (!open) return ws.close();
+			const server = ws.connectToServer();
+			ws.onMessage((data) => {
+				const frame = JSON.parse(data);
+				if (frame.method !== "chat.send") return server.send(data);
+				sent.push(frame.params);
+				ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { runId: "r" } }));
+			});
+		});
+		await page.goto(other);
+		const input = page.locator("#chatInput");
+		await expect(input).toHaveValue("for the other chat");
+		await input.fill("for the other chat, sent");
+		await input.press("Enter");
+		open = true;
+		await expect.poll(() => sent.length, { timeout: 30_000 }).toBe(1);
+		expect(sent[0].text).toBe("for the other chat, sent");
+		expect(other).toContain(sent[0]._session_key.replace("session:", ""));
+		await page.evaluate(() => window.__moltis_modules.sessions.switchSession("main"));
+		await expect(input).toHaveValue("for the main chat");
+	});
+
+	test("a connection that stops answering is replaced, and the message runs once", async ({ page }) => {
+		test.setTimeout(90_000);
+		const model = await startModel();
+		try {
+			const ids = [];
+			const unanswered = new Set();
+			await connections(page, (ws, number) => {
+				const server = ws.connectToServer();
+				ws.onMessage((data) => {
+					const frame = JSON.parse(data);
+					if (frame.method === "chat.send") {
+						ids.push([number, frame.params._message_id]);
+						if (number === 0) unanswered.add(frame.id);
+					}
+					server.send(data);
+				});
+				server.onMessage((data) => {
+					if (!(number === 0 && unanswered.size)) ws.send(data);
+				});
+			});
+			await newChat(page);
+			await page.evaluate(() => {
+				window.__moltisTestRpcTimeoutMs = 700;
+			});
+			await page.locator("#chatInput").fill("into the void");
+			await page.locator("#sendBtn").click();
+			await expect.poll(() => ids.map(([number]) => number), { timeout: 30_000 }).toEqual([0, 0, 0, 1]);
+			expect(new Set(ids.map(([, id]) => id)).size).toBe(1);
+			await connected(page);
+			await expect(page.locator("#messages .msg.assistant", { hasText: "into the void" })).toBeVisible();
+			await expect(page.locator("#chatInput")).toHaveValue("");
+			await expect(users(page, "into the void")).toHaveCount(1);
+			expect(model.times("into the void")).toBe(1);
+			await expect.poll(() => stored(page)).not.toContain("vesta_unsent");
+		} finally {
+			await model.stop();
+		}
+	});
+
+	test("someone else's Vesta gets nothing of this page, which reloads", async ({ page }) => {
+		const asked = [];
+		await connections(page, (ws, number) => {
+			const server = ws.connectToServer();
+			ws.onMessage((data) => {
+				const frame = JSON.parse(data);
+				if (number === 1) asked.push(frame.method);
+				if (frame.method !== "chat.send") return server.send(data);
+				if (number === 0) return ws.close();
+				ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { runId: "r" } }));
+			});
+			server.onMessage((data) => {
+				const frame = JSON.parse(data);
+				if (number === 1 && frame.payload?.type === "hello-ok") {
+					expect(frame.payload.extensions.vestaUser).toBeTruthy();
+					frame.payload.extensions.vestaUser = "someone-else";
+				}
+				ws.send(JSON.stringify(frame));
+			});
+		});
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await page.evaluate(() => {
+			window.samePage = true;
+		});
+		await page.locator("#chatInput").fill("not for them");
+		await page.locator("#sendBtn").click();
+		await expect
+			.poll(() => page.evaluate(() => window.samePage).catch(() => true), { timeout: 30_000 })
+			.toBeUndefined();
+		expect(asked).toEqual(["connect"]);
+	});
+
+	test("a full storage does not lose what is sent during a cut", async ({ page }) => {
+		let open = true;
+		const sent = [];
+		let current = null;
+		await connections(page, (ws) => {
+			if (!open) return ws.close();
+			current = ws;
+			const server = ws.connectToServer();
+			ws.onMessage((data) => {
+				const frame = JSON.parse(data);
+				if (frame.method !== "chat.send") return server.send(data);
+				sent.push(frame.params.text);
+				ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { runId: "r" } }));
+			});
+		});
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await page.evaluate(() => {
+			const { setItem } = Storage.prototype;
+			Storage.prototype.setItem = function (key, value) {
+				if (key.startsWith("vesta_")) throw new DOMException("full", "QuotaExceededError");
+				setItem.call(this, key, value);
+			};
+		});
+		open = false;
+		await current.close();
+		await cut(page);
+		await page.locator("#chatInput").fill("no room for this");
+		await page.locator("#chatInput").press("Enter");
+		await expect(users(page, "no room for this")).toContainText("as soon as the connection is back");
+		open = true;
+		await expect.poll(() => sent, { timeout: 30_000 }).toEqual(["no room for this"]);
+	});
+
+	test("a command stays in the box during a cut", async ({ page }) => {
+		let open = true;
+		const sent = [];
+		let current = null;
+		await connections(page, (ws) => {
+			if (!open) return ws.close();
+			current = ws;
+			const server = ws.connectToServer();
+			ws.onMessage((data) => {
+				if (JSON.parse(data).method === "chat.send") sent.push(data);
+				else server.send(data);
+			});
+		});
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		open = false;
+		await current.close();
+		await cut(page);
+		const input = page.locator("#chatInput");
+		await input.fill("/sh date");
+		await input.press("Enter");
+		await expect(page.getByText("Commands can be run once the connection is back")).toBeVisible();
+		await expect(input).toHaveValue("/sh date");
+		await expect(users(page, "date")).toHaveCount(0);
+		expect(await stored(page)).not.toContain("vesta_unsent");
+		open = true;
+		await connected(page);
+		await expect(input).toHaveValue("/sh date");
+		expect(sent).toEqual([]);
+	});
+
+	test("two quick reconnections give an old message back once", async ({ page }) => {
+		const text = "written this morning";
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		const user = await page.evaluate(() => window.__MOLTIS__.family.user);
+		await leave(page, { user, id: "old-1", key: "main", text, files: 0, at: Date.now() - 2 * 60 * 60_000 });
+		let asked = 0;
+		await page.route(/\/api\/sessions\/[^/]+\/history\?.*limit=120/, async (route) => {
+			asked++;
+			await new Promise((done) => setTimeout(done, 4_000));
+			await route.continue().catch(() => undefined);
+		});
+		await connections(page, (ws, number) => {
+			ws.connectToServer();
+			if (number === 0) setTimeout(() => ws.close(), 1_500);
+		});
+		await page.reload();
+		const input = page.locator("#chatInput");
+		await expect(input).toHaveValue(text, { timeout: 30_000 });
+		await connected(page);
+		await page.waitForTimeout(5_000);
+		await expect(input).toHaveValue(text);
+		expect(asked).toBeGreaterThan(0);
+	});
+});
+
 test.describe("Family mode: drafts", () => {
 	test("each chat keeps its own, and New chat goes back to the unsent one", async ({ page, context }) => {
 		await page.goto("/chats/main");

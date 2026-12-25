@@ -225,6 +225,7 @@ export default {
 			lostFile: "附加的文件未保留，请重新添加。",
 			lostFiles: "附加的 {{count}} 个文件未保留，请重新添加。",
 			filesWait: "连接恢复后才能发送文件。您的消息已保留。",
+			commandsWait: "连接恢复后才能运行命令。您的命令已保留。",
 			cut: "{{name}} 在回答前重启了。请再问一次。",
 			privateEnded: "{{name}} 重启后，私密聊天已结束。现在是普通聊天。",
 		},

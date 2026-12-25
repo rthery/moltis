@@ -10,7 +10,7 @@ use {
 use {
     moltis_gateway::auth::{AuthIdentity, AuthMethod},
     moltis_protocol::{
-        ConnectParams, ConnectParamsV4, ErrorShape, EventFrame, Extensions, Features, GatewayFrame,
+        ConnectParams, ConnectParamsV4, ErrorShape, EventFrame, Features, GatewayFrame,
         HANDSHAKE_TIMEOUT_MS, HelloAuth, HelloOk, KNOWN_EVENTS, MAX_PAYLOAD_BYTES,
         PROTOCOL_VERSION, Policy, ResponseFrame, ServerInfo, error_codes, roles, scopes,
     },
@@ -909,7 +909,11 @@ pub async fn handle_connection(
         canvas_host_url: None,
         auth: Some(hello_auth),
         policy: Policy::default(),
-        extensions: Extensions::new(),
+        // Whose Vesta this is: a page opened by someone else reloads.
+        extensions: moltis_auth::front_door::get()
+            .map(|front_door| ("vestaUser".to_owned(), front_door.owner().into()))
+            .into_iter()
+            .collect(),
     };
     #[allow(clippy::unwrap_used)] // serializing known-valid struct
     let hello_val = serde_json::to_value(&hello).unwrap();

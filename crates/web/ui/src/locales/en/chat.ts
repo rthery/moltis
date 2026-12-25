@@ -227,6 +227,7 @@ export default {
 			lostFile: "A file was attached and is not kept. Add it again.",
 			lostFiles: "{{count}} files were attached and are not kept. Add them again.",
 			filesWait: "Files can be sent once the connection is back. Your message is kept.",
+			commandsWait: "Commands can be run once the connection is back. Yours is kept.",
 			cut: "{{name}} restarted before answering. Ask again to get the answer.",
 			privateEnded: "The private chat ended when {{name}} restarted. This is an ordinary chat now.",
 		},

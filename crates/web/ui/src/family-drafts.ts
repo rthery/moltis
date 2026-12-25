@@ -25,6 +25,8 @@ export interface Unsent extends Draft {
 
 /** Private chats leave nothing on the device, even once a restart made them ordinary. */
 const privateHere = new Set<string>();
+const ordinary = new Set<string>();
+/** Private chats, chats nobody described yet, and what the storage refused. */
 const inMemory = new Map<string, Draft>();
 let closed = false;
 
@@ -36,13 +38,33 @@ function draftKey(chat: string): string {
 	return `${DRAFT}${member()}:${chat}`;
 }
 
-function store(key: string, value: string): void {
-	if (closed) return;
+/** False when the storage is full or off. */
+function store(key: string, value: string): boolean {
+	if (closed) return true;
 	try {
 		localStorage.setItem(key, value);
+		return true;
 	} catch {
-		// Storage is full or off: the text stays in the page.
+		return false;
 	}
+}
+
+/** Known not to be private: only then may its words stay on the device. */
+export function isOrdinary(chat: string): boolean {
+	return !privateHere.has(chat) && (ordinary.has(chat) || localStorage.getItem(NEW_CHAT + member()) === chat);
+}
+
+/** The server lists the chat as an ordinary one. */
+export function markOrdinary(chat: string): void {
+	if (ordinary.has(chat) || privateHere.has(chat)) return;
+	ordinary.add(chat);
+	const draft = inMemory.get(chat);
+	if (draft) keepDraft(chat, draft);
+}
+
+function keepDraft(chat: string, draft: Draft): void {
+	if (isOrdinary(chat) && store(draftKey(chat), JSON.stringify(draft))) inMemory.delete(chat);
+	else inMemory.set(chat, draft);
 }
 
 function parse<T>(raw: string | null): T | null {
@@ -71,9 +93,7 @@ export function writeDraft(chat: string, text: string, files: number): void {
 	}
 	const before = readDraft(chat);
 	if (before?.text === text && before.files === files) return;
-	const draft: Draft = { text, files, at: Date.now() };
-	if (privateHere.has(chat)) inMemory.set(chat, draft);
-	else store(draftKey(chat), JSON.stringify(draft));
+	keepDraft(chat, { text, files, at: Date.now() });
 }
 
 export function dropDraft(chat: string): void {
@@ -86,14 +106,22 @@ export function listUnsent(): readonly Unsent[] {
 	return Array.isArray(list) ? list.filter(isKept) : [];
 }
 
-function writeUnsent(list: readonly Unsent[]): void {
-	if (list.length) store(UNSENT + member(), JSON.stringify(list));
-	else localStorage.removeItem(UNSENT + member());
+function writeUnsent(list: readonly Unsent[]): boolean {
+	if (list.length) return store(UNSENT + member(), JSON.stringify(list));
+	localStorage.removeItem(UNSENT + member());
+	return true;
 }
 
-export function addUnsent(message: Unsent): void {
-	writeUnsent([...listUnsent(), message]);
-	if (localStorage.getItem(NEW_CHAT + member()) === message.key) localStorage.removeItem(NEW_CHAT + member());
+/** False when it may not or cannot stay on the device: the caller keeps it. */
+export function addUnsent(message: Unsent): boolean {
+	if (!isOrdinary(message.key)) return false;
+	ordinary.add(message.key);
+	notNewAnymore(message.key);
+	return writeUnsent([...listUnsent(), message]);
+}
+
+function notNewAnymore(chat: string): void {
+	if (localStorage.getItem(NEW_CHAT + member()) === chat) localStorage.removeItem(NEW_CHAT + member());
 }
 
 export function dropUnsent(id: string): void {
@@ -103,6 +131,7 @@ export function dropUnsent(id: string): void {
 }
 
 export function rememberNewChat(chat: string): void {
+	ordinary.add(chat);
 	store(NEW_CHAT + member(), chat);
 }
 
@@ -116,6 +145,7 @@ export function unsentNewChat(): string | null {
 export function keepInMemory(chat: string): void {
 	const draft = readDraft(chat);
 	forgetChat(chat);
+	notNewAnymore(chat);
 	privateHere.add(chat);
 	if (draft) inMemory.set(chat, draft);
 }
@@ -139,10 +169,14 @@ export function forgetMember(): void {
 	for (const key of UNNAMED) localStorage.removeItem(key);
 }
 
-/** At start: drops what is too old, and what the page kept for another member of a shared device. */
+/** At start: drops what is too old, and all that another member left on a shared device. */
 export function claimDevice(): void {
+	const mine = [`${DRAFT}${member()}:`, UNSENT + member(), NEW_CHAT + member()];
+	const isMine = (key: string): boolean => key.startsWith(mine[0]) || key === mine[1] || key === mine[2];
 	for (const key of Object.keys(localStorage)) {
-		if (key.startsWith(DRAFT)) {
+		if ([DRAFT, UNSENT, NEW_CHAT].some((prefix) => key.startsWith(prefix)) && !isMine(key)) {
+			localStorage.removeItem(key);
+		} else if (key.startsWith(DRAFT)) {
 			if (!isKept(parse<Draft>(localStorage.getItem(key)))) localStorage.removeItem(key);
 		} else if (key.startsWith(UNSENT)) {
 			const list = parse<Unsent[]>(localStorage.getItem(key));
