@@ -34,7 +34,7 @@ fn cleaned(params: serde_json::Value) -> serde_json::Value {
 }
 
 /// Whether `ready` is `asked` with nothing but a size and a version put to each path of
-/// `argument`, in the same order.
+/// `argument`, in the same order. A path named again is there once.
 fn only_describes(
     asked: &serde_json::Map<String, serde_json::Value>,
     ready: &serde_json::Map<String, serde_json::Value>,
@@ -56,10 +56,18 @@ fn only_describes(
         let (Some(asked), Some(ready)) = (asked.as_array(), ready.as_array()) else {
             return false;
         };
-        asked.len() == ready.len()
-            && asked.iter().zip(ready).all(|(asked, ready)| {
-                described(ready) && path(asked).is_some_and(|p| path(ready) == Some(p))
-            })
+        let mut paths: Vec<Option<String>> = Vec::with_capacity(asked.len());
+        for file in asked {
+            let path = path(file);
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        paths.len() == ready.len()
+            && paths
+                .iter()
+                .zip(ready)
+                .all(|(asked, ready)| described(ready) && asked.is_some() && path(ready) == *asked)
     };
     asked.len() == ready.len()
         && asked.iter().all(|(key, value)| {
@@ -827,6 +835,22 @@ mod tests {
         wanted["_session_key"] = "s1".into();
         let ready = prepare(&asked, serde_json::json!({ "arguments": good })).await;
         assert_eq!(ready.unwrap(), wanted);
+
+        // A file named again is there once; it does not hide another one.
+        let mut twice = asked.clone();
+        twice["files"] = serde_json::json!(["p", file("p"), "q", "p"]);
+        let ready = prepare(&twice, serde_json::json!({ "arguments": good })).await;
+        assert_eq!(ready.unwrap(), wanted);
+        for files in [
+            serde_json::json!([file("p"), file("p"), file("q"), file("p")]),
+            serde_json::json!([file("p")]),
+            serde_json::json!([file("p"), file("r")]),
+        ] {
+            let mut bad = good.clone();
+            bad["files"] = files.clone();
+            let refused = prepare(&twice, serde_json::json!({ "arguments": bad })).await;
+            assert!(refused.is_err(), "{files}");
+        }
 
         for (key, value) in [
             ("to", serde_json::json!(["eve@x"])),

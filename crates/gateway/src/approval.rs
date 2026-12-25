@@ -909,6 +909,23 @@ mod tests {
     }
 
     #[test]
+    fn a_card_names_each_file_with_its_size() {
+        let path = "family/Docs/lease é.pdf";
+        let args = serde_json::json!({
+            "to": ["a@x"], "attachments": [{"path": path, "size": 245_678, "version": "v7"}],
+        });
+        let mut call = mcp_call("mcp__nuntium__mail_send_files", &args, "session:a", true);
+        call.confirm = Some("Send to {to} with the files {attachments}");
+        let details = mcp_prompt_details(&call, 120);
+        let summary = details["summary"].as_str().unwrap_or_default();
+        assert!(
+            summary.contains(path) && summary.contains("245678"),
+            "{summary}"
+        );
+        assert_eq!(details["canRemember"], false);
+    }
+
+    #[test]
     fn french_card_must_show_the_same_arguments() {
         let args = serde_json::json!({"name": "<b>No\u{202E}l</b>", "count": 25, "note": "x"});
         let details = |title: &str, confirm: &str| {
