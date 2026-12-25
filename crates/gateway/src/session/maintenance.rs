@@ -130,6 +130,9 @@ impl LiveSessionService {
         }
 
         let new_key = format!("session:{}", uuid::Uuid::new_v4());
+        // First, so that the copy is never open to the model.
+        let state = self.state_store.as_deref();
+        moltis_chat::copy_emergency(state, parent_key, &new_key, &messages).await;
         let forked_messages: Vec<Value> = messages[..fork_point].to_vec();
 
         self.store

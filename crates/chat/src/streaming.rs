@@ -36,7 +36,6 @@ use crate::{
         send_retry_status_to_channels,
     },
     chat_error::parse_chat_error,
-    emergency::Reply,
     message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
     prompt::prompt_build_limits_from_config,
@@ -142,10 +141,10 @@ pub(crate) async fn run_streaming(
     terminal_runs: &Arc<RwLock<HashSet<String>>>,
     private_context: bool,
     hook_registry: Option<Arc<moltis_common::hooks::HookRegistry>>,
-    emergency: Option<Reply>,
+    emergency: Option<String>,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
-    let is_told = Reply::is_fixed(emergency.as_ref());
+    let is_told = emergency.is_some();
 
     // ── Memory prefetch (same logic as run_with_tools) ───────────
     let mut memory_text_with_prefetch: Option<String> = None;
@@ -230,10 +229,9 @@ pub(crate) async fn run_streaming(
     // it stays positionally stable, preserving KV cache prefix matching for
     // local LLMs (llama.cpp, Ollama, LM Studio) and prompt-cache hits for
     // cloud providers.
-    let noted_user_content = prepend_turn_notes(user_content.clone(), &[
-        conversation_note(desired_reply_medium),
-        Reply::note(emergency.as_ref()),
-    ]);
+    let noted_user_content = prepend_turn_notes(user_content.clone(), &[conversation_note(
+        desired_reply_medium,
+    )]);
     let provider = crate::emergency::guard(provider, emergency);
     let effective_user_content = moltis_agents::prompt::prepend_datetime_to_user_content(
         &noted_user_content,

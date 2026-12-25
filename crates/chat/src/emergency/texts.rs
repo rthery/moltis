@@ -1,5 +1,5 @@
 //! Every text said in an emergency (PEN-747), in French then in English. After the first one:
-//! no gesture, nothing to open, take or go to, no promise, no secret.
+//! no gesture, nothing at home to open, take or go to, no promise, no secret.
 
 use super::Emergency;
 
@@ -17,7 +17,14 @@ pub(super) enum Said {
     Over,
     /// They say there was none.
     Denied,
+    /// It was long ago, and the chat stays closed to the model.
+    Ended,
 }
+
+pub(super) const NEW_CHAT: [&str; 2] = [
+    " Pour me parler d'autre chose, ouvre une nouvelle discussion.",
+    " To talk about something else, start a new chat.",
+];
 
 /// How many texts there are for someone who goes on writing.
 pub(super) const AGAIN: usize = 3;
@@ -47,11 +54,24 @@ impl Emergency {
             Said::First => self.first(),
             Said::Again(told) => self.again(told),
             Said::Called => self.called(),
-            Said::Thanks => self.thanks(),
+            Said::Thanks | Said::Ended => self.thanks(),
             Said::Over => self.over(),
             Said::Denied => self.denied(),
         };
         pick(french, texts)
+    }
+
+    /// The whole of what is said, with the number of `also`, another emergency it may be.
+    pub(super) fn whole_text(self, also: Option<Self>, said: Said, french: bool) -> String {
+        let also = match (also, said) {
+            (_, Said::Denied) | (None, _) => "",
+            (Some(other), _) => other.also(french),
+        };
+        let new_chat = match said {
+            Said::Again(2..) | Said::Over | Said::Ended => pick(french, NEW_CHAT),
+            _ => "",
+        };
+        format!("{}{also}{new_chat}", self.text(said, french))
     }
 
     const fn first(self) -> [&'static str; 2] {

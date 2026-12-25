@@ -14,7 +14,7 @@ use {
 use {
     super::*,
     crate::{
-        brief, dates::whole_text, emergency::Reply, language::written_language,
+        brief, dates::whole_text, language::written_language,
         memory_tools::install_agent_scoped_memory_tools, prompt::move_user_to_first_message,
     },
 };
@@ -200,31 +200,27 @@ impl LiveChatService {
         })
     }
 
-    /// How a message is answered when it is about an emergency, or follows one, in the family's
-    /// instances only. A photo without a word follows one too.
+    /// What is said in place of the model to a message about an emergency, or after one, in the
+    /// family's instances only. A photo without a word comes after one too.
     pub(super) async fn emergency_reply(
         &self,
         session_key: &str,
+        history: &[Value],
         message: &moltis_agents::UserContent,
         context: &PromptRuntimeContext,
-    ) -> Option<Reply> {
+    ) -> Option<String> {
         if !moltis_auth::front_door::enabled() {
             return None;
         }
         let text = whole_text(message);
         let french = |language| language != moltis_config::AnswerLanguage::En;
-        self.alarms
-            .reply(
-                session_key,
-                self.session_state_store.as_deref(),
-                &text,
-                [
-                    written_language(&text).map(french),
-                    context.host.answer_language.map(french),
-                ],
-                chrono::Utc::now().timestamp_millis(),
-            )
-            .await
+        let languages = [
+            written_language(&text).map(french),
+            context.host.answer_language.map(french),
+        ];
+        let store = self.session_state_store.as_deref();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        crate::emergency::reply(session_key, store, history, &text, languages, now_ms).await
     }
 
     /// Tells the model what is going on at home, in the family's instances only. `keep` when

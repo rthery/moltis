@@ -50,7 +50,6 @@ use crate::{
     },
     chat_error::parse_chat_error,
     dates::{date_history, date_message, stored_text, user_text},
-    emergency::Reply,
     memory_tools::{effective_tool_mode, install_agent_scoped_memory_tools, may_search_memory},
     message::{apply_voice_reply_suffix, conversation_note, prepend_turn_notes},
     models::DisabledModelsStore,
@@ -128,7 +127,7 @@ pub(crate) async fn run_with_tools(
     sender_name: Option<String>,
     tool_controls: Option<AgentToolControls>,
     private_context: bool,
-    emergency: Option<Reply>,
+    emergency: Option<String>,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
     let skills = if private_context {
@@ -137,7 +136,7 @@ pub(crate) async fn run_with_tools(
         &[]
     };
     let runtime_limits = persona.config.agent_runtime_limits(agent_id);
-    let is_told = Reply::is_fixed(emergency.as_ref());
+    let is_told = emergency.is_some();
     info!(
         agent_id,
         timeout_secs = runtime_limits.timeout_secs,
@@ -1046,7 +1045,6 @@ pub(crate) async fn run_with_tools(
         recalled_context.as_deref(),
         conversation_note(desired_reply_medium),
         named_dates.as_deref(),
-        Reply::note(emergency.as_ref()),
     ]);
     let sent_at = chrono::Utc::now();
     let effective_user_content = date_message(

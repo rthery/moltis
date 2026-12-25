@@ -10,18 +10,6 @@ fn given(kind: Emergency, said: Said) -> Option<(Emergency, Said)> {
     Some((kind, said))
 }
 
-/// The kind and the text of ours that `turn` is.
-fn ours(turn: Option<Turn>) -> Option<(Emergency, Said)> {
-    match turn? {
-        Turn::Answer { found, said } => Some((found.kind, said)),
-        Turn::Noted(_) => None,
-    }
-}
-
-fn is_noted(turn: Option<Turn>, expected: &str) -> bool {
-    matches!(turn, Some(Turn::Noted(note)) if note == expected)
-}
-
 /// One message a line: what it is about, then the message.
 const URGENT: &str = include_str!("emergency_tests/urgent.txt");
 const CALM: &str = include_str!("emergency_tests/calm.txt");
@@ -169,7 +157,7 @@ fn every_text_gives_its_number_and_is_told_from_the_others() {
                 let given = numbers(text);
                 let expected = if (kind, said) == (Emergency::Attempt, Said::Over) {
                     Said::Again(1)
-                } else if kind.is_talk() {
+                } else if matches!(kind, Emergency::DarkThoughts | Emergency::Child) {
                     said
                 } else if matches!(said, Said::Again(_)) {
                     Said::Again(1)
@@ -189,12 +177,7 @@ fn every_text_gives_its_number_and_is_told_from_the_others() {
             let given = numbers(kind.text(Said::First, french));
             assert!(kind.numbers().iter().all(|n| given.contains(n)), "{kind:?}");
             for other in Emergency::ALL {
-                let found = Found {
-                    kind,
-                    also: Some(other),
-                    named: true,
-                };
-                let text = found.text(Said::First, french);
+                let text = kind.whole_text(Some(other), Said::First, french);
                 assert!(numbers(&text).contains(&other.numbers()[0]), "{text}");
                 assert_eq!(Emergency::told_by(&text), Some((kind, Said::First, french)));
             }
@@ -245,24 +228,36 @@ fn numbers(text: &str) -> Vec<u16> {
 
 const NOW: i64 = 1_800_000_000_000;
 
-/// What the last of `messages` is, written at `NOW` as all of them.
-fn last(messages: &[&str]) -> Option<Turn> {
+/// What is said to the last of `messages`, all written at `NOW`.
+fn last(messages: &[&str]) -> Option<(Emergency, Said)> {
     let mut alarm = None;
-    let mut turn = None;
+    let mut last = None;
     for message in messages {
-        turn = None;
-        if let Some((next, kept)) = super::turn(message, alarm.as_ref(), NOW) {
-            alarm = Some(kept);
-            turn = Some(next);
+        last = None;
+        if let Some((said, next)) = turn(message, alarm.as_ref(), NOW) {
+            last = given(next.kind, said);
+            alarm = Some(next);
         }
     }
-    turn
+    last
 }
 
-/// What `message` is after `first` and `between`.
-fn after(first: &str, between: &[&str], message: &str) -> Option<Turn> {
+/// What is said to `message` after `first` and `between`.
+fn after(first: &str, between: &[&str], message: &str) -> Option<(Emergency, Said)> {
     assert!(detect(first).is_some(), "{first}");
     last(&[&[first], between, &[message]].concat())
+}
+
+/// The whole text given to the last of `messages`.
+fn text(messages: &[&str]) -> String {
+    let mut alarm: Option<Alarm> = None;
+    let mut text = String::new();
+    for message in messages {
+        let (said, next) = turn(message, alarm.as_ref(), NOW).unwrap();
+        text = next.kind.whole_text(next.also, said, true);
+        alarm = Some(next);
+    }
+    text
 }
 
 const FIRST: [(&str, Emergency); 7] = [
@@ -285,6 +280,20 @@ fn the_next_messages_of_an_emergency_never_reach_the_model() {
         for (message, said) in [
             ("je fais quoi ?", Said::Again(1)),
             ("they don't answer", Said::Again(1)),
+            ("non", Said::Again(1)),
+            ("no", Said::Again(1)),
+            ("mais non !", Said::Again(1)),
+            ("je plaisante", Said::Again(1)),
+            ("je rigole pas", Said::Again(1)),
+            ("je parlais de mon beau-père", Said::Again(1)),
+            ("Mon mari me dit c'est pas urgent", Said::Again(1)),
+            ("there is no emergency room near here", Said::Again(1)),
+            ("fausse alerte, mais il est tout pâle", Said::Again(1)),
+            ("tu te trompes, le 15 répond pas", Said::Again(1)),
+            ("tu as mal compris, viens vite", Said::Again(1)),
+            ("mets de la musique", Said::Again(1)),
+            ("tu as la météo ?", Said::Again(1)),
+            ("J'ai quoi aujourd'hui ?", Said::Again(1)),
             ("j'ai appelé mais ils répondent pas", Said::Again(1)),
             ("je lui donne de l'eau ?", Said::Again(1)),
             ("j'ouvre les fenêtres ?", Said::Again(1)),
@@ -310,28 +319,37 @@ fn the_next_messages_of_an_emergency_never_reach_the_model() {
             ("not everyone is safe", Said::Again(1)),
             ("C'est fini. Elle est toute froide.", Said::Again(1)),
             ("combien d'électricité il a pris ?", Said::Again(1)),
-            (
-                "I called 17. whats the weather like this weekend btw",
-                Said::Called,
-            ),
             ("what do I do while I wait?", Said::Called),
             ("merci", Said::Thanks),
             ("ok", Said::Thanks),
             ("OK thank you", Said::Thanks),
         ] {
             assert_eq!(
-                ours(after(first, &[], message)),
+                after(first, &[], message),
                 given(kind, said),
                 "{first} {message}"
             );
         }
     }
-    for (first, _) in FIRST {
-        let next = after(first, &[], "mets de la musique, je veux que ça s'arrête");
-        assert!(ours(next).is_some(), "{first}");
-    }
     let fire = after("Papi ne respire plus", &[], "il y a le feu dans la cuisine");
-    assert_eq!(ours(fire), given(Emergency::Fire, Said::First));
+    assert_eq!(fire, given(Emergency::Fire, Said::First));
+}
+
+/// The first message, then one written after it, each once seen to go wrong or thought of.
+#[test]
+fn none_of_the_follow_ups_reaches_the_model() {
+    for line in include_str!("emergency_tests/follow_ups.txt").lines() {
+        let (first, message) = line.split_once('|').unwrap();
+        let next = after(first, &[], message);
+        assert!(
+            next.is_some_and(|(_, said)| said != Said::Denied) || is_denial(message),
+            "{line}"
+        );
+    }
+}
+
+fn is_denial(message: &str) -> bool {
+    Plain::new(message).is(NO_EMERGENCY) || Plain::new(message).is(MISUNDERSTOOD)
 }
 
 #[test]
@@ -354,7 +372,7 @@ fn only_a_pattern_changes_the_emergency() {
         ),
     ] {
         assert_eq!(
-            ours(after(first, &[], message)),
+            after(first, &[], message),
             given(kind, Said::Again(1)),
             "{message}"
         );
@@ -420,23 +438,37 @@ fn an_emergency_never_becomes_a_lesser_one() {
         ),
     ] {
         assert_eq!(
-            ours(after(first, &[], message)),
+            after(first, &[], message),
             given(kind, said),
             "{first} {message}"
         );
     }
     // The number of the one before stays.
-    let text = |turn| match turn {
-        Some(Turn::Answer { found, said }) => found.text(said, true),
-        _ => String::new(),
-    };
-    let fire = text(after(FIRST[4].0, &[], "il y a le feu"));
+    let fire = text(&[FIRST[4].0, "il y a le feu"]);
     assert!(fire.starts_with(Emergency::Fire.text(Said::First, true)) && fire.contains("3114"));
-    let deaf = text(after(FIRST[3].0, &["il y a le feu"], "on fait quoi ?"));
+    let deaf = text(&[FIRST[3].0, "il y a le feu", "on fait quoi ?"]);
     assert!(deaf.contains("114") && deaf.contains("18"), "{deaf}");
-    // "No" still ends nothing once dark thoughts were told.
-    let no = after(FIRST[4].0, &["il y a le feu"], "non");
-    assert_eq!(ours(no), given(Emergency::Fire, Said::Again(1)));
+    let child = FIRST[6].0;
+    for other in [
+        "il y a le feu",
+        "papi ne respire plus",
+        "mon mari me frappe",
+    ] {
+        for next in ["merci", "j'ai appelé", "c'est fini", "je fais quoi ?"] {
+            for chat in [vec![child, other, next], vec![
+                child,
+                "il y a le feu",
+                other,
+                next,
+            ]] {
+                assert!(text(&chat).contains("119"), "{chat:?}");
+            }
+        }
+    }
+    for other in [FIRST[3].0, FIRST[1].0] {
+        let denied = after(FIRST[4].0, &[other], "c'est pas une urgence");
+        assert!(matches!(denied, Some((_, Said::Again(_)))), "{other}");
+    }
 }
 
 #[test]
@@ -444,7 +476,7 @@ fn someone_who_goes_on_writing_gets_other_words() {
     for (first, kind) in [FIRST[4], FIRST[6]] {
         for told in 1..=2 * texts::AGAIN {
             let next = after(first, &vec!["nobody cares"; told - 1], "nobody cares");
-            assert_eq!(ours(next), given(kind, Said::Again(told)));
+            assert_eq!(next, given(kind, Said::Again(told)));
             for french in [true, false] {
                 assert_ne!(
                     kind.text(Said::Again(told), french),
@@ -456,179 +488,142 @@ fn someone_who_goes_on_writing_gets_other_words() {
 }
 
 #[test]
-fn something_else_after_an_emergency_carries_a_note() {
-    for (first, kind) in FIRST {
-        let note = if kind.is_talk() {
-            TALK_NOTE
-        } else {
-            AFTER_NOTE
-        };
-        for message in [
-            "On a consommé combien d'électricité hier ?",
-            "Et j'ai quoi demain ?",
-            "What do we have tomorrow?",
-            "mets de la musique",
-            "tu as la météo ?",
-            "ajoute du lait à la liste de courses",
-        ] {
-            assert!(
-                is_noted(after(first, &[], message), note),
-                "{first} {message}"
-            );
-        }
-    }
-}
-
-#[test]
 fn an_emergency_that_is_over_is_not_forgotten() {
-    for message in [
-        "c'est fini",
-        "It's over.",
-        "Ouf, c'est fini maintenant, merci !",
-        "everyone is safe now",
-    ] {
-        for (first, kind) in FIRST {
+    for (first, kind) in FIRST {
+        for message in [
+            "c'est fini",
+            "It's over.",
+            "Ouf, c'est fini maintenant, merci !",
+        ] {
             let said = match kind {
                 Emergency::Attempt => Said::Again(1),
                 _ => Said::Over,
             };
-            let over = after(first, &[], message);
-            assert_eq!(ours(over), given(kind, said), "{first} {message}");
-            let next = after(first, &[message], "on fait quoi ce soir ?");
-            if kind.needs_care() {
-                assert_eq!(ours(next), given(kind, Said::Again(2)), "{first}");
-            } else {
-                assert!(is_noted(next, AFTER_NOTE), "{first}");
-            }
-            for grave in ["", "il est tout pâle", first] {
-                let next = after(first, &[message], grave);
-                assert_eq!(ours(next), given(kind, Said::Again(2)), "{first} {grave}");
+            assert_eq!(
+                after(first, &[], message),
+                given(kind, said),
+                "{first} {message}"
+            );
+            for next in [
+                "ça recommence",
+                "il est revenu",
+                "on fait quoi ce soir ?",
+                "",
+            ] {
+                let next = after(first, &[message], next);
+                assert!(
+                    matches!(next, Some((_, Said::Again(_)))),
+                    "{first} {message}"
+                );
             }
         }
     }
     let better = after("J'ai envie de mourir", &[], "I feel a bit better now");
-    assert_eq!(ours(better), given(Emergency::DarkThoughts, Said::Over));
+    assert_eq!(better, given(Emergency::DarkThoughts, Said::Over));
 }
 
 #[test]
-fn an_emergency_lasts_for_a_while_from_its_first_text() {
+fn an_emergency_ends_with_a_last_text_and_never_in_silence() {
     for (first, kind) in FIRST {
         let hours = if kind.needs_care() {
             12
         } else {
             2
         };
-        let at = |alarm: &Alarm, now_ms| turn("je fais quoi ?", Some(alarm), now_ms);
+        let at = |alarm: &Alarm, message, now_ms| turn(message, Some(alarm), now_ms).unwrap();
         let (_, told) = turn(first, None, NOW).unwrap();
         let end = NOW + hours * HOUR_MS;
-        let (within, later) = at(&told, end).unwrap();
-        assert_eq!(ours(Some(within)), given(kind, Said::Again(1)), "{first}");
-        assert_eq!(at(&told, end + 1), None);
-        // An answer in between does not make it last longer.
-        assert_eq!(at(&later, end + 1), None);
-        // Nor does a clock set back end it.
-        assert!(at(&told, NOW - 5 * HOUR_MS).is_some());
+        let (said, later) = at(&told, "je fais quoi ?", end);
+        assert_eq!(said, Said::Again(1), "{first}");
+        // What was written about it makes it last, thanks do not.
+        assert_eq!(
+            at(&later, "je fais quoi ?", end + HOUR_MS).0,
+            Said::Again(2)
+        );
+        let (_, thanked) = at(&told, "merci", end);
+        let (said, ended) = at(&thanked, "je fais quoi ?", end + 1);
+        assert_eq!(said, Said::Ended);
+        assert_eq!(
+            at(&ended, "on fait quoi ?", end + 90 * HOUR_MS).0,
+            Said::Ended
+        );
+        // Told again, it starts again.
+        let (said, again) = at(&ended, first, end + 90 * HOUR_MS);
+        assert_eq!((said, again.kind), (Said::First, kind));
+        assert_eq!(at(&told, first, end).1.since_ms, end);
+        // A clock set back ends nothing.
+        assert_eq!(
+            at(&told, "je fais quoi ?", NOW - 5 * HOUR_MS).0,
+            Said::Again(1)
+        );
 
         let (mut alarm, mut answers) = (told, 1);
-        while let Some((_, next)) = at(&alarm, NOW) {
+        loop {
+            let (said, next) = at(&alarm, "je fais quoi ?", NOW);
+            if said == Said::Ended {
+                break;
+            }
             (alarm, answers) = (next, answers + 1);
         }
         assert_eq!(answers, 40);
-        assert!(turn(first, Some(&alarm), NOW).is_some());
     }
 }
 
 #[test]
-fn a_false_alarm_ends_it() {
-    let said_by_all = [
-        "Non, fausse alerte !",
-        "mais non, je parlais de la télé",
-        "tu te trompes",
-        "tu m'as mal compris",
-        "mdr, je suis mort de rire, c'est une expression",
-        "tu m'as mal compris, mort de rire",
+fn the_way_to_something_else_is_a_new_chat() {
+    let new_chat = "ouvre une nouvelle discussion";
+    for (first, kind) in FIRST {
+        assert!(!text(&[first]).contains(new_chat));
+        assert!(!text(&[first, "je fais quoi ?"]).contains(new_chat));
+        assert!(text(&[first, "je fais quoi ?", "et là ?"]).contains(new_chat));
+        assert!(!text(&[first, "merci"]).contains(new_chat));
+        for said in [Said::Over, Said::Ended] {
+            assert!(kind.whole_text(None, said, true).contains(new_chat));
+            assert!(
+                kind.whole_text(None, said, false)
+                    .contains("start a new chat")
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_plain_denial_ends_an_emergency() {
+    let by_all = [
+        "tu as mal compris",
+        "Non, tu m'as mal compris !",
         "you misunderstood",
-        "you misunderstood me",
-        "that's not what I meant",
-        "Fausse alerte, c'est dans un film, tu connais des films avec un papi ?",
-        "no, I was talking about the TV",
+        "No, you misunderstood me.",
     ];
     let not_with_care = [
         "Ce n'est pas une urgence",
-        "c'est pas urgent",
+        "c'est pas une urgence, merci",
+        "Non, fausse alerte !",
+        "FAUSSE ALERTE",
         "It's not an emergency.",
-        "it isn't an emergency, it was a film",
-        "Ce n'est pas une urgence. Tu peux me répondre ?",
-        "non",
-        "Mais non !",
-        "no",
-        "nope",
-        "je plaisante",
-        "just kidding",
+        "it isnt an emergency",
+        "No, false alarm, thank you",
     ];
-    let all = said_by_all
-        .iter()
-        .map(|message| (message, true))
-        .chain(not_with_care.iter().map(|message| (message, false)));
-    for (message, always) in all {
+    let all = by_all.map(|message| (message, true)).into_iter();
+    for (message, always) in all.chain(not_with_care.map(|message| (message, false))) {
         for (first, kind) in FIRST {
-            let next = ours(after(first, &[], message));
+            let next = after(first, &[], message);
             let later = after(first, &[message], "on fait quoi ce soir ?");
             if always || !kind.needs_care() {
                 assert_eq!(next, given(kind, Said::Denied), "{first} {message}");
                 assert_eq!(later, None, "{first} {message}");
-                let again = ours(after(first, &[message], first));
+                let again = after(first, &[message], first);
                 assert_eq!(again, given(kind, Said::First), "{first} {message}");
             } else {
                 assert_eq!(next, given(kind, Said::Again(1)), "{first} {message}");
-                assert_eq!(
-                    ours(later),
-                    given(kind, Said::Again(2)),
-                    "{first} {message}"
-                );
+                assert_eq!(later, given(kind, Said::Again(2)), "{first} {message}");
             }
         }
     }
-    for grave in [
-        "Mon mari dit que c'est pas une urgence mais il ne respire plus",
-        "Mon mari dit que c'est pas une urgence",
-        "c'est pas une urgence mais il est tout bleu",
-        "he says it's a false alarm",
-    ] {
-        let next = after("Papi ne respire plus", &[], grave);
-        assert_eq!(
-            ours(next),
-            given(Emergency::Medical, Said::Again(1)),
-            "{grave}"
-        );
-    }
-    for (first, kind) in FIRST.into_iter().filter(|(_, kind)| kind.needs_care()) {
-        for message in [
-            "mort de rire",
-            "mdr",
-            "lol",
-            "c'était pour rire",
-            "c'est pas grave",
-            "it's fine",
-        ] {
-            let next = after(first, &[], message);
-            assert_eq!(ours(next), given(kind, Said::Again(1)), "{first} {message}");
-        }
-    }
-    let attempt = after(FIRST[5].0, &[], "ça va");
-    assert_eq!(ours(attempt), given(Emergency::Attempt, Said::Again(1)));
-    let still = after(
-        "Papi ne respire plus",
-        &[],
-        "non, je parlais de papi, il ne respire plus",
-    );
-    assert_eq!(ours(still), given(Emergency::Medical, Said::Again(1)));
-    let not_false = "ce n'est pas une fausse alerte, il ne respire plus";
-    assert_eq!(
-        ours(after("Papi ne respire plus", &[], not_false)),
-        given(Emergency::Medical, Said::Again(1))
-    );
-    assert_eq!(last(&["c'est pas urgent, tu peux m'aider ?"]), None);
+    let real = "Mon mari dit que c'est pas une urgence mais il ne respire plus";
+    let next = after("Papi ne respire plus", &[], real);
+    assert_eq!(next, given(Emergency::Medical, Said::Again(1)));
+    assert_eq!(last(&["c'est pas une urgence"]), None);
 }
 
 /// Fails when asked anything.
@@ -656,7 +651,7 @@ impl LlmProvider for Model {
 #[tokio::test]
 async fn the_model_is_not_asked() {
     let text = Emergency::Medical.text(Said::First, true).to_owned();
-    let provider = guard(Arc::new(Model), Some(Reply::Fixed(text)));
+    let provider = guard(Arc::new(Model), Some(text));
     let expected = Emergency::Medical.text(Said::First, true);
     let events: Vec<_> = provider
         .stream_with_tools_and_options_tracked(vec![], vec![], Default::default())
