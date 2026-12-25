@@ -435,7 +435,7 @@ test.describe("Family voice conversation", () => {
 		await page.locator("#attachInput").setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer });
 		await page.locator("#chatInput").fill("Et à Lyon ?");
 		await page.locator("#chatInput").press("Enter");
-		const line = page.getByText("I answer messages with a file in writing.");
+		const line = page.getByRole("status").filter({ hasText: "I answer messages with a file in writing." });
 		await expect(line).toBeVisible();
 		await expect(page.locator("#messages .msg.assistant")).toContainText("il pleuvra");
 		await expect(line).toBeVisible();

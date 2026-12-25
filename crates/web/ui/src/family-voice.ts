@@ -164,6 +164,7 @@ class VoicePanel {
 			familyIconEl("pointer", "family-voice-pointer"),
 		);
 		this.announcer.setAttribute("role", "status");
+		this.hint.setAttribute("role", "status");
 		this.heard.setAttribute("aria-hidden", "true");
 		this.heard.textContent = "\u2026";
 		this.stop = iconButton("family-voice-stop", "stop", t("chat:familyVoice.stop"), actions.stop);
