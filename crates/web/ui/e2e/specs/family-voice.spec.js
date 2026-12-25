@@ -370,12 +370,13 @@ test.describe("Family voice conversation", () => {
 		await open(page);
 		await talk(page).click();
 		await expect(panel(page)).toHaveAttribute("data-state", "listening");
+		await control(page, "Mute the microphone").click();
 		await page.locator("#chatInput").fill("Et demain ?");
 		await page.locator("#chatInput").press("Enter");
 		await expect(panel(page)).toHaveAttribute("data-state", "speaking", { timeout: 15_000 });
 		await expect.poll(() => unsaid(page)).toMatch(/^\. Prends quand même un pull\.\s*$/);
 		await expect.poll(() => unsaid(page), { timeout: 10_000 }).toMatch(/^\.?\s*$/);
-		await expect(panel(page)).toHaveAttribute("data-state", "listening", { timeout: 15_000 });
+		await expect(panel(page)).toHaveAttribute("data-state", "muted", { timeout: 15_000 });
 		expect(await page.evaluate(() => CSS.highlights.has("vesta-unsaid"))).toBe(false);
 	});
 

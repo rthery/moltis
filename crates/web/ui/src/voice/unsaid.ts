@@ -3,7 +3,7 @@
 import { saidUpTo } from "./said";
 
 const NAME = "vesta-unsaid";
-const NOT_ANSWER = ".msg-reasoning, .msg-action-bar";
+const NOT_ANSWER = ".msg-reasoning, .msg-action-bar, .msg-model-footer";
 
 interface Saying {
 	readonly text: string;
