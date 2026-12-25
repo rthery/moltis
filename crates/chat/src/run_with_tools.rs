@@ -193,6 +193,10 @@ pub(crate) async fn run_with_tools(
             persona.config.memory.agent_write_mode,
         );
     }
+    let (accepted, unasked) = match accepted {
+        Some(offer) if !offer.asked => (None, Some(offer.fact)),
+        accepted => (accepted, None),
+    };
     let accepted_fact = accepted.as_ref().map(|offer| offer.fact.clone());
     let held_saves = if let Some(offer) = accepted {
         let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
@@ -383,6 +387,7 @@ pub(crate) async fn run_with_tools(
         user_content,
         held_saves,
         accepted_fact,
+        unasked,
         remember::foreign_words(
             history_raw,
             prompt_runtime_context.is_some_and(|context| context.host.at_home.is_some()),
@@ -1329,10 +1334,12 @@ pub(crate) async fn run_with_tools(
 
     let remember_offer = (family && !is_told)
         .then(|| {
+            let reply = result.as_ref().map_or("", |run| run.text.as_str());
             save_check.offer(
                 &filtered_registry,
                 &tool_context,
                 effective_memory_text.unwrap_or_default(),
+                reply,
             )
         })
         .flatten();

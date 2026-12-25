@@ -681,11 +681,27 @@ pub(crate) async fn tap<F: Future<Output = anyhow::Result<String>>>(
     if fact == SAVED {
         return Ok(Tap::AlreadySaved);
     }
-    let content = save(fact).await?;
-    if let Err(error) = store.set(session_key, NAMESPACE, run_id, SAVED).await {
+    let content = save(fact.clone()).await?;
+    if let Err(error) = settled(store, session_key, run_id, &fact).await {
         warn!(%error, "an offer that was saved still waits");
     }
     Ok(Tap::Saved(content))
+}
+
+/// Notes that the offer of `run_id` is saved, and with it the others of the chat for this fact.
+async fn settled(
+    store: &SessionStateStore,
+    session_key: &str,
+    run_id: &str,
+    fact: &str,
+) -> Result<()> {
+    store.set(session_key, NAMESPACE, run_id, SAVED).await?;
+    for other in store.list(session_key, NAMESPACE).await? {
+        if other.value == fact {
+            store.set(session_key, NAMESPACE, &other.key, SAVED).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Longest part of a fact shown in the question.
@@ -720,6 +736,8 @@ pub(crate) struct Accepted {
     session_key: String,
     run_id: String,
     pub(crate) fact: String,
+    /// Whether the answer ended on our [`question`]. Otherwise the yes may be to something else.
+    pub(crate) asked: bool,
 }
 
 impl Accepted {
@@ -731,8 +749,8 @@ impl Accepted {
     }
 }
 
-/// The offer `message` accepts: a bare yes, right after an answer that ends on our [`question`],
-/// while the offer of that very answer still waits.
+/// The offer `message` may accept: a bare yes, right after an answer whose own offer still
+/// waits. It accepts it only when `asked`.
 pub(crate) async fn accepted(
     store: Option<&Arc<SessionStateStore>>,
     session_key: &str,
@@ -752,17 +770,15 @@ pub(crate) async fn accepted(
             return None;
         },
     };
-    if ![true, false]
+    let asked = [true, false]
         .iter()
-        .any(|&french| reply.ends_with(&question(&fact, french)))
-    {
-        return None;
-    }
+        .any(|&french| reply.ends_with(&question(&fact, french)));
     Some(Accepted {
         store: Arc::clone(store),
         session_key: session_key.to_owned(),
         run_id: run_id.to_owned(),
         fact,
+        asked,
     })
 }
 
