@@ -448,6 +448,23 @@ test.describe("Family mode (Vesta front door)", () => {
 		await expect(page.locator("#messages")).not.toContainText("$ mcp__");
 	});
 
+	test("the answer after a rejected tool call is shown", async ({ page }) => {
+		await page.goto("/chats/main");
+		await waitForChatRendered(page);
+		await expectRpcOk(page, "chat.clear", {});
+		const answer = (text, messageIndex) => ({
+			event: "chat",
+			payload: { sessionKey: "main", runId: `e2e-${messageIndex}`, state: "final", text, messageIndex },
+		});
+		const rejected = { success: false, rejected: true, error: { detail: "missing field" } };
+		await expectRpcOk(page, "system-event", toolEvent("tool_call_end", "e2e-rejected", rejected));
+		// Nothing of a rejected call is stored: the answer comes right after the question.
+		await expectRpcOk(page, "system-event", answer("First answer", 1));
+		await expect(page.locator("#messages .msg.assistant").last()).toContainText("First answer");
+		await expectRpcOk(page, "system-event", answer("Second answer", 3));
+		await expect(page.locator("#messages .msg.assistant").last()).toContainText("Second answer");
+	});
+
 	test("a failed MCP tool call says the service didn't answer, Try again refills", async ({ page }) => {
 		await page.goto("/chats/main");
 		await waitForChatRendered(page);

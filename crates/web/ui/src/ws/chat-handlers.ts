@@ -122,8 +122,19 @@ function handleChatToolCallStart(p: ChatPayload, isActive: boolean, isChatPage: 
 
 function handleChatToolCallEnd(p: ChatPayload, isActive: boolean, isChatPage: boolean, eventSession: string): void {
 	updateSessionRunId(eventSession, p.runId);
-	// Always bump badge -- the server persists both the hidden assistant
-	// tool-call frame and the visible tool_result for each completed call.
+	// The server persists both the hidden assistant tool-call frame and the
+	// visible tool_result for each completed call, and nothing for a rejected one.
+	if (!p.rejected) storeToolResult(p, eventSession);
+	if (!(isActive && isChatPage)) return;
+	const toolCard = document.getElementById(toolCallCardId(p));
+	if (!toolCard) {
+		pendingToolCallEnds.set(toolCallEventKey(eventSession, p), p as ToolCallPayload);
+		return;
+	}
+	completeToolCard(toolCard, p, eventSession);
+}
+
+function storeToolResult(p: ChatPayload, eventSession: string): void {
 	bumpSessionCount(eventSession, 2);
 	let toolHistoryIndex: number | undefined | null = p.messageIndex;
 	if (toolHistoryIndex === undefined || toolHistoryIndex === null) {
@@ -146,13 +157,6 @@ function handleChatToolCallEnd(p: ChatPayload, isActive: boolean, isChatPage: bo
 		toolHistoryIndex as number | undefined,
 	);
 	updateSessionHistoryIndex(eventSession, toolHistoryIndex as number | undefined);
-	if (!(isActive && isChatPage)) return;
-	const toolCard = document.getElementById(toolCallCardId(p));
-	if (!toolCard) {
-		pendingToolCallEnds.set(toolCallEventKey(eventSession, p), p as ToolCallPayload);
-		return;
-	}
-	completeToolCard(toolCard, p, eventSession);
 }
 
 function handleChatChannelUser(p: ChatPayload, isActive: boolean, isChatPage: boolean, eventSession: string): void {

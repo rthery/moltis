@@ -1253,6 +1253,17 @@ impl LiveChatService {
                     )
                     .await
                 } else {
+                    let accepted = if moltis_auth::front_door::enabled() && !ephemeral {
+                        crate::offer::accepted(
+                            session_state_store.as_ref(),
+                            &session_key_clone,
+                            &history,
+                            user_text(&user_content).unwrap_or_default(),
+                        )
+                        .await
+                    } else {
+                        None
+                    };
                     run_with_tools(
                         persona,
                         &state,
@@ -1285,6 +1296,7 @@ impl LiveChatService {
                         sender_name,
                         Some(tool_controls),
                         private_context,
+                        accepted,
                     )
                     .await
                 }

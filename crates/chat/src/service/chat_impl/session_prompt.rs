@@ -8,14 +8,13 @@ use {
         prompt::{PromptBuildOutput, PromptRuntimeContext, calendar_opening},
         tool_registry::ToolRegistry,
     },
-    moltis_config::{AnswerLanguage, ToolRegistryMode},
+    moltis_config::ToolRegistryMode,
 };
 
 use {
     super::*,
     crate::{
         brief,
-        language::written_language,
         memory_tools::{install_agent_scoped_memory_tools, memory_save_tool},
         offer,
         prompt::move_user_to_first_message,
@@ -286,11 +285,7 @@ impl LiveChatService {
             .or_else(default_user_prompt_timezone);
         let today = prompt_today_for_timezone_at(chrono::Utc::now(), timezone.as_deref());
         let tap = offer::tap(store, &session_key, run_id, async |fact| {
-            let noted = match written_language(&fact) {
-                Some(AnswerLanguage::Fr) => "noté le",
-                _ => "noted",
-            };
-            let content = format!("{fact} ({noted} {today})");
+            let content = offer::dated_note(&fact, &today);
             let arguments = serde_json::json!({ "content": content, "_session_key": session_key });
             save.execute(arguments).await.map(|_| content)
         });

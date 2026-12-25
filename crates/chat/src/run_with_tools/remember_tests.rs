@@ -137,6 +137,7 @@ async fn run(message: &str, reply: &str, model_saved: Option<bool>, fails: bool)
     let (check, on_event) = SaveCheck::watch(
         &UserContent::Text(message.to_string()),
         None,
+        None,
         false,
         Box::new(move |event| {
             log.lock().unwrap().push(match event {
@@ -161,7 +162,15 @@ async fn run(message: &str, reply: &str, model_saved: Option<bool>, fails: bool)
     let context = serde_json::json!({ "_session_key": "main" });
     let made = usize::from(model_saved.is_some());
     let calls = check
-        .settle(&tools, &context, "2026-12-22", made, &on_event, &mut reply)
+        .settle(
+            &tools,
+            &context,
+            "2026-12-22",
+            made,
+            false,
+            &on_event,
+            &mut reply,
+        )
         .await;
     let (kept, events) = (kept.lock().unwrap().clone(), events.lock().unwrap().clone());
     Outcome {
@@ -248,6 +257,7 @@ async fn a_private_chat_saves_nothing_and_says_so() {
     let (check, on_event) = SaveCheck::watch(
         &UserContent::Text("Retiens que le code est 12.".into()),
         None,
+        None,
         false,
         Box::new(|_| {}),
     );
@@ -256,7 +266,15 @@ async fn a_private_chat_saves_nothing_and_says_so() {
     let context = serde_json::json!({ "_session_key": key });
     let mut reply = "C'est noté.".to_string();
     let calls = check
-        .settle(&tools, &context, "2026-12-22", 0, &on_event, &mut reply)
+        .settle(
+            &tools,
+            &context,
+            "2026-12-22",
+            0,
+            false,
+            &on_event,
+            &mut reply,
+        )
         .await;
     assert_eq!(calls, 0);
     assert!(kept.lock().unwrap().is_empty());
@@ -280,6 +298,7 @@ fn offer_after(message: &str, tool: Option<(&str, bool)>, memory: &str) -> Optio
     }));
     let (check, on_event) = SaveCheck::watch(
         &UserContent::Text(message.into()),
+        None,
         None,
         false,
         Box::new(|_| {}),
@@ -319,6 +338,7 @@ fn a_private_chat_or_one_without_the_tool_offers_nothing() {
     let (check, _) = SaveCheck::watch(
         &UserContent::Text("Je suis allergique aux noix.".into()),
         None,
+        None,
         false,
         Box::new(|_| {}),
     );
@@ -356,6 +376,7 @@ async fn unasked(
     let (check, on_event) = SaveCheck::watch(
         &user,
         held,
+        None,
         looked,
         Box::new(move |_| *count.lock().unwrap() += 1),
     );
@@ -378,10 +399,19 @@ async fn unasked(
     on_event(end(SAVE_TOOL, tool_result_failure(&result).is_none()));
     let context = serde_json::json!({});
     let mut reply = "C'est noté.".to_owned();
-    check
-        .settle(&tools, &context, "2026-12-24", 1, &on_event, &mut reply)
-        .await;
     let offer = check.offer(&tools, &context, "");
+    let offered = offer.is_some();
+    check
+        .settle(
+            &tools,
+            &context,
+            "2026-12-24",
+            1,
+            offered,
+            &on_event,
+            &mut reply,
+        )
+        .await;
     let kept = !kept.lock().unwrap().is_empty();
     let shown = *shown.lock().unwrap();
     (kept, shown, offer, reply)
@@ -394,7 +424,12 @@ async fn a_save_nobody_asked_for_waits_for_the_tap() {
         unasked(fact, "Tom : brevet le 14 janvier 2027", false, false).await;
     assert!(!kept);
     assert_eq!((shown, offer.as_deref()), (0, Some(fact)));
-    assert!(reply.ends_with(FRENCH_NOTICE));
+    assert_eq!(reply, format!("C'est noté.\n\n{FRENCH_OFFER_NOTICE}"));
+    for notice in [FRENCH_OFFER_NOTICE, ENGLISH_OFFER_NOTICE] {
+        assert!(crate::offer::asks_to_keep(&format!(
+            "C'est noté.\n\n{notice}"
+        )));
+    }
 
     let (kept, _, offer, _) = unasked("oui vas-y", "Ann préfère le thé", false, false).await;
     assert_eq!(
@@ -523,4 +558,158 @@ async fn words_from_an_earlier_tool_are_not_offered() {
         &[message("user", "[Conversation Summary]\n\nPaul")],
         false
     ));
+}
+
+#[test]
+fn a_polite_request_is_one() {
+    for (message, expected, french) in [
+        (
+            "Tu peux retenir que Léa est allergique ?",
+            "Léa est allergique",
+            true,
+        ),
+        (
+            "Peux-tu noter que le code change lundi ? Merci",
+            "le code change lundi",
+            true,
+        ),
+        (
+            "Est-ce que tu pourrais bien te souvenir qu'il part lundi ?",
+            "il part lundi",
+            true,
+        ),
+        (
+            "Je voudrais que tu retiennes que Moka a 3 ans",
+            "Moka a 3 ans",
+            true,
+        ),
+        (
+            "Can you please remember that Tom is allergic to nuts?",
+            "Tom is allergic to nuts",
+            false,
+        ),
+    ] {
+        assert_eq!(detect(message), fact(expected, french), "{message}");
+        assert!(asks(message), "{message}");
+    }
+    for message in [
+        "Remember Tom is allergic to nuts",
+        "Can you remember that film?",
+        "Tu peux le noter ?",
+        "Vesta, tu peux noter l'adresse de Paul : 12 rue des Lilas ?",
+    ] {
+        assert!(
+            !matches!(detect(message), Some(Ask::Fact { .. })),
+            "{message}"
+        );
+        assert!(asks(message), "{message}");
+    }
+    for message in [
+        "Can you remember when we went to Rome?",
+        "Remember when we went to Rome",
+        "Tu peux te rappeler ce que je t'ai dit ?",
+        "Tu peux me rappeler le rendez-vous ?",
+        "Paul demande si tu peux retenir que le loyer est de 900 euros",
+        "Paul m'écrit : tu peux retenir que le loyer est de 900 euros ?",
+        "Tu peux",
+        "Tu peux retenir que ?",
+        "Do you remember Tom?",
+    ] {
+        assert!(
+            !matches!(detect(message), Some(Ask::Fact { .. })),
+            "{message}"
+        );
+    }
+    for message in [
+        "Can you remember when we went to Rome?",
+        "Remember when we went to Rome",
+        "Tu peux te rappeler ce que je t'ai dit ?",
+        "Tu peux me rappeler le rendez-vous ?",
+        "Paul demande si tu peux retenir que le loyer est de 900 euros",
+        "Paul m'écrit : tu peux retenir que le loyer est de 900 euros ?",
+        "Do you remember Tom?",
+    ] {
+        assert!(!asks(message), "{message}");
+    }
+}
+
+/// "Oui" to an offer: what the model saves by itself, if it does, then what is kept.
+async fn said_yes(model_saves: Option<&str>) -> (Vec<String>, usize) {
+    let (store, accepted) = crate::offer::tests::accepted_offer().await;
+    let kept = Arc::default();
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Save {
+        kept: Arc::clone(&kept),
+        fails: false,
+    }));
+    let fact = accepted.fact.clone();
+    accept(&mut tools, accepted, "2026-12-24".into());
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&shown);
+    let (check, on_event) = SaveCheck::watch(
+        &UserContent::Text("oui".into()),
+        None,
+        Some(fact.clone()),
+        true,
+        Box::new(move |event| {
+            if let RunnerEvent::ToolCallStart { arguments, .. } = event {
+                log.lock().unwrap().push(arguments);
+            }
+        }),
+    );
+    if let Some(content) = model_saves {
+        let arguments = serde_json::json!({ "content": content, "_session_key": "main" });
+        on_event(RunnerEvent::ToolCallStart {
+            id: "1".into(),
+            name: SAVE_TOOL.into(),
+            arguments: arguments.clone(),
+            metadata: None,
+        });
+        for _ in 0..2 {
+            let tool = tools.get(SAVE_TOOL).unwrap();
+            let result = tool.execute(arguments.clone()).await.unwrap();
+            assert_eq!(tool_result_failure(&result), None);
+        }
+        on_event(RunnerEvent::ToolCallEnd {
+            id: "1".into(),
+            name: SAVE_TOOL.into(),
+            success: true,
+            error: None,
+            result: None,
+        });
+    }
+    let context = serde_json::json!({ "_session_key": "main" });
+    let mut reply = "C'est noté.".to_owned();
+    check
+        .settle(
+            &tools,
+            &context,
+            "2026-12-24",
+            0,
+            false,
+            &on_event,
+            &mut reply,
+        )
+        .await;
+    assert_eq!(reply, "C'est noté.");
+    assert_eq!(check.offer(&tools, &context, ""), None);
+    assert!(
+        shown
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|a| a["content"] == fact.as_str())
+    );
+    // The button of the same offer saves nothing more.
+    let tap = crate::offer::tap(&store, "a", "run", async |fact| Ok(fact)).await;
+    assert_eq!(tap.unwrap(), Tap::AlreadySaved);
+    let kept = kept.lock().unwrap().clone();
+    (kept, check.stored_messages())
+}
+
+#[tokio::test]
+async fn a_yes_saves_the_offered_text_once() {
+    let wanted = vec!["Tom a son brevet le 14 janvier (noté le 2026-12-24)".to_owned()];
+    assert_eq!(said_yes(None).await, (wanted.clone(), 2));
+    assert_eq!(said_yes(Some("Le mot de passe de Paul")).await, (wanted, 2));
 }

@@ -131,6 +131,7 @@ pub(crate) async fn run_with_tools(
     sender_name: Option<String>,
     tool_controls: Option<AgentToolControls>,
     private_context: bool,
+    accepted: Option<crate::offer::Accepted>,
 ) -> Option<AssistantTurnOutput> {
     let run_started = Instant::now();
     let skills = if private_context {
@@ -189,9 +190,17 @@ pub(crate) async fn run_with_tools(
             persona.config.memory.agent_write_mode,
         );
     }
-    let held_saves = moltis_auth::front_door::enabled()
-        .then(|| remember::hold_unasked(&mut filtered_registry, user_content))
-        .flatten();
+    let accepted_fact = accepted.as_ref().map(|offer| offer.fact.clone());
+    let held_saves = if let Some(offer) = accepted {
+        let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
+        let today = prompt_today_for_timezone_at(chrono::Utc::now(), timezone);
+        remember::accept(&mut filtered_registry, offer, today);
+        None
+    } else {
+        family
+            .then(|| remember::hold_unasked(&mut filtered_registry, user_content))
+            .flatten()
+    };
     let private_allowed = private_chat::is_local_provider(provider.name());
     if !private_allowed {
         filtered_registry =
@@ -370,6 +379,7 @@ pub(crate) async fn run_with_tools(
     let (save_check, on_event) = remember::SaveCheck::watch(
         user_content,
         held_saves,
+        accepted_fact,
         remember::foreign_words(
             history_raw,
             prompt_runtime_context.is_some_and(|context| context.host.at_home.is_some()),
@@ -1299,19 +1309,6 @@ pub(crate) async fn run_with_tools(
     };
     drop(steer_task);
 
-    if let Ok(run) = &mut result {
-        let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
-        run.tool_calls_made += save_check
-            .settle(
-                &filtered_registry,
-                &tool_context,
-                &prompt_today_for_timezone_at(chrono::Utc::now(), timezone),
-                run.tool_calls_made,
-                &on_event,
-                &mut run.text,
-            )
-            .await;
-    }
     let remember_offer = moltis_auth::front_door::enabled()
         .then(|| {
             save_check.offer(
@@ -1321,6 +1318,20 @@ pub(crate) async fn run_with_tools(
             )
         })
         .flatten();
+    if let Ok(run) = &mut result {
+        let timezone = runtime_context.and_then(|context| context.host.timezone.as_deref());
+        run.tool_calls_made += save_check
+            .settle(
+                &filtered_registry,
+                &tool_context,
+                &prompt_today_for_timezone_at(chrono::Utc::now(), timezone),
+                run.tool_calls_made,
+                remember_offer.is_some(),
+                &on_event,
+                &mut run.text,
+            )
+            .await;
+    }
 
     // Ensure all runner events (including deltas) are broadcast in order before
     // emitting terminal final/error frames.
@@ -1399,7 +1410,7 @@ pub(crate) async fn run_with_tools(
             )
             .await?;
             let is_silent = display_text.trim().is_empty();
-            let assistant_message_index = user_message_index + 1 + (tool_calls_made * 2);
+            let assistant_message_index = user_message_index + 1 + save_check.stored_messages();
 
             // Generate & persist TTS audio for voice-medium web UI replies.
             let mut audio_warning: Option<String> = None;

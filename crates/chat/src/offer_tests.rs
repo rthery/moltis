@@ -185,3 +185,70 @@ async fn a_chat_keeps_its_last_offers_only() {
     let last = format!("run-{}", MAX_WAITING + 4);
     assert!(waiting.iter().any(|entry| entry.key == last));
 }
+
+fn answered(text: &str) -> Vec<Value> {
+    vec![
+        json!({ "role": "user", "content": FACT }),
+        json!({ "role": "assistant", "content": text, "run_id": "run" }),
+    ]
+}
+
+/// A chat `a` whose offer the user just said yes to.
+pub(crate) async fn accepted_offer() -> (Arc<SessionStateStore>, Accepted) {
+    let store = Arc::new(store().await);
+    keep(&mut payload(), Some(&store), "a", "run", async { true }).await;
+    let history = answered("Bonne chance ! Veux-tu que je le retienne ?");
+    let accepted = accepted(Some(&store), "a", &history, "Oui, s'il te plaît !").await;
+    (store, accepted.unwrap())
+}
+
+#[tokio::test]
+async fn a_yes_is_to_her_offer_only() {
+    let (store, offer) = accepted_offer().await;
+    assert_eq!(offer.fact, FACT);
+    let asked = answered("Tu veux que je note ça ? 🙂");
+    let yes = async |key, history: &[Value], message| {
+        accepted(Some(&store), key, history, message)
+            .await
+            .is_some()
+    };
+    for message in [
+        "oui",
+        "Ok merci",
+        "D’accord",
+        "yes please",
+        "Vas-y, note-le",
+    ] {
+        assert!(yes("a", &asked, message).await, "{message}");
+    }
+    for message in [
+        "oui ?",
+        "non",
+        "oui mais demain il pleut",
+        "ouistiti",
+        "",
+        "merci",
+        "okapi",
+    ] {
+        assert!(!yes("a", &asked, message).await, "{message}");
+    }
+    // Another chat, an older answer, another question.
+    assert!(!yes("b", &asked, "oui").await);
+    let mut later = asked.clone();
+    later.push(json!({ "role": "assistant", "content": "Autre chose à noter ?", "run_id": "x" }));
+    assert!(!yes("a", &later, "oui").await);
+    for text in [
+        "Bonne chance !",
+        "Je le note ? Il révise bien ?",
+        "Veux-tu que je le note dans ton agenda ?",
+        "Je le note, ou je t'aide à réviser ?",
+        "",
+        "?",
+    ] {
+        assert!(!yes("a", &answered(text), "oui").await, "{text}");
+    }
+    assert!(!yes("a", &[], "oui").await);
+    // Saved already, by a tap.
+    assert_eq!(tapped(&store, "a", "run").await, Tap::Saved(FACT.into()));
+    assert!(!yes("a", &asked, "oui").await);
+}

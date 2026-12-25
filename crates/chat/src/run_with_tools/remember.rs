@@ -3,7 +3,7 @@
 
 use std::sync::{
     Arc, Mutex, PoisonError,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use {
@@ -17,6 +17,8 @@ use {
     tracing::warn,
 };
 
+use crate::offer::{Accepted, Tap};
+
 pub(super) type OnRunnerEvent = Box<dyn Fn(RunnerEvent) + Send + Sync>;
 
 const SAVE_TOOL: &str = "memory_save";
@@ -28,6 +30,9 @@ const FRENCH_NOTICE: &str =
     "Je n'ai rien enregistré. Dites « Retiens que… » suivi de l'information à garder.";
 const ENGLISH_NOTICE: &str =
     "Nothing was saved. Say \"Remember that…\" followed by what I should keep.";
+/// Instead of the notice when the answer comes with an offer: a yes to it saves the offer.
+const FRENCH_OFFER_NOTICE: &str = "Rien n'est encore enregistré. Je le retiens ?";
+const ENGLISH_OFFER_NOTICE: &str = "Nothing is saved yet. Should I remember it?";
 const FRENCH_PRIVATE_NOTICE: &str =
     "Je n'ai rien enregistré : cette discussion est privée et n'est pas conservée.";
 const ENGLISH_PRIVATE_NOTICE: &str = "Nothing was saved: this chat is private and is not kept.";
@@ -236,6 +241,82 @@ const POLITE: &[&str] = &[
     "pourriez-vous",
 ];
 
+/// The same asked otherwise: what follows is a request, not a question.
+const WISHES: &[&str] = &[
+    "est-ce que tu peux",
+    "est-ce que tu pourrais",
+    "est-ce que vous pouvez",
+    "je veux que tu",
+    "je voudrais que tu",
+    "j'aimerais que tu",
+    "il faut que tu",
+    "i want you to",
+    "i need you to",
+    "i'd like you to",
+];
+/// Between "can you" and what is asked.
+const ASIDES: &[&str] = &[
+    "s'il te plaît",
+    "s'il vous plaît",
+    "s'il te plait",
+    "please",
+    "also",
+    "just",
+    "stp",
+    "svp",
+    "aussi",
+    "juste",
+    "bien",
+    "me",
+    "le",
+    "la",
+    "les",
+    "l'",
+    ",",
+];
+/// After it: to keep something; `true` for French.
+const KEEPS: &[(&str, bool)] = &[
+    ("retenir", true),
+    ("noter", true),
+    ("mémoriser", true),
+    ("enregistrer", true),
+    ("te souvenir", true),
+    ("te rappeler", true),
+    ("vous souvenir", true),
+    ("vous rappeler", true),
+    ("garder en mémoire", true),
+    ("garder en tête", true),
+    ("ne pas oublier", true),
+    ("retiennes", true),
+    ("notes", true),
+    ("mémorises", true),
+    ("enregistres", true),
+    ("te souviennes", true),
+    ("te rappelles", true),
+    ("gardes en mémoire", true),
+    ("n'oublies pas", true),
+    ("remember", false),
+    ("note down", false),
+    ("note", false),
+    ("make a note", false),
+    ("write down", false),
+    ("memorize", false),
+    ("save", false),
+    ("keep in mind", false),
+    ("not forget", false),
+];
+/// "Can you remember when…" asks about a memory.
+const WONDERING: &[&str] = &[
+    "what", "when", "where", "who", "whom", "whose", "how", "if", "whether", "why", "which",
+    "quand", "où", "qui", "comment", "si", "pourquoi", "quel", "quelle", "quels", "quelles",
+    "combien",
+];
+/// "Can you remember that…" states a fact with one of these, else it may be "that film".
+const STATING: &[&str] = &[
+    "is", "are", "isn", "aren", "has", "likes", "loves", "hates", "prefers", "needs", "wants",
+    "can", "will", "doesn", "starts", "lives", "works",
+];
+
 #[derive(Debug, PartialEq, Eq)]
 enum Ask {
     /// A fact stated in the message.
@@ -327,9 +408,79 @@ fn find_lead<'a>(text: &str, leads: &'a [(&'a str, bool)]) -> Option<(usize, boo
         .map(|(_, end, french)| (end, french))
 }
 
+/// Whether what follows a request to keep something is a question about a memory.
+fn wonders(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    let first = rest.split(|c: char| !c.is_alphanumeric()).next();
+    first.is_some_and(|word| WONDERING.contains(&word))
+        || rest.starts_with("ce que ")
+        || rest.starts_with("ce qu'")
+}
+
+/// Where "can you remember", "tu peux noter" and the like end, and whether they are French.
+fn polite(lower: &str) -> Option<(usize, bool)> {
+    POLITE.iter().chain(WISHES).find_map(|form| {
+        lower.match_indices(form).find_map(|(at, _)| {
+            if !opens_a_request(&lower[..at]) || !own_words(lower, at) {
+                return None;
+            }
+            let mut rest = lower[at + form.len()..].trim_start();
+            while let Some(next) = ASIDES.iter().find_map(|aside| {
+                let next = rest.strip_prefix(aside)?;
+                (!aside.ends_with(char::is_alphanumeric)
+                    || !next.starts_with(char::is_alphanumeric))
+                .then_some(next)
+            }) {
+                rest = next.trim_start();
+            }
+            KEEPS.iter().find_map(|&(keep, french)| {
+                let after = rest.strip_prefix(keep)?;
+                (!after.starts_with(char::is_alphanumeric) && !wonders(after))
+                    .then_some((lower.len() - after.len(), french))
+            })
+        })
+    })
+}
+
+/// The fact in "Tu peux retenir que…" or "Can you remember that…".
+fn polite_fact(text: &str, lower: &str) -> Option<Ask> {
+    let (end, french) = polite(lower)?;
+    let after = lower[end..].trim_start();
+    let fact = if french {
+        after
+            .strip_prefix("que ")
+            .or_else(|| after.strip_prefix("qu'"))?
+    } else {
+        after.strip_prefix("that ").filter(|fact| {
+            fact.split(|c: char| !c.is_alphanumeric())
+                .any(|word| STATING.contains(&word))
+        })?
+    };
+    let start = lower.len() - fact.len();
+    let source = if lower.len() == text.len() && text.is_char_boundary(start) {
+        text
+    } else {
+        lower
+    };
+    let fact = source[start..]
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    fact.chars()
+        .any(char::is_alphanumeric)
+        .then_some(Ask::Fact { text: fact, french })
+}
+
 fn detect(message: &str) -> Option<Ask> {
     let text = message.replace(['’', 'ʼ'], "'");
     let lower = text.to_lowercase();
+    // First: a question mark ends these, and "please remember that" is also a lead.
+    if let Some(ask) = polite_fact(&text, &lower) {
+        return Some(ask);
+    }
     if let Some((end, french)) = find_lead(&lower, FACT_LEADS) {
         // A few letters change length in lowercase: then keep the lowercase text.
         let source = if lower.len() == text.len() && text.is_char_boundary(end) {
@@ -389,7 +540,11 @@ fn detect(message: &str) -> Option<Ask> {
 fn asks(message: &str) -> bool {
     let lower = plain(message);
     detect(message).is_some()
-        || (!lower.trim_end().ends_with('?') && find_lead(&lower, NOTE_LEADS).is_some())
+        || polite(&lower).is_some()
+        || (!lower.trim_end().ends_with('?')
+            && (find_lead(&lower, NOTE_LEADS).is_some()
+                || find_lead(&lower, &[("remember ", false)])
+                    .is_some_and(|(end, _)| !wonders(&lower[end..]))))
 }
 
 /// The language of a claim to have kept something, `true` for French. "Do you want me to
@@ -455,6 +610,64 @@ impl AgentTool for HeldSave {
     }
 }
 
+/// `memory_save` after a yes to an offer: saves the offered text, whatever the model gives.
+struct AcceptedSave {
+    tool: Arc<dyn AgentTool>,
+    accepted: Accepted,
+    today: String,
+}
+
+#[async_trait]
+impl AgentTool for AcceptedSave {
+    fn name(&self) -> &str {
+        self.tool.name()
+    }
+
+    fn description(&self) -> &str {
+        self.tool.description()
+    }
+
+    fn parameters_schema(&self) -> Value {
+        self.tool.parameters_schema()
+    }
+
+    fn display_title(&self) -> Option<&str> {
+        self.tool.display_title()
+    }
+
+    async fn execute(&self, params: Value) -> anyhow::Result<Value> {
+        let tap = self.accepted.tap(async |fact| {
+            let content = crate::offer::dated_note(&fact, &self.today);
+            let mut arguments = serde_json::json!({ "content": content });
+            if let Some(key) = params.get("_session_key") {
+                arguments["_session_key"] = key.clone();
+            }
+            let result = self.tool.execute(arguments).await?;
+            match tool_result_failure(&result) {
+                Some(error) => anyhow::bail!(error),
+                None => Ok(content),
+            }
+        });
+        match tap.await? {
+            Tap::Saved(_) | Tap::AlreadySaved => {
+                Ok(serde_json::json!({ "saved": true, "content": self.accepted.fact }))
+            },
+            Tap::Unknown => anyhow::bail!("the offer is gone"),
+        }
+    }
+}
+
+/// Makes `memory_save` save only what the user said yes to.
+pub(super) fn accept(tools: &mut ToolRegistry, accepted: Accepted, today: String) {
+    if let Some(tool) = tools.get(SAVE_TOOL) {
+        tools.replace(Box::new(AcceptedSave {
+            tool,
+            accepted,
+            today,
+        }));
+    }
+}
+
 /// Holds back the saves of a run whose message does not ask for one: only the user's tap on
 /// the offer keeps something then. `None` when it asks, or there is no such tool.
 pub(super) fn hold_unasked(tools: &mut ToolRegistry, user: &UserContent) -> Option<Tried> {
@@ -474,6 +687,10 @@ pub(super) fn hold_unasked(tools: &mut ToolRegistry, user: &UserContent) -> Opti
 pub(super) struct SaveCheck {
     message: String,
     held: Option<Tried>,
+    /// The offer the message says yes to.
+    accepted: Option<String>,
+    /// Tool calls that went by, each stored as two messages. Held ones and rejected ones are not.
+    stored: Arc<AtomicUsize>,
     looked: Arc<AtomicBool>,
     saved: Arc<AtomicBool>,
     wrote: Arc<AtomicBool>,
@@ -485,6 +702,7 @@ impl SaveCheck {
     pub(super) fn watch(
         user: &UserContent,
         held: Option<Tried>,
+        accepted: Option<String>,
         looked: bool,
         on_event: OnRunnerEvent,
     ) -> (Self, OnRunnerEvent) {
@@ -496,7 +714,9 @@ impl SaveCheck {
         let looked = Arc::new(AtomicBool::new(looked));
         let (seen, written) = (Arc::clone(&saved), Arc::clone(&wrote));
         let (holds, used) = (held.is_some(), Arc::clone(&looked));
-        let watched: OnRunnerEvent = Box::new(move |event| {
+        let stored = Arc::new(AtomicUsize::new(0));
+        let (ended, offered) = (Arc::clone(&stored), accepted.clone());
+        let watched: OnRunnerEvent = Box::new(move |mut event| {
             if let RunnerEvent::ToolCallStart { name, .. } | RunnerEvent::ToolCallEnd { name, .. } =
                 &event
             {
@@ -505,6 +725,18 @@ impl SaveCheck {
                 } else if holds {
                     return;
                 }
+            }
+            // What is saved is the offer, not what the model wrote.
+            if let RunnerEvent::ToolCallStart {
+                name, arguments, ..
+            } = &mut event
+                && name == SAVE_TOOL
+                && let Some(fact) = &offered
+            {
+                *arguments = serde_json::json!({ "content": fact });
+            }
+            if matches!(event, RunnerEvent::ToolCallEnd { .. }) {
+                ended.fetch_add(1, Ordering::AcqRel);
             }
             if let RunnerEvent::ToolCallEnd {
                 name,
@@ -524,12 +756,19 @@ impl SaveCheck {
             Self {
                 message,
                 held,
+                accepted,
+                stored,
                 looked,
                 saved,
                 wrote,
             },
             watched,
         )
+    }
+
+    /// How many messages the tool calls of this run left in the chat.
+    pub(super) fn stored_messages(&self) -> usize {
+        self.stored.load(Ordering::Acquire) * 2
     }
 
     /// The lasting fact to offer to remember, when nothing recorded it. `memory` is what she
@@ -541,6 +780,7 @@ impl SaveCheck {
         memory: &str,
     ) -> Option<String> {
         if self.wrote.load(Ordering::Acquire)
+            || self.accepted.is_some()
             || detect(&self.message).is_some()
             || in_private_chat(context)
             || tools.get(SAVE_TOOL).is_none()
@@ -568,7 +808,8 @@ impl SaveCheck {
             .clone()
     }
 
-    /// Saves the fact the model left out, or adds to `reply` that nothing was kept.
+    /// Saves the fact the model left out, or adds to `reply` that nothing was kept, as a
+    /// question when the answer comes with an offer.
     /// Returns how many tool calls it made.
     pub(super) async fn settle(
         &self,
@@ -576,11 +817,27 @@ impl SaveCheck {
         context: &Value,
         today: &str,
         tool_calls_made: usize,
+        offered: bool,
         on_event: &OnRunnerEvent,
         reply: &mut String,
     ) -> usize {
         if self.saved.load(Ordering::Acquire) || reply.trim().is_empty() {
             return 0;
+        }
+        if let Some(fact) = &self.accepted {
+            let saved = save(tools, context, fact.clone(), on_event).await;
+            if saved == Some(true) {
+                return 1;
+            }
+            let french =
+                crate::language::written_language(fact) == Some(moltis_config::AnswerLanguage::Fr);
+            reply.push_str("\n\n");
+            reply.push_str(if french {
+                FRENCH_NOTICE
+            } else {
+                ENGLISH_NOTICE
+            });
+            return usize::from(saved.is_some());
         }
         let mut secret = false;
         let (calls, french) = match detect(&self.message) {
@@ -621,6 +878,8 @@ impl SaveCheck {
             (false, true) => ENGLISH_PRIVATE_NOTICE,
             (true, false) if secret => FRENCH_SECRET_NOTICE,
             (false, false) if secret => ENGLISH_SECRET_NOTICE,
+            (true, false) if offered => FRENCH_OFFER_NOTICE,
+            (false, false) if offered => ENGLISH_OFFER_NOTICE,
             (true, false) => FRENCH_NOTICE,
             (false, false) => ENGLISH_NOTICE,
         });

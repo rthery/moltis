@@ -2,6 +2,8 @@
 //! taste (PEN-683). A rule on the message, no model call: in the same turn a 4B model either
 //! forgets to offer or says that it has saved. Nothing is kept unless the user taps the offer.
 
+use std::sync::Arc;
+
 use {
     moltis_sessions::{Result, state_store::SessionStateStore},
     serde_json::Value,
@@ -686,6 +688,151 @@ pub(crate) async fn tap<F: Future<Output = anyhow::Result<String>>>(
     Ok(Tap::Saved(content))
 }
 
+/// In a question of hers that offers to keep something.
+const KEEPING: &[&str] = &[
+    "note",
+    "noter",
+    "retienne",
+    "retenir",
+    "retiens",
+    "enregistre",
+    "enregistrer",
+    "mémorise",
+    "mémoriser",
+    "mémoire",
+    "souvienne",
+    "garde",
+    "garder",
+    "remember",
+    "save",
+    "keep",
+    "memory",
+];
+/// Her question is about something else, or about two things.
+const ELSEWHERE: &[&str] = &[
+    "agenda",
+    "calendrier",
+    "calendar",
+    "événement",
+    "event",
+    "rappel",
+    "reminder",
+    "liste",
+    "list",
+    "mail",
+    "message",
+    "ou",
+    "or",
+];
+const YES: &[&str] = &[
+    "oui",
+    "ouais",
+    "yes",
+    "yeah",
+    "yep",
+    "ok",
+    "okay",
+    "sure",
+    "volontiers",
+    "d accord",
+    "vas y",
+    "bien sûr",
+    "avec plaisir",
+    "go ahead",
+    "please do",
+];
+/// What a bare yes may hold besides.
+const YES_TOO: &[&str] = &[
+    "s", "il", "te", "vous", "plaît", "plait", "stp", "svp", "merci", "please", "thanks", "thank",
+    "you", "note", "retiens", "le", "la", "it", "do", "vesta",
+];
+
+/// An offer the user says yes to in words. Saved like a tap: once, the text kept here.
+#[derive(Clone)]
+pub(crate) struct Accepted {
+    store: Arc<SessionStateStore>,
+    session_key: String,
+    run_id: String,
+    pub(crate) fact: String,
+}
+
+impl Accepted {
+    pub(crate) async fn tap<F: Future<Output = anyhow::Result<String>>>(
+        &self,
+        save: impl FnOnce(String) -> F,
+    ) -> anyhow::Result<Tap> {
+        tap(&self.store, &self.session_key, &self.run_id, save).await
+    }
+}
+
+/// The offer `message` accepts: a bare yes, right after she asked whether to keep something,
+/// while the offer of that very answer still waits.
+pub(crate) async fn accepted(
+    store: Option<&Arc<SessionStateStore>>,
+    session_key: &str,
+    history: &[Value],
+    message: &str,
+) -> Option<Accepted> {
+    let last = history.last().filter(|last| last["role"] == "assistant")?;
+    if !says_yes(message) || !asks_to_keep(crate::dates::stored_text(&last["content"])?) {
+        return None;
+    }
+    let (store, run_id) = (store?, last["run_id"].as_str()?);
+    let fact = match store.get(session_key, NAMESPACE, run_id).await {
+        Ok(fact) => fact.filter(|fact| fact != SAVED)?,
+        Err(error) => {
+            warn!(%error, "an accepted offer could not be read");
+            return None;
+        },
+    };
+    Some(Accepted {
+        store: Arc::clone(store),
+        session_key: session_key.to_owned(),
+        run_id: run_id.to_owned(),
+        fact,
+    })
+}
+
+fn says_yes(message: &str) -> bool {
+    if message.contains('?') {
+        return false;
+    }
+    let message = plain(message);
+    let said = words(&message).join(" ");
+    YES.iter()
+        .filter_map(|yes| said.strip_prefix(yes))
+        .any(|rest| {
+            (rest.is_empty() || rest.starts_with(' '))
+                && rest
+                    .split(' ')
+                    .all(|word| word.is_empty() || YES_TOO.contains(&word) || YES.contains(&word))
+        })
+}
+
+/// Whether `reply` ends by asking to keep something, and only that.
+pub(crate) fn asks_to_keep(reply: &str) -> bool {
+    let reply = plain(reply);
+    let Some(asked) = reply
+        .trim_end_matches(|c: char| c != '?' && !c.is_alphanumeric())
+        .strip_suffix('?')
+    else {
+        return false;
+    };
+    let last = asked.rsplit(['.', '!', '?', '\n']).next().unwrap_or(asked);
+    let last = words(last);
+    last.iter().any(|word| KEEPING.contains(word))
+        && !last.iter().any(|word| ELSEWHERE.contains(word))
+}
+
+/// The fact as it is written to memory.
+pub(crate) fn dated_note(fact: &str, today: &str) -> String {
+    let noted = match crate::language::written_language(fact) {
+        Some(moltis_config::AnswerLanguage::Fr) => "noté le",
+        _ => "noted",
+    };
+    format!("{fact} ({noted} {today})")
+}
+
 /// Drops the offers of a chat that is emptied: they quote it.
 pub async fn forget_offers(store: &SessionStateStore, session_key: &str) {
     if let Err(error) = store.delete_all(session_key, NAMESPACE).await {
@@ -714,4 +861,4 @@ pub(crate) fn says(text: &str, fact: &str) -> bool {
 
 #[cfg(test)]
 #[path = "offer_tests.rs"]
-mod tests;
+pub(crate) mod tests;
