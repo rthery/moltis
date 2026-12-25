@@ -12,6 +12,7 @@ mod channels;
 mod compaction;
 mod compaction_run;
 mod dates;
+mod dialled;
 mod emergency;
 mod language;
 mod memory_tools;

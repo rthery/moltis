@@ -137,19 +137,26 @@ pub(crate) async fn run_with_tools(
     let runtime_limits = persona.config.agent_runtime_limits(agent_id);
     let emergency_turn = moltis_auth::front_door::enabled()
         .then(|| {
-            let since = chrono::Utc::now().timestamp_millis() - crate::emergency::LASTS_MS;
-            let recent =
-                |message: &&Value| message["created_at"].as_i64().is_none_or(|at| at > since);
-            let history = history_raw.iter().filter(recent).filter_map(|message| {
-                let user = message["role"] == "user";
-                (user || message["role"] == "assistant")
-                    .then(|| Some((user, stored_text(&message["content"])?)))?
+            let now = chrono::Utc::now().timestamp_millis();
+            let history = history_raw.iter().filter_map(|message| {
+                let by_user = message["role"] == "user";
+                (by_user || message["role"] == "assistant").then(|| {
+                    Some(crate::emergency::Before {
+                        by_user,
+                        text: stored_text(&message["content"])?,
+                        age_ms: message["created_at"].as_i64().map_or(0, |at| now - at),
+                    })
+                })?
             });
             crate::emergency::turn(user_text(user_content)?, history)
         })
         .flatten();
     let (emergency, emergency_note) = match emergency_turn {
-        Some(crate::emergency::Turn::Answer { emergency, told }) => (Some((emergency, told)), None),
+        Some(crate::emergency::Turn::Answer {
+            found,
+            said,
+            french,
+        }) => (Some((found, said, french)), None),
         Some(crate::emergency::Turn::Noted(note)) => (None, Some(note)),
         None => (None, None),
     };
@@ -1113,11 +1120,14 @@ pub(crate) async fn run_with_tools(
     }));
 
     let provider = match (user_text(user_content), prompt_runtime_context) {
-        (Some(text), context) if let Some((emergency, told)) = emergency => {
-            let language = crate::language::written_language(text)
-                .or_else(|| context.and_then(|context| context.host.answer_language));
-            let english = language == Some(moltis_config::AnswerLanguage::En);
-            crate::emergency::answer(provider, emergency, told, !english)
+        (Some(text), context) if let Some((found, said, french)) = emergency => {
+            let is_french = |language| language != moltis_config::AnswerLanguage::En;
+            let french = crate::language::written_language(text)
+                .map(is_french)
+                .or(french)
+                .or_else(|| Some(is_french(context?.host.answer_language?)))
+                .unwrap_or(true);
+            crate::emergency::answer(provider, found, said, french)
         },
         (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
             let language = crate::language::written_language(text).or(context.host.answer_language);
@@ -1134,6 +1144,11 @@ pub(crate) async fn run_with_tools(
             )
         },
         _ => provider,
+    };
+    let provider = if moltis_auth::front_door::enabled() && emergency.is_none() {
+        crate::dialled::right(provider)
+    } else {
+        provider
     };
     let provider_ref = provider.clone();
     let first_agent_future = run_agent_loop_streaming_with_limits(
