@@ -419,6 +419,40 @@ fn save_and_load_user_with_location() {
 }
 
 #[test]
+fn a_file_is_never_read_half_written() {
+    let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    set_data_dir(dir.path().to_path_buf());
+
+    let user = UserProfile {
+        name: Some("Ann".to_owned()),
+        ..Default::default()
+    };
+    let identity = AgentIdentity {
+        name: Some("Vesta".to_owned()),
+        ..Default::default()
+    };
+    let soul = "calm, discreet and exact ".repeat(4000);
+    let save = || {
+        save_user(&user).expect("save user");
+        save_identity_for_agent("main", &identity).expect("save identity");
+        save_soul_for_agent("main", Some(&soul)).expect("save soul");
+    };
+    save();
+    std::thread::scope(|threads| {
+        let writer = threads.spawn(|| (0..500).for_each(|_| save()));
+        while !writer.is_finished() {
+            assert_eq!(load_user().and_then(|u| u.name), user.name);
+            let read = load_identity_for_agent("main").and_then(|i| i.name);
+            assert_eq!(read, identity.name);
+            assert_eq!(load_soul_for_agent("main").as_deref(), Some(soul.trim()));
+        }
+    });
+
+    clear_data_dir();
+}
+
+#[test]
 fn save_user_removes_empty_file() {
     let _guard = DATA_DIR_TEST_LOCK.lock().unwrap();
     let dir = tempfile::tempdir().expect("tempdir");
