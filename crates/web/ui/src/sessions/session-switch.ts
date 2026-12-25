@@ -274,12 +274,19 @@ export interface ChatAtCut {
 	key: string;
 	answering: boolean;
 	private: boolean;
+	/** The messages the page had: any other came from the new connection. */
+	known: ReadonlySet<HistoryMessage>;
+}
+
+/** `chat` as it is now. */
+export function chatNow(key: string, answering = false, isPrivate = false): ChatAtCut {
+	return { key, answering, private: isPrivate, known: new Set(getSessionHistory(key)) };
 }
 
 /** Loads the open chat again without moving the page. */
 export function refreshOpenChat(cut: ChatAtCut | null): void {
 	const key = S.activeSessionKey;
-	switchSession(key, null, undefined, cut?.key === key ? cut : { key, answering: false, private: false });
+	switchSession(key, null, undefined, cut?.key === key ? cut : chatNow(key));
 }
 
 /** Older pages loaded before the refresh, when they still join up with `latest`. */
@@ -291,6 +298,16 @@ function withOlderPages(before: HistoryMessage[] | null, latest: HistoryMessage[
 		return index !== null && index < first;
 	});
 	return computeHistoryTailIndex(older) === first - 1 ? [...older, ...latest] : latest;
+}
+
+/** Adds what arrived while `history` was on its way: the server tells the end of an answer before it writes it. */
+function withNewer(key: string, history: HistoryMessage[], known: ReadonlySet<HistoryMessage>): HistoryMessage[] {
+	const tail = computeHistoryTailIndex(history);
+	const newer = (getSessionHistory(key) || []).filter((message) => {
+		const index = historyIndexFromMessage(message);
+		return index !== null && index > tail && !known.has(message);
+	});
+	return newer.length > 0 ? [...history, ...newer] : history;
 }
 
 function renderInPlace(
@@ -412,8 +429,9 @@ export function switchSession(
 			}
 			if (inPlace) {
 				const latest = Array.isArray(historyPayload.history) ? historyPayload.history : [];
-				historyPayload.history = withOlderPages(before, latest);
-				const joined = historyPayload.history.length > latest.length;
+				const joinedHistory = withOlderPages(before, latest);
+				const joined = joinedHistory.length > latest.length;
+				historyPayload.history = withNewer(key, joinedHistory, inPlace.known);
 				if (joined) {
 					historyPayload.hasMore = pagingBefore?.hasMore === true;
 					historyPayload.nextCursor = pagingBefore?.nextCursor ?? undefined;
