@@ -24,6 +24,7 @@ mod offer;
 pub mod params;
 mod prompt;
 mod run_with_tools;
+mod second_look;
 mod service;
 mod streaming;
 mod turn_notes;

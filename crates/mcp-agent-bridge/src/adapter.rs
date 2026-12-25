@@ -323,6 +323,10 @@ impl AgentTool for McpToolAdapter {
         self.0.title()
     }
 
+    fn only_reads(&self) -> bool {
+        runs_unasked(McpAgentTool::name(&self.0), self.0.is_read_only())
+    }
+
     fn description(&self) -> &str {
         McpAgentTool::description(&self.0)
     }

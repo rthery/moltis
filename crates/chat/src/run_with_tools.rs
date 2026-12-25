@@ -1084,7 +1084,7 @@ pub(crate) async fn run_with_tools(
         (Some(text), Some(context)) if moltis_auth::front_door::enabled() => {
             let language = crate::language::written_language(text).or(context.host.answer_language);
             crate::agenda::guard(
-                provider,
+                crate::second_look::guard(provider, &filtered_registry),
                 text,
                 history_raw
                     .iter()

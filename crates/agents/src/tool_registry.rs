@@ -46,6 +46,11 @@ pub trait AgentTool: Send + Sync {
     fn display_title(&self) -> Option<&str> {
         None
     }
+    /// Whether it only reads, and so runs without asking the user.
+    fn only_reads(&self) -> bool {
+        false
+    }
+
     /// Opportunistic post-start initialization hook.
     async fn warmup(&self) -> Result<()> {
         Ok(())
