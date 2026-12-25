@@ -13,7 +13,7 @@ use {
 /// This prevents corruption when two processes (e.g. CLI + server) write
 /// the config concurrently — `rename` is atomic on POSIX filesystems so
 /// readers always see either the old or new content, never a partial mix.
-fn atomic_write(path: &Path, content: impl AsRef<[u8]>) -> std::io::Result<()> {
+pub(super) fn atomic_write(path: &Path, content: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
