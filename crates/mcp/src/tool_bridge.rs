@@ -391,7 +391,7 @@ impl McpToolBridge {
             } else {
                 serde_json::to_string(&serialize_tool_content(&result.content)).unwrap_or_default()
             };
-            return Err(Error::message(format!("MCP tool error: {detail}")));
+            return Err(Error::Tool(detail));
         }
 
         if let Some(structured) = result.structured_content {

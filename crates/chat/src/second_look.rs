@@ -1,8 +1,8 @@
 //! "I have no access to your mailbox", said without trying (PEN-748). A 4B model sometimes
 //! turns a request down while the tool for it is in its list. When the first answer of a turn
-//! opens like a refusal and calls nothing, it is held back and the model is asked once more. A
-//! tool that only reads, called then, replaces the refusal. Otherwise the first answer is shown
-//! as it was: asked about Claire's phone again, the model rings the user's own.
+//! is a refusal and calls nothing, it is held back and the model is asked once more. Tools that
+//! only read, called then, replace the refusal. Otherwise the first answer is shown as it was:
+//! asked about Claire's phone again, the model rings the user's own.
 
 use std::{
     collections::HashSet,
@@ -11,6 +11,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use {
@@ -23,6 +24,7 @@ use {
         },
         tool_registry::ToolRegistry,
     },
+    moltis_common::private_chat::is_private_tool,
     moltis_config::ToolMode,
     serde_json::Value,
     tokio_stream::Stream,
@@ -50,8 +52,35 @@ const OPENINGS: &[&str] = &[
     "sorry",
     "unfortunately",
 ];
+/// What a refusal says near its start. "Je ne pense pas" and "I'm sorry for your loss" do not.
+const UNABLE: &[&str] = &[
+    "accès",
+    "accéder",
+    "peux pas",
+    "pas la possibilité",
+    "pas la capacité",
+    "pas en mesure",
+    "pas capable",
+    "pas d'outil",
+    "pas de fonction",
+    "impossible",
+    "can't",
+    "cannot",
+    "can not",
+    "access",
+    "unable",
+    "not able",
+    "the ability",
+    "a tool",
+    "a function",
+    "any tool",
+];
+/// How far [`UNABLE`] is looked for, in characters.
+const START: usize = 160;
 /// Longest answer held back, in bytes. A refusal is short.
 const MAX_HELD: usize = 1500;
+/// Longest wait for the second answer. After it the first one is shown.
+const PATIENCE: Duration = Duration::from_secs(15);
 
 const AGAIN: &str = "That is wrong if I asked about my mail, contacts, calendar, files, photos, \
     films, energy or health figures: your tools read them, and can move and change things there. \
@@ -68,11 +97,11 @@ enum Opening {
     Unsure,
 }
 
-fn opening(text: &str) -> Opening {
-    let start: String = text
-        .trim_start()
+/// The first characters, in lower case with straight apostrophes.
+fn start_of(text: &str, length: usize) -> String {
+    text.trim_start()
         .chars()
-        .take(24)
+        .take(length)
         .map(|c| {
             if c == '’' {
                 '\''
@@ -81,7 +110,16 @@ fn opening(text: &str) -> Opening {
             }
         })
         .flat_map(char::to_lowercase)
-        .collect();
+        .collect()
+}
+
+fn is_refusal(text: &str) -> bool {
+    let start = start_of(text, START);
+    opening(text) == Opening::Refusal && UNABLE.iter().any(|unable| start.contains(unable))
+}
+
+fn opening(text: &str) -> Opening {
+    let start = start_of(text, 24);
     if OPENINGS.iter().any(|opening| start.starts_with(opening)) {
         Opening::Refusal
     } else if OPENINGS.iter().any(|opening| opening.starts_with(&start)) {
@@ -93,7 +131,10 @@ fn opening(text: &str) -> Opening {
 
 /// Wraps the model of one turn.
 pub(crate) fn guard(provider: Arc<dyn LlmProvider>, tools: &ToolRegistry) -> Arc<dyn LlmProvider> {
-    let reads = |name: &String| tools.get(name).is_some_and(|tool| tool.only_reads());
+    let reads = |name: &String| {
+        // A private one would turn the chat private, which nobody asked for.
+        !is_private_tool(name) && tools.get(name).is_some_and(|tool| tool.only_reads())
+    };
     Arc::new(SecondLook {
         provider,
         reads: tools.list_names().into_iter().filter(reads).collect(),
@@ -110,15 +151,15 @@ struct SecondLook {
 }
 
 impl SecondLook {
-    /// The answer to the same request asked again, if it calls a tool that only reads: that
-    /// call, and the events after it.
-    async fn call_again<'a>(
-        &'a self,
+    /// The answer to the same request asked again, without its text, if all it does is call
+    /// tools that only read. It is read to its end first: a second call may be an action.
+    async fn call_again(
+        &self,
         mut messages: Vec<ChatMessage>,
         refusal: &str,
         tools: Vec<Value>,
         options: AgentToolControls,
-    ) -> Option<(StreamEvent, Tracked<'a>)> {
+    ) -> Option<Vec<TrackedStreamEvent>> {
         messages.push(ChatMessage::assistant(refusal));
         messages.push(ChatMessage::User {
             content: UserContent::Text(AGAIN.to_owned()),
@@ -127,25 +168,30 @@ impl SecondLook {
         let mut again = self
             .provider
             .stream_with_tools_and_options_tracked(messages, tools, options);
-        let mut said = 0;
+        let (mut events, mut said, mut called) = (Vec::new(), 0, false);
         while let Some(event) = again.next().await {
-            match event {
-                TrackedStreamEvent::Event(call @ StreamEvent::ToolCallStart { .. }) => {
-                    let reads = matches!(&call, StreamEvent::ToolCallStart { name, .. }
-                        if self.reads.contains(name));
-                    return reads.then_some((call, again));
+            match &event {
+                TrackedStreamEvent::Event(StreamEvent::ToolCallStart { name, .. }) => {
+                    if !self.reads.contains(name) {
+                        return None;
+                    }
+                    called = true;
                 },
                 TrackedStreamEvent::Event(StreamEvent::Delta(text)) => {
                     said += text.len();
                     if said > MAX_HELD {
                         return None;
                     }
+                    continue;
                 },
-                TrackedStreamEvent::Event(StreamEvent::Done(_) | StreamEvent::Error(_)) => {
-                    return None;
+                TrackedStreamEvent::Event(StreamEvent::Done(_)) => {
+                    events.push(event);
+                    return called.then_some(events);
                 },
+                TrackedStreamEvent::Event(StreamEvent::Error(_)) => return None,
                 _ => {},
             }
+            events.push(event);
         }
         None
     }
@@ -229,15 +275,13 @@ impl LlmProvider for SecondLook {
                         }
                     },
                     TrackedStreamEvent::Event(StreamEvent::Done(usage)) if holding => {
-                        if opening(&held) == Opening::Refusal {
+                        if is_refusal(&held) {
                             drop(first);
                             info!("a refusal without a tool, asking once more");
-                            if let Some((call, mut rest)) =
-                                self.call_again(messages, &held, tools, options).await
-                            {
+                            let again = self.call_again(messages, &held, tools, options);
+                            if let Ok(Some(events)) = tokio::time::timeout(PATIENCE, again).await {
                                 info!("a tool was called after all");
-                                yield TrackedStreamEvent::Event(call);
-                                while let Some(event) = rest.next().await {
+                                for event in events {
                                     yield event;
                                 }
                                 return;

@@ -46,7 +46,7 @@ use super::{
         resolve_agent_max_iterations,
     },
     sanitize_tool_name, streaming_tool_call_message_content,
-    tool_result::{sanitize_tool_result, tool_result_failure},
+    tool_result::{failed_call, sanitize_tool_result, tool_result_failure},
 };
 
 use crate::tool_loop_detector::ToolLoopDetector;
@@ -1029,6 +1029,7 @@ pub async fn run_agent_loop_streaming_with_limits(
                             }
                             Err(e) => {
                                 let err_str = e.to_string();
+                                let told = failed_call(&e);
                                 if let Some(ref hooks) = hook_registry {
                                     let payload = HookPayload::AfterToolCall {
                                         session_key: session_key.clone(),
@@ -1043,7 +1044,7 @@ pub async fn run_agent_loop_streaming_with_limits(
                                 }
                                 (
                                     false,
-                                    serde_json::json!({ "error": err_str }),
+                                    told,
                                     Some(err_str),
                                     false,
                                     tool_step,

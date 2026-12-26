@@ -16,6 +16,9 @@ pub enum Error {
     Transport(#[from] crate::types::McpTransportError),
     #[error(transparent)]
     Manager(#[from] crate::types::McpManagerError),
+    /// The tool ran and answered with an error.
+    #[error("MCP tool error: {0}")]
+    Tool(String),
     #[error("{message}")]
     Message { message: String },
     #[error("{context}: {source}")]
@@ -27,6 +30,20 @@ pub enum Error {
 }
 
 impl Error {
+    /// Whether the server itself turned the call down. After a timeout or a lost connection,
+    /// nobody knows if the tool ran.
+    #[must_use]
+    pub fn is_answer(&self) -> bool {
+        use crate::types::McpTransportError::JsonRpcError;
+        // Parse error, invalid request, unknown method, invalid arguments: nothing ran.
+        let turned_down = |code| matches!(code, -32700 | -32602..=-32600);
+        match self {
+            Self::Tool(_) => true,
+            Self::Transport(JsonRpcError { code, .. }) => turned_down(*code),
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub fn message(message: impl Into<String>) -> Self {
         Self::Message {

@@ -40,7 +40,7 @@ use super::{
         resolve_agent_max_iterations,
     },
     sanitize_tool_name,
-    tool_result::{sanitize_tool_result, tool_result_failure},
+    tool_result::{failed_call, sanitize_tool_result, tool_result_failure},
 };
 
 use crate::tool_loop_detector::ToolLoopDetector;
@@ -834,6 +834,7 @@ pub async fn run_agent_loop_with_context_and_limits(
                             },
                             Err(e) => {
                                 let err_str = e.to_string();
+                                let told = failed_call(&e);
                                 // Dispatch AfterToolCall hook on failure.
                                 if let Some(ref hooks) = hook_registry {
                                     let payload = HookPayload::AfterToolCall {
@@ -849,7 +850,7 @@ pub async fn run_agent_loop_with_context_and_limits(
                                 }
                                 (
                                     false,
-                                    serde_json::json!({ "error": err_str }),
+                                    told,
                                     Some(err_str),
                                     false,
                                     tool_step,

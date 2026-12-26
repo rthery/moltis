@@ -36,6 +36,14 @@ fn pinned_allows(patterns: Option<&[String]>, name: &str) -> bool {
     })
 }
 
+/// A failed call with advice for the model, which the user never reads.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct AdvisedError {
+    pub error: String,
+    pub advice: &'static str,
+}
+
 /// Agent-callable tool.
 #[async_trait]
 pub trait AgentTool: Send + Sync {

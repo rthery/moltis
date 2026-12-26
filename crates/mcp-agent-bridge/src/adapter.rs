@@ -12,7 +12,7 @@ use {async_trait::async_trait, tokio::sync::RwLock};
 use tracing::info;
 
 use {
-    moltis_agents::tool_registry::{AgentTool, ToolRegistry},
+    moltis_agents::tool_registry::{AdvisedError, AgentTool, ToolRegistry},
     moltis_common::private_chat,
     moltis_mcp::{
         ask_rule::AskRule,
@@ -282,16 +282,30 @@ struct ToolInfo<'a> {
     ask: &'a AskRule,
 }
 
-/// What the model reads when a call failed. After a change that did not go through, a small
-/// model may still open its answer with "I sent it" (PEN-688).
-fn failed(error: &moltis_mcp::Error, only_reads: bool) -> anyhow::Error {
+/// The server turned a change down. Without this, a small model may still open its answer with
+/// "I sent it" (PEN-688).
+const TURNED_DOWN: &str = "This call failed. If the error says how to correct it, correct it and \
+    call again. If it says that the change may have been made, tell the user so and do not call \
+    again. Otherwise start your answer by saying that it did not work. Never say that it was \
+    sent, created or changed.";
+/// No answer came back: calling again could do it twice.
+const UNKNOWN: &str = "No answer came back, so nobody knows whether this was done. Do not call it \
+    again. Look first if it was done, for example in the Sent folder or the calendar, or tell the \
+    user that you do not know if it went through. Never say that it was done, nor that it was not.";
+
+fn failed(error: moltis_mcp::Error, only_reads: bool) -> anyhow::Error {
     if only_reads {
-        return anyhow::anyhow!("{error}");
+        return error.into();
     }
-    anyhow::anyhow!(
-        "{error}\nThis call failed. Correct it and call again, or start your answer by saying \
-         that it did not work. Never say that it was sent, created or changed."
-    )
+    AdvisedError {
+        advice: if error.is_answer() {
+            TURNED_DOWN
+        } else {
+            UNKNOWN
+        },
+        error: error.to_string(),
+    }
+    .into()
 }
 
 async fn approve_with(
@@ -355,7 +369,7 @@ impl AgentTool for McpToolAdapter {
         self.approve(&params).await?;
         McpAgentTool::execute(&self.0, params)
             .await
-            .map_err(|error| failed(&error, self.0.is_read_only()))
+            .map_err(|error| failed(error, self.0.is_read_only()))
     }
 }
 
@@ -971,15 +985,36 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_change_is_told_as_not_done() {
-        let error = moltis_mcp::Error::message("the server cannot be reached");
-        assert_eq!(
-            failed(&error, true).to_string(),
-            "the server cannot be reached"
-        );
-        let told = failed(&error, false).to_string();
-        assert!(told.starts_with("the server cannot be reached\n"));
-        assert!(told.contains("it did not work"), "{told}");
+    fn only_a_change_the_server_turned_down_may_be_called_again() {
+        use moltis_mcp::{Error, types::McpTransportError};
+        let rpc = |code| {
+            Error::Transport(McpTransportError::JsonRpcError {
+                method: "tools/call".into(),
+                code,
+                message: "no".into(),
+            })
+        };
+        let lost = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        let http = McpTransportError::HttpError {
+            status: 502,
+            body: String::new(),
+        };
+        for (error, advice) in [
+            (Error::Tool("no such calendar".into()), TURNED_DOWN),
+            (rpc(-32602), TURNED_DOWN),
+            (rpc(-32603), UNKNOWN),
+            (Error::message("timed out after 30s"), UNKNOWN),
+            (Error::Io(lost), UNKNOWN),
+            (Error::Transport(http), UNKNOWN),
+        ] {
+            let shown = error.to_string();
+            let failure = failed(error, false);
+            assert_eq!(failure.to_string(), shown);
+            let advised = failure.downcast_ref::<AdvisedError>();
+            assert_eq!(advised.map(|e| e.advice), Some(advice), "{shown}");
+        }
+        let read = failed(Error::Tool("no".into()), true);
+        assert!(read.downcast_ref::<AdvisedError>().is_none());
     }
 
     #[tokio::test]

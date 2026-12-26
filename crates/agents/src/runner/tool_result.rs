@@ -103,6 +103,15 @@ pub fn sanitize_tool_result(input: &str, max_bytes: usize) -> String {
     result
 }
 
+/// What the model reads after a failed call.
+pub(crate) fn failed_call(error: &anyhow::Error) -> serde_json::Value {
+    let mut told = serde_json::json!({ "error": error.to_string() });
+    if let Some(advised) = error.downcast_ref::<crate::tool_registry::AdvisedError>() {
+        told["advice"] = advised.advice.into();
+    }
+    told
+}
+
 /// Return a stable failure message for tool results that encode logical errors.
 #[must_use]
 pub fn tool_result_failure(result: &serde_json::Value) -> Option<String> {
@@ -126,7 +135,23 @@ pub fn persisted_tool_result_failure(result: &serde_json::Value) -> Option<Strin
 
 #[cfg(test)]
 mod failure_tests {
-    use super::{persisted_tool_result_failure, tool_result_failure};
+    use super::{failed_call, persisted_tool_result_failure, tool_result_failure};
+
+    #[test]
+    fn advice_stands_beside_the_error() {
+        let error = crate::tool_registry::AdvisedError {
+            error: "{\"code\":1}".into(),
+            advice: "look first",
+        };
+        let told = failed_call(&error.into());
+        assert_eq!(
+            told,
+            serde_json::json!({"error": "{\"code\":1}", "advice": "look first"})
+        );
+        assert_eq!(tool_result_failure(&told).as_deref(), Some("{\"code\":1}"));
+        let plain = failed_call(&anyhow::anyhow!("no"));
+        assert_eq!(plain, serde_json::json!({"error": "no"}));
+    }
 
     #[test]
     fn success_false_without_error_has_a_failure_message() {
