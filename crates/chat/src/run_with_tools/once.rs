@@ -1,7 +1,7 @@
 //! A change whose outcome is unknown is not tried twice in one run (PEN-688): after a timeout the
 //! model called again, up to five times, though told not to. The next message lifts it.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use {
     async_trait::async_trait,
@@ -11,10 +11,11 @@ use {
 
 const NOT_RUN: &str = "not run: nobody knows whether an earlier call to this tool went through";
 const SAME: &str = "This call was not made. Do not call it again. Tell the user that you do not \
-    know whether the first one went through, and that they can check, then ask you again.";
-const OTHER: &str = "This call was not made. Do not call it again. Tell the user two things: you do \
-    not know whether the first one went through, and this other one was NOT done. Name this other \
-    one, by its title or the person it is for.";
+    know whether it went through the first time, and that they can check, then ask you again.";
+/// The model may have reworded a call, so only it can tell a repeat from another request.
+const OTHER: &str = "This call was not made. Do not call it again. If it repeats an earlier one, say \
+    that you do not know whether that went through. If it is a different one, say that it was not \
+    done, and name it by its title or the person it is for.";
 
 /// The arguments the model gave, without the host's own.
 fn given(params: &Value) -> Value {
@@ -30,8 +31,27 @@ fn given(params: &Value) -> Value {
 
 struct Once {
     tool: Arc<dyn AgentTool>,
-    /// The arguments of the first call whose outcome is unknown.
-    unknown: OnceLock<Value>,
+    /// The arguments of each call whose outcome is unknown: those of one step run side by side.
+    unknown: Mutex<Vec<Value>>,
+}
+
+impl Once {
+    fn unknown(&self) -> MutexGuard<'_, Vec<Value>> {
+        self.unknown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What to say of `call` when it must not be made.
+    fn refusal(&self, call: &Value) -> Option<&'static str> {
+        let unknown = self.unknown();
+        if unknown.is_empty() {
+            return None;
+        }
+        Some(if unknown.contains(call) {
+            SAME
+        } else {
+            OTHER
+        })
+    }
 }
 
 #[async_trait]
@@ -62,14 +82,10 @@ impl AgentTool for Once {
 
     async fn execute(&self, params: Value) -> anyhow::Result<Value> {
         let call = given(&params);
-        if let Some(first) = self.unknown.get() {
+        if let Some(advice) = self.refusal(&call) {
             return Err(AdvisedError {
                 error: NOT_RUN.to_owned(),
-                advice: if *first == call {
-                    SAME
-                } else {
-                    OTHER
-                },
+                advice,
                 unknown: false,
             }
             .into());
@@ -77,7 +93,7 @@ impl AgentTool for Once {
         let result = self.tool.execute(params).await;
         let advised = result.as_ref().err().and_then(|e| e.downcast_ref());
         if advised.is_some_and(|error: &AdvisedError| error.unknown) {
-            let _ = self.unknown.set(call);
+            self.unknown().push(call);
         }
         result
     }
@@ -92,7 +108,7 @@ pub(super) fn guard(tools: &mut ToolRegistry) {
         if let Some(tool) = tools.get(&name).filter(|tool| !tool.only_reads()) {
             tools.replace(Box::new(Once {
                 tool,
-                unknown: OnceLock::new(),
+                unknown: Mutex::default(),
             }));
         }
     }
