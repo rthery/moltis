@@ -282,6 +282,18 @@ struct ToolInfo<'a> {
     ask: &'a AskRule,
 }
 
+/// What the model reads when a call failed. After a change that did not go through, a small
+/// model may still open its answer with "I sent it" (PEN-688).
+fn failed(error: &moltis_mcp::Error, only_reads: bool) -> anyhow::Error {
+    if only_reads {
+        return anyhow::anyhow!("{error}");
+    }
+    anyhow::anyhow!(
+        "{error}\nThis call failed. Correct it and call again, or start your answer by saying \
+         that it did not work. Never say that it was sent, created or changed."
+    )
+}
+
 async fn approve_with(
     gate: &dyn McpCallGate,
     info: ToolInfo<'_>,
@@ -341,7 +353,9 @@ impl AgentTool for McpToolAdapter {
         }
         let params = self.prepare(params).await?;
         self.approve(&params).await?;
-        Ok(McpAgentTool::execute(&self.0, params).await?)
+        McpAgentTool::execute(&self.0, params)
+            .await
+            .map_err(|error| failed(&error, self.0.is_read_only()))
     }
 }
 
@@ -954,6 +968,18 @@ mod tests {
         }
 
         async fn shutdown(&mut self) {}
+    }
+
+    #[test]
+    fn a_failed_change_is_told_as_not_done() {
+        let error = moltis_mcp::Error::message("the server cannot be reached");
+        assert_eq!(
+            failed(&error, true).to_string(),
+            "the server cannot be reached"
+        );
+        let told = failed(&error, false).to_string();
+        assert!(told.starts_with("the server cannot be reached\n"));
+        assert!(told.contains("it did not work"), "{told}");
     }
 
     #[tokio::test]
