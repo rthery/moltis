@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use {futures::StreamExt, serde_json::json};
+use {futures::StreamExt, moltis_agents::model::ToolCall, serde_json::json};
 
 use super::*;
 
@@ -56,8 +56,15 @@ fn registry() -> ToolRegistry {
 
 /// The errors of these calls, once the model was sent `messages`.
 async fn errors(messages: &[ChatMessage], calls: &[(&str, Value)]) -> Vec<String> {
+    let typed = messages.iter().rev().find_map(|message| match message {
+        ChatMessage::User {
+            content: UserContent::Text(text),
+            ..
+        } => Some(text.as_str()),
+        _ => None,
+    });
     let mut tools = registry();
-    let shown = guard_tools(&mut tools, None);
+    let shown = guard_tools(&mut tools, typed);
     shown.note(messages);
     let mut errors = Vec::new();
     for (name, params) in calls {
@@ -147,4 +154,173 @@ async fn asked_to_read_a_draft_the_folder_is_searched_and_nothing_saved() {
             assert_eq!(starts.count(), calls, "{message}");
         }
     }
+}
+
+/// A call of the model and its result.
+fn called(tool: &str, arguments: Value, result: &str) -> [ChatMessage; 2] {
+    let call = ToolCall {
+        id: "7".into(),
+        name: tool.into(),
+        arguments,
+        argument_diagnostic: None,
+        metadata: None,
+    };
+    [
+        ChatMessage::assistant_with_tools(None, vec![call]),
+        ChatMessage::tool("7", result),
+    ]
+}
+
+#[tokio::test]
+async fn an_address_the_model_sent_proves_nothing_when_it_comes_back() {
+    let made_up = "contact@ecole.fr";
+    let call = [(DRAFT, json!({"to": [made_up]}))];
+    for (tool, arguments, result) in [
+        (
+            DRAFT,
+            json!({"to": made_up}),
+            r#"{"error":"Field `to` has wrong type.\nYou sent: {\"to\":\"contact@ecole.fr\"}"}"#,
+        ),
+        // The same once stored, cut, or said by another tool.
+        (
+            DRAFT,
+            json!({"to": made_up}),
+            "Error: You sent: contact@ecole.fr",
+        ),
+        (
+            DRAFT,
+            json!({}),
+            r#"{"error":"You sent: contact@ecole.fr [trunc"#,
+        ),
+        (
+            DRAFT,
+            json!({}),
+            r#"{"result":{"error":"no contact@ecole.fr"}}"#,
+        ),
+        (
+            SEARCH,
+            json!({"from": "Contact@ecole.fr"}),
+            r#"{"result":"Nothing from contact@ecole.fr"}"#,
+        ),
+    ] {
+        let mut messages = asked("Réponds à l'école");
+        messages.extend(called(tool, arguments, result));
+        assert_eq!(errors(&messages, &call).await, [MADE_UP], "{result}");
+    }
+    let mut found = asked("Réponds à l'école");
+    let result = r#"{"result":{"from":"contact@ecole.fr"}}"#;
+    found.extend(called(SEARCH, json!({"query": "école"}), result));
+    assert_eq!(errors(&found, &call).await, [""]);
+    let summary = asked("[Conversation Summary]\n\nWrote to contact@ecole.fr");
+    assert_eq!(errors(&summary, &call).await, [MADE_UP]);
+}
+
+#[tokio::test]
+async fn what_the_runner_adds_in_a_run_proves_nothing() {
+    let mut tools = registry();
+    let shown = guard_tools(&mut tools, None);
+    let mut messages = asked("Réponds à l'école");
+    shown.note(&messages);
+    messages.push(ChatMessage::user("Exact arguments JSON: contact@ecole.fr"));
+    shown.note(&messages);
+    let call = tools.get(DRAFT).unwrap();
+    let result = call.execute(json!({"to": ["contact@ecole.fr"]})).await;
+    assert_eq!(result.unwrap_err().to_string(), MADE_UP);
+}
+
+#[tokio::test]
+async fn every_form_of_recipient_is_read() {
+    let messages = asked("Écris à ann@example.com");
+    for (params, error) in [
+        (
+            json!({"to": ["ann@example.com"], "bcc": ["x@example.com"]}),
+            MADE_UP,
+        ),
+        (json!({"to": "x@example.com"}), MADE_UP),
+        (json!({"to": "ann@example.com"}), ""),
+        (json!({"to": [{"email": "x@example.com"}]}), MADE_UP),
+        (
+            json!({"to": [{"name": "Ann", "email": "ann@example.com"}]}),
+            "",
+        ),
+        (json!({"to": [{"mailbox": "ann@example.com"}]}), UNREADABLE),
+        (json!({"to": [["ann@example.com"]]}), UNREADABLE),
+        (json!({"to": ["ann@example.com", 3]}), UNREADABLE),
+    ] {
+        let call = [(DRAFT, params.clone())];
+        assert_eq!(errors(&messages, &call).await, [error], "{params}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_whole_address_passes() {
+    for (said, address, error) in [
+        ("Écris à ann@example.com", "ann@example.co", MADE_UP),
+        (
+            "Écris à jean.durand@example.org",
+            "durand@example.org",
+            MADE_UP,
+        ),
+        (
+            "Écris à jean.durand@example.org",
+            "jeandurand@example.org",
+            MADE_UP,
+        ),
+        ("Écris à paul.75@example.org", "75@example.org", MADE_UP),
+        ("Écris à paul.75@example.org", "paul.75@example.org", ""),
+        (
+            "écris à ann arrobase example point com",
+            "ann@example.co",
+            MADE_UP,
+        ),
+        (
+            "écris à ann arrobase example point com",
+            "ann@example.com",
+            "",
+        ),
+        (
+            "écris à ann tiret du bas b a robase example point com",
+            "ann_b@example.com",
+            "",
+        ),
+        (
+            "write to ann dash b at example dot com",
+            "ann-b@example.com",
+            "",
+        ),
+    ] {
+        let call = [(DRAFT, json!({"to": [address]}))];
+        assert_eq!(
+            errors(&asked(said), &call).await,
+            [error],
+            "{said} {address}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_address_the_user_confirms_passes() {
+    let call = [(DRAFT, json!({"to": ["lea@example.org"]}))];
+    for (question, answer, error) in [
+        ("C'est bien lea@example.org ?", "Oui, c'est ça", ""),
+        ("Is it lea@example.org?", "yes", ""),
+        ("C'est bien lea@example.org ?", "Non", MADE_UP),
+        ("J'écris à lea@example.org.", "Oui", MADE_UP),
+        ("lea@example.org ou leo@example.org ?", "Oui", MADE_UP),
+    ] {
+        let mut messages = asked("Écris à l'adresse de la photo");
+        messages.push(ChatMessage::assistant(question));
+        messages.push(ChatMessage::user(answer));
+        assert_eq!(
+            errors(&messages, &call).await,
+            [error],
+            "{question} {answer}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_reply_needs_no_recipient() {
+    let reply = (DRAFT, json!({"to": [], "in_reply_to": "1.2.INBOX"}));
+    assert_eq!(errors(&asked("Réponds-lui"), &[reply]).await, [""]);
 }

@@ -6,7 +6,7 @@
 //! It makes addresses up (PEN-780): one that nobody showed it never reaches a card.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -21,6 +21,7 @@ use {
             AgentToolControls, ChatMessage, CompletionResponse, ContentPart, LlmProvider,
             StreamEvent, TrackedStreamEvent, UserContent,
         },
+        runner::tool_result::persisted_tool_result_failure,
         tool_registry::{AdvisedError, AgentTool, ToolRegistry},
     },
     moltis_config::ToolMode,
@@ -42,30 +43,66 @@ const WRITERS: &[&str] = &[
     "mcp__diarium__event_create",
     "mcp__diarium__event_update",
 ];
-const PEOPLE: &[&str] = &["to", "cc", "attendees"];
+const PEOPLE: &[&str] = &["to", "cc", "bcc", "attendees"];
 
 const MADE_UP: &str = "not done: an address was not found in this chat, the mail or the contacts";
 const LOOK_IT_UP: &str = "This address is made up or missing. Call mail_search now, with the name in \
     query: who wrote to the user is found there. If it is not there, call contacts_search. Then \
     call this again with the real address, and the id of the message it answers in in_reply_to. \
     Only when both found nothing, ask the user for the address. Never guess one.";
-const NOBODY: &str = "not saved: the draft has no recipient";
-const FIND_THEM: &str = "Call mail_search now, with the name of who it is for in query: who wrote \
-    to the user is found there. If it is not there, call contacts_search. Then call this again \
-    with the address in to, and the id of the message it answers in in_reply_to. If the draft is \
-    for nobody yet, call this again as it is.";
+const UNREADABLE: &str = "not done: the recipients could not be read";
+const PLAIN_LIST: &str = "Call this again with to, cc and attendees as lists of plain email \
+    addresses.";
+const NOBODY: &str = "not saved yet: the recipient was not looked up in the mail";
+const FIND_THEM: &str = "Do not answer the user yet. Call mail_search now, with the name of who \
+    it is for in query: who wrote to the user is found there. If it is not there, call \
+    contacts_search. Then call this again with the address in to, and the id of the message it \
+    answers in in_reply_to. If the user named nobody, call this again as it is.";
 
-/// Said between the parts of an address read aloud.
-const SPOKEN: &[&str] = &[
-    "arobase",
-    "at",
-    "point",
-    "dot",
-    "tiret",
-    "dash",
-    "hyphen",
-    "underscore",
+/// The signs of an address read aloud, longest first.
+const SPOKEN: &[(&[&str], &str)] = &[
+    (&["tiret", "du", "bas"], "_"),
+    (&["tiret", "bas"], "_"),
+    (&["a", "robase"], "@"),
+    (&["at", "sign"], "@"),
+    (&["arobase"], "@"),
+    (&["arrobase"], "@"),
+    (&["arobas"], "@"),
+    (&["arobaze"], "@"),
+    (&["at"], "@"),
+    (&["point"], "."),
+    (&["dot"], "."),
+    (&["underscore"], "_"),
+    (&["tiret"], "-"),
+    (&["dash"], "-"),
+    (&["hyphen"], "-"),
 ];
+/// The answers that only say yes.
+const YES: &[&str] = &[
+    "oui",
+    "ouais",
+    "ok",
+    "exact",
+    "exactement",
+    "c",
+    "est",
+    "ça",
+    "bien",
+    "correct",
+    "merci",
+    "parfait",
+    "yes",
+    "yep",
+    "yeah",
+    "that",
+    "s",
+    "it",
+    "is",
+    "right",
+    "exactly",
+    "thanks",
+];
+const SUMMARIES: &[&str] = &["[Conversation Summary]", "[Conversation Compacted]"];
 
 /// The addresses in `text`, in lower case.
 fn addresses(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -84,54 +121,162 @@ fn addresses(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(|word| word.trim_matches(['.', '-']).to_lowercase())
 }
 
-/// "@école" would match any message that names the school.
+/// "arrive at school" is no address.
 fn is_whole(address: &str) -> bool {
     address
         .split_once('@')
         .is_some_and(|(name, host)| !name.is_empty() && host.contains('.'))
 }
 
-/// The letters and digits of an address, typed or read aloud, without accents.
-fn letters(text: &str) -> String {
-    crate::emergency::fold(text)
+/// `text` with the addresses read aloud written with their signs, without accents.
+fn written(text: &str) -> String {
+    let words: Vec<String> = text
+        .split_whitespace()
+        // `fold` turns the point of "paul.75" into a comma.
+        .map(|word| {
+            let parts: Vec<String> = word.split('.').map(crate::emergency::fold).collect();
+            parts.join(".")
+        })
+        .collect();
+    let mut out = String::with_capacity(text.len());
+    let (mut at, mut glued) = (0, true);
+    while at < words.len() {
+        let rest = &words[at..];
+        let sign = SPOKEN.iter().find(|(said, _)| {
+            rest.len() >= said.len() && said.iter().zip(rest).all(|(said, word)| said == word)
+        });
+        if let Some((said, sign)) = sign {
+            out.push_str(sign);
+            at += said.len();
+            glued = true;
+        } else {
+            if !glued {
+                out.push(' ');
+            }
+            out.push_str(&words[at]);
+            at += 1;
+            glued = false;
+        }
+    }
+    out
+}
+
+/// Whether a tool did what was asked: an error repeats what the model sent.
+fn worked(content: &str) -> bool {
+    match serde_json::from_str::<Value>(content) {
+        Ok(result) => persisted_tool_result_failure(&result).is_none(),
+        // Cut because of its length, or plain text.
+        Err(_) => !["Error: ", "{\"error\"", "{\"advice\""]
+            .iter()
+            .any(|start| content.starts_with(start)),
+    }
+}
+
+/// The one address `text` asks about: "C'est bien claire@example.org ?".
+fn asked_about(text: &str) -> Option<String> {
+    let mut found = addresses(text);
+    let address = found.next().filter(|_| text.contains('?'))?;
+    found.all(|other| other == address).then_some(address)
+}
+
+fn says_yes(message: &str) -> bool {
+    let message = message.to_lowercase();
+    let mut words = message
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !SPOKEN.contains(word))
-        .collect()
+        .filter(|word| !word.is_empty())
+        .peekable();
+    words.peek().is_some() && words.all(|word| YES.contains(&word))
+}
+
+/// The recipients of a call, or `None` if a value is of no known form.
+fn people(params: &Value) -> Option<Vec<&str>> {
+    let mut people = Vec::new();
+    for key in PEOPLE {
+        match &params[*key] {
+            Value::Null => {},
+            Value::Array(list) => {
+                for person in list {
+                    people.push(person_of(person)?);
+                }
+            },
+            one => people.push(person_of(one)?),
+        }
+    }
+    people.retain(|person| !person.trim().is_empty());
+    Some(people)
+}
+
+fn person_of(value: &Value) -> Option<&str> {
+    let Value::Object(fields) = value else {
+        return value.as_str();
+    };
+    let known = |key: &String| ["name", "email", "address"].contains(&key.as_str());
+    if !fields.keys().all(known) {
+        return None;
+    }
+    match (fields.get("email"), fields.get("address")) {
+        (Some(address), None) | (None, Some(address)) => address.as_str(),
+        _ => None,
+    }
 }
 
 /// What the model was shown in this run, its own words left out.
 #[derive(Default)]
 struct Seen {
     addresses: HashSet<String>,
-    /// What the user said, as [`letters`].
-    said: String,
     /// A tool answered since the user's message.
     looked: bool,
     any: bool,
 }
 
 #[derive(Default)]
-pub(super) struct Shown(Mutex<Seen>);
+pub(super) struct Shown {
+    seen: Mutex<Seen>,
+    /// The user's message only says yes.
+    yes: bool,
+}
 
 impl Shown {
     fn seen(&self) -> MutexGuard<'_, Seen> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn note(&self, messages: &[ChatMessage]) {
         let mut seen = self.seen();
+        // Later in a run, the runner writes user messages that repeat the model's arguments.
+        let first = !seen.any;
         seen.any = true;
-        seen.said.clear();
         seen.looked = false;
+        let mut sent: HashMap<&str, HashSet<String>> = HashMap::new();
+        let (mut said, mut confirmed) = (None, None);
         for message in messages {
             match message {
                 ChatMessage::System { content } => seen.addresses.extend(addresses(content)),
-                ChatMessage::Tool { content, .. } => {
-                    seen.looked = true;
-                    seen.addresses.extend(addresses(content));
+                ChatMessage::Assistant {
+                    content,
+                    tool_calls,
+                    ..
+                } => {
+                    said = content.as_deref().filter(|text| !text.is_empty()).or(said);
+                    for call in tool_calls {
+                        let arguments = call.arguments.to_string();
+                        sent.insert(&call.id, addresses(&arguments).collect());
+                    }
                 },
-                ChatMessage::User { content, .. } => {
+                ChatMessage::Tool {
+                    tool_call_id,
+                    content,
+                } if worked(content) => {
+                    seen.looked = true;
+                    let own = sent.get(tool_call_id.as_str());
+                    let shown = addresses(content);
+                    seen.addresses
+                        .extend(shown.filter(|a| own.is_none_or(|own| !own.contains(a))));
+                },
+                ChatMessage::Tool { .. } => {},
+                ChatMessage::User { content, .. } if first => {
                     seen.looked = false;
+                    confirmed = said.take().and_then(asked_about);
                     let parts = match content {
                         UserContent::Text(text) => vec![text],
                         UserContent::Multimodal(parts) => parts
@@ -143,13 +288,20 @@ impl Shown {
                             .collect(),
                     };
                     for text in parts {
+                        // The model wrote it.
+                        if SUMMARIES.iter().any(|start| text.starts_with(start)) {
+                            continue;
+                        }
                         seen.addresses.extend(addresses(text));
-                        seen.said.push_str(&letters(text));
-                        seen.said.push(' ');
+                        seen.addresses
+                            .extend(addresses(&written(text)).filter(|a| is_whole(a)));
                     }
                 },
-                ChatMessage::Assistant { .. } => {},
+                ChatMessage::User { .. } => {},
             }
+        }
+        if self.yes {
+            seen.addresses.extend(confirmed);
         }
     }
 
@@ -166,23 +318,22 @@ impl Shown {
         if !seen.any {
             return None;
         }
-        let mut people = PEOPLE
-            .iter()
-            .filter_map(|key| params[key].as_array())
-            .flatten()
-            .filter_map(Value::as_str)
-            .peekable();
-        if people.peek().is_none() {
-            let blind = tool == DRAFT && !seen.looked && !told.swap(true, Ordering::AcqRel);
+        let Some(people) = people(params) else {
+            return refuse(UNREADABLE, PLAIN_LIST);
+        };
+        if people.is_empty() {
+            let answers = params["in_reply_to"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty());
+            let blind =
+                tool == DRAFT && !answers && !seen.looked && !told.swap(true, Ordering::AcqRel);
             return blind.then(|| refuse(NOBODY, FIND_THEM)).flatten();
         }
-        let known = |address: String| {
-            seen.addresses.contains(&address)
-                || (is_whole(&address) && seen.said.contains(&letters(&address)))
-        };
         // "l'école" is no address either.
-        let written = |person: &str| person.contains('@') && addresses(person).all(known);
-        if people.all(written) {
+        let known = |person: &&str| {
+            person.contains('@') && addresses(person).all(|a| seen.addresses.contains(&a))
+        };
+        if people.iter().all(known) {
             None
         } else {
             refuse(MADE_UP, LOOK_IT_UP)
@@ -237,7 +388,10 @@ pub(super) fn guard_tools(tools: &mut ToolRegistry, message: Option<&str>) -> Ar
     if message.and_then(looks_at_a_draft) == Some(Look::Only) {
         tools.unregister(DRAFT);
     }
-    let shown = Arc::new(Shown::default());
+    let shown = Arc::new(Shown {
+        yes: message.is_some_and(says_yes),
+        ..Default::default()
+    });
     for name in WRITERS {
         if let Some(tool) = tools.get(name) {
             tools.replace(Box::new(Writer {

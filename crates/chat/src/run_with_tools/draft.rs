@@ -148,8 +148,78 @@ const LOOKS: &[&str] = &[
 const OWN: &[&str] = &[
     "mon", "mes", "le", "les", "ce", "ces", "notre", "nos", "my", "the", "this", "these", "our",
 ];
+/// Words that change nothing in a request to see a draft.
+const PLAIN: &[&str] = &[
+    "bonjour",
+    "salut",
+    "coucou",
+    "vesta",
+    "ok",
+    "merci",
+    "stp",
+    "svp",
+    "s",
+    "te",
+    "vous",
+    "il",
+    "plaît",
+    "plait",
+    "tu",
+    "peux",
+    "pourrais",
+    "pouvez",
+    "pourriez",
+    "je",
+    "j",
+    "veux",
+    "voudrais",
+    "aimerais",
+    "fais",
+    "faites",
+    "moi",
+    "nous",
+    "dernier",
+    "derniers",
+    "enregistré",
+    "enregistrés",
+    "hi",
+    "hello",
+    "hey",
+    "please",
+    "thanks",
+    "can",
+    "could",
+    "would",
+    "will",
+    "you",
+    "i",
+    "want",
+    "d",
+    "like",
+    "to",
+    "let",
+    "me",
+    "us",
+    "last",
+    "latest",
+    "saved",
+    "again",
+    "now",
+    "maintenant",
+    "aloud",
+];
+/// Before who or what the draft is for.
+const ABOUT: &[&str] = &[
+    "pour", "à", "au", "aux", "de", "du", "sur", "to", "for", "about", "from",
+];
+/// "à l'école", "to my mother": the next word is a noun.
+const BEFORE_NOUN: &[&str] = &[
+    "l", "la", "le", "les", "mon", "ma", "mes", "notre", "the", "my", "our",
+];
 /// What opens a second request.
-const THEN: &[&str] = &["et", "puis", "and", "then"];
+const THEN: &[&str] = &[
+    "et", "puis", "mais", "ensuite", "que", "qui", "and", "then", "but", "that", "which",
+];
 /// After "draft" as a verb: "draft a reply".
 const OBJECTS: &[&str] = &["a", "an", "me", "some"];
 
@@ -193,24 +263,62 @@ pub(super) enum Look {
     AndMore,
 }
 
+/// The message must open with that request. Any word it does not know leaves a doubt.
 pub(super) fn looks_at_a_draft(message: &str) -> Option<Look> {
-    let message = message.to_lowercase();
-    let words: Vec<&str> = words(&message).collect();
-    if words.iter().any(|word| WRITES.contains(word)) {
+    let lower = message.to_lowercase();
+    if asks_for_a_draft(&lower) {
         return None;
     }
-    let at = words.iter().enumerate().position(|(at, word)| {
-        is_draft(word)
-            && words[at.saturating_sub(2)..at]
-                .iter()
-                .any(|w| OWN.contains(w))
-            && verb_of(&words, at).is_some_and(|verb| LOOKS.contains(&verb))
-    })?;
-    Some(if words[at..].iter().any(|word| THEN.contains(word)) {
-        Look::AndMore
-    } else {
-        Look::Only
-    })
+    let (before, draft) = lower
+        .match_indices(|c: char| c.is_alphanumeric())
+        .map(|(at, _)| at)
+        .find_map(|at| {
+            let starts = !lower[..at].ends_with(char::is_alphanumeric);
+            let word = words(&lower[at..]).next()?;
+            (starts && is_draft(word)).then_some((at, word))
+        })?;
+    let head = || words(&lower[..before]);
+    let plain = |word: &str| [PLAIN, LOOKS, OWN].iter().any(|list| list.contains(&word));
+    if !head().all(plain)
+        || !head().any(|word| LOOKS.contains(&word))
+        || !head().any(|word| OWN.contains(&word))
+    {
+        return None;
+    }
+    let tail = lower[before + draft.len()..].trim_matches(|c: char| !c.is_alphanumeric());
+    if names_only(tail, message) {
+        return Some(Look::Only);
+    }
+    let marked = lower[before + draft.len()..]
+        .trim_start()
+        .starts_with(|c: char| !c.is_alphanumeric());
+    let next = words(tail).next()?;
+    let goes_on = marked || [THEN, ABOUT, PLAIN].iter().any(|list| list.contains(&next));
+    goes_on.then_some(Look::AndMore)
+}
+
+/// Whether `tail` only says who or what the draft is for. `message` has the capitals.
+fn names_only(tail: &str, message: &str) -> bool {
+    let capital = |word: &str| {
+        words(message).any(|w| w.starts_with(char::is_uppercase) && w.to_lowercase() == word)
+    };
+    tail.split([',', ';', ':', '.', '!', '?', '\n'])
+        .all(|part| {
+            let (mut about, mut last) = (false, "");
+            words(part).all(|word| {
+                // "pour le raccourcir" is a second request.
+                let verb = ["l", "le", "la", "les"].contains(&last)
+                    && ["er", "ir", "re"].iter().any(|end| word.ends_with(end));
+                let named = about && !verb && (BEFORE_NOUN.contains(&last) || capital(word));
+                let opens = ABOUT.contains(&word) || (about && BEFORE_NOUN.contains(&word));
+                let known = [WRITES, READS, THEN]
+                    .iter()
+                    .any(|list| list.contains(&word));
+                about |= ABOUT.contains(&word);
+                last = word;
+                !known && (named || opens || PLAIN.contains(&word))
+            })
+        })
 }
 
 /// Whether a call looks into the drafts already saved: Nuntium's ids end with the folder.

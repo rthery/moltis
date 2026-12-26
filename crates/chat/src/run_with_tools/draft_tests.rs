@@ -133,14 +133,34 @@ fn a_request_to_see_a_saved_draft_is_told_apart() {
         "Montre-moi le brouillon",
         "Fais voir mon dernier brouillon",
         "I want to see my drafts",
+        "Bonjour Vesta, tu peux me lire mon brouillon pour l'école, s'il te plaît ?",
+        "Can you read me the draft to my mother please?",
     ] {
         assert_eq!(looks_at_a_draft(ask), Some(Look::Only), "{ask}");
     }
-    let more = "Lis-moi mon brouillon et corrige les fautes";
-    assert_eq!(looks_at_a_draft(more), Some(Look::AndMore));
+    for ask in [
+        "Lis-moi mon brouillon et corrige les fautes",
+        "Relis mon brouillon, corrige les fautes",
+        "Ouvre mon brouillon pour Claire, ajoute que je viens",
+        "Read me my draft to Claire. Make it shorter",
+        "Read my draft to improve it",
+        "Lis mon brouillon pour le raccourcir",
+        "Lis mon brouillon pour ma mère, le raccourcir",
+        "lis mon brouillon pour claire",
+        "Lis mon brouillon pour Claire en corrigeant les fautes",
+    ] {
+        assert_eq!(looks_at_a_draft(ask), Some(Look::AndMore), "{ask}");
+    }
     for ask in [
         ASK,
         "Montre-moi un brouillon de réponse à Claire",
+        "Draft an email to Claire, then show me the draft",
+        "Envoie un mail à Claire mais montre-moi le brouillon avant",
+        "Envoie un mail à Claire pour annuler, mais montre-moi le brouillon avant",
+        "Tell Claire that I am late, show me the draft first",
+        "Show me the NBA draft results",
+        "Open the draft contract in my files",
+        "Montre-moi le brouillard",
         "Écris à Claire et montre-moi le brouillon",
         "Envoie mon brouillon",
         "Corrige mon brouillon",
