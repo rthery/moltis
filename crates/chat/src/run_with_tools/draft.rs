@@ -42,9 +42,6 @@ const WRITES: &[&str] = &[
     "rédiger",
     "rédigez",
     "redige",
-    "fais",
-    "faire",
-    "faites",
     "crée",
     "créer",
     "créez",
@@ -59,11 +56,6 @@ const WRITES: &[&str] = &[
     "garde",
     "enregistre",
     "enregistrer",
-    "veux",
-    "voudrais",
-    "aimerais",
-    "faut",
-    "besoin",
     "write",
     "make",
     "create",
@@ -71,8 +63,10 @@ const WRITES: &[&str] = &[
     "answer",
     "put",
     "save",
-    "need",
-    "want",
+];
+/// Verbs that ask for one, unless another verb comes closer: "je veux lire mon brouillon".
+const WISHES: &[&str] = &[
+    "fais", "faire", "faites", "veux", "voudrais", "aimerais", "faut", "besoin", "need", "want",
     "like",
 ];
 /// Verbs about a draft that exists.
@@ -125,29 +119,97 @@ const READS: &[&str] = &[
     "check",
     "hear",
 ];
+/// Those of [`READS`] that only look at it.
+const LOOKS: &[&str] = &[
+    "lis",
+    "lire",
+    "lisez",
+    "relis",
+    "relire",
+    "voir",
+    "revoir",
+    "montre",
+    "montrer",
+    "affiche",
+    "afficher",
+    "ouvre",
+    "ouvrir",
+    "résume",
+    "résumer",
+    "read",
+    "reread",
+    "see",
+    "show",
+    "open",
+    "summarize",
+    "hear",
+];
+/// Before a draft that exists: "my draft", not "a draft".
+const OWN: &[&str] = &[
+    "mon", "mes", "le", "les", "ce", "ces", "notre", "nos", "my", "the", "this", "these", "our",
+];
+/// What opens a second request.
+const THEN: &[&str] = &["et", "puis", "and", "then"];
 /// After "draft" as a verb: "draft a reply".
 const OBJECTS: &[&str] = &["a", "an", "me", "some"];
 
-/// Whether `message` asks to write a draft: the verb just before the word decides, so that "read
-/// me my draft" does not.
-fn asks_for_a_draft(message: &str) -> bool {
-    let message = message.to_lowercase();
-    let words: Vec<&str> = message
+fn words(message: &str) -> impl Iterator<Item = &str> {
+    message
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .collect();
-    let writes = |word: &&str| {
-        let writes = WRITES.contains(word);
-        (writes || READS.contains(word)).then_some(writes)
+}
+
+fn is_draft(word: &str) -> bool {
+    matches!(word, "brouillon" | "brouillons" | "draft" | "drafts")
+}
+
+/// The verb that goes with the draft at `at`: the one just before it, else the next one.
+fn verb_of<'a>(words: &[&'a str], at: usize) -> Option<&'a str> {
+    let known = |word: &&&str| {
+        [WRITES, WISHES, READS]
+            .iter()
+            .any(|list| list.contains(word))
     };
+    let before = words[..at].iter().rev().find(known);
+    before.or_else(|| words[at..].iter().find(known)).copied()
+}
+
+/// Whether `message` asks to write a draft, so not "read me my draft".
+fn asks_for_a_draft(message: &str) -> bool {
+    let message = message.to_lowercase();
+    let words: Vec<&str> = words(&message).collect();
     words.iter().enumerate().any(|(at, word)| {
         let verb = *word == "draft" && words.get(at + 1).is_some_and(|w| OBJECTS.contains(w));
-        let noun = matches!(*word, "brouillon" | "brouillons" | "draft" | "drafts");
-        let asked = || {
-            let before = words[..at].iter().rev().find_map(writes);
-            before.or_else(|| words[at..].iter().find_map(writes))
-        };
-        verb || (noun && asked() == Some(true))
+        let asked = |verb| WRITES.contains(&verb) || WISHES.contains(&verb);
+        verb || (is_draft(word) && verb_of(&words, at).is_some_and(asked))
+    })
+}
+
+/// A request to see a draft that exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    /// Nothing else is asked.
+    Only,
+    AndMore,
+}
+
+pub(super) fn looks_at_a_draft(message: &str) -> Option<Look> {
+    let message = message.to_lowercase();
+    let words: Vec<&str> = words(&message).collect();
+    if words.iter().any(|word| WRITES.contains(word)) {
+        return None;
+    }
+    let at = words.iter().enumerate().position(|(at, word)| {
+        is_draft(word)
+            && words[at.saturating_sub(2)..at]
+                .iter()
+                .any(|w| OWN.contains(w))
+            && verb_of(&words, at).is_some_and(|verb| LOOKS.contains(&verb))
+    })?;
+    Some(if words[at..].iter().any(|word| THEN.contains(word)) {
+        Look::AndMore
+    } else {
+        Look::Only
     })
 }
 

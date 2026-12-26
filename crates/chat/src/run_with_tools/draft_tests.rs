@@ -123,3 +123,30 @@ fn only_a_request_to_write_a_draft_counts() {
         assert!(!asks_for_a_draft(ask), "{ask}");
     }
 }
+
+#[test]
+fn a_request_to_see_a_saved_draft_is_told_apart() {
+    for ask in [
+        "Lis-moi mon brouillon pour Claire",
+        "Read me my draft to Claire",
+        "Je veux relire mon brouillon",
+        "Montre-moi le brouillon",
+        "Fais voir mon dernier brouillon",
+        "I want to see my drafts",
+    ] {
+        assert_eq!(looks_at_a_draft(ask), Some(Look::Only), "{ask}");
+    }
+    let more = "Lis-moi mon brouillon et corrige les fautes";
+    assert_eq!(looks_at_a_draft(more), Some(Look::AndMore));
+    for ask in [
+        ASK,
+        "Montre-moi un brouillon de réponse à Claire",
+        "Écris à Claire et montre-moi le brouillon",
+        "Envoie mon brouillon",
+        "Corrige mon brouillon",
+        "Lis-moi le mail de Claire",
+        "Draft a reply to Claire",
+    ] {
+        assert_eq!(looks_at_a_draft(ask), None, "{ask}");
+    }
+}

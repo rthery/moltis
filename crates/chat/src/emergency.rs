@@ -1035,7 +1035,7 @@ fn apart(text: &str) -> String {
 }
 
 /// Lowercase letters without accents. "39.8" keeps its two parts in one sentence.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let marks = std::iter::from_fn(|| {

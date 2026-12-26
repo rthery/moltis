@@ -72,6 +72,9 @@ use channel_tasks::channel_task_update;
 #[path = "run_with_tools/draft.rs"]
 mod draft;
 
+#[path = "run_with_tools/mail.rs"]
+mod mail;
+
 #[path = "run_with_tools/once.rs"]
 mod once;
 
@@ -220,9 +223,10 @@ pub(crate) async fn run_with_tools(
         filtered_registry =
             filtered_registry.clone_allowed_by(|name| !private_chat::is_private_tool(name));
     }
-    if family {
+    let mail_shown = family.then(|| {
         once::guard(&mut filtered_registry);
-    }
+        mail::guard_tools(&mut filtered_registry, user_text(user_content))
+    });
     if tools_enabled
         && matches!(
             persona.config.tools.registry_mode,
@@ -1111,6 +1115,13 @@ pub(crate) async fn run_with_tools(
             )
         },
         _ => provider,
+    };
+    let provider = match mail_shown {
+        Some(shown) => {
+            let message = user_text(user_content).filter(|_| !is_told);
+            mail::guard_model(provider, message, &filtered_registry, shown)
+        },
+        None => provider,
     };
     let provider = crate::emergency::guard(provider, emergency);
     let provider_ref = provider.clone();
