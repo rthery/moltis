@@ -6,7 +6,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use moltis_agents::{UserContent, runner::RunnerEvent, tool_registry::ToolRegistry};
+use {
+    moltis_agents::{UserContent, runner::RunnerEvent, tool_registry::ToolRegistry},
+    moltis_config::AnswerLanguage,
+    serde_json::Value,
+};
 
 use super::remember::OnRunnerEvent;
 
@@ -23,11 +27,138 @@ fn own_name(tool: &str) -> &str {
     tool.rsplit("__").next().unwrap_or(tool)
 }
 
+/// Verbs that ask for a new draft.
+const WRITES: &[&str] = &[
+    "prépare",
+    "prépares",
+    "préparer",
+    "préparez",
+    "prepare",
+    "écris",
+    "écrire",
+    "écrivez",
+    "ecris",
+    "rédige",
+    "rédiger",
+    "rédigez",
+    "redige",
+    "fais",
+    "faire",
+    "faites",
+    "crée",
+    "créer",
+    "créez",
+    "compose",
+    "composer",
+    "réponds",
+    "répondre",
+    "répondez",
+    "reponds",
+    "mets",
+    "mettre",
+    "garde",
+    "enregistre",
+    "enregistrer",
+    "veux",
+    "voudrais",
+    "aimerais",
+    "faut",
+    "besoin",
+    "write",
+    "make",
+    "create",
+    "reply",
+    "answer",
+    "put",
+    "save",
+    "need",
+    "want",
+    "like",
+];
+/// Verbs about a draft that exists.
+const READS: &[&str] = &[
+    "lis",
+    "lire",
+    "lisez",
+    "relis",
+    "relire",
+    "voir",
+    "revoir",
+    "montre",
+    "montrer",
+    "affiche",
+    "afficher",
+    "ouvre",
+    "ouvrir",
+    "cherche",
+    "chercher",
+    "trouve",
+    "trouver",
+    "retrouve",
+    "retrouver",
+    "résume",
+    "résumer",
+    "envoie",
+    "envoyer",
+    "envoyez",
+    "supprime",
+    "supprimer",
+    "corrige",
+    "corriger",
+    "modifie",
+    "modifier",
+    "change",
+    "changer",
+    "vérifie",
+    "vérifier",
+    "read",
+    "reread",
+    "see",
+    "show",
+    "open",
+    "find",
+    "summarize",
+    "send",
+    "delete",
+    "fix",
+    "edit",
+    "check",
+    "hear",
+];
+/// After "draft" as a verb: "draft a reply".
+const OBJECTS: &[&str] = &["a", "an", "me", "some"];
+
+/// Whether `message` asks to write a draft: the verb just before the word decides, so that "read
+/// me my draft" does not.
 fn asks_for_a_draft(message: &str) -> bool {
     let message = message.to_lowercase();
-    ["brouillon", "draft"]
-        .iter()
-        .any(|word| message.contains(word))
+    let words: Vec<&str> = message
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let writes = |word: &&str| {
+        let writes = WRITES.contains(word);
+        (writes || READS.contains(word)).then_some(writes)
+    };
+    words.iter().enumerate().any(|(at, word)| {
+        let verb = *word == "draft" && words.get(at + 1).is_some_and(|w| OBJECTS.contains(w));
+        let noun = matches!(*word, "brouillon" | "brouillons" | "draft" | "drafts");
+        let asked = || {
+            let before = words[..at].iter().rev().find_map(writes);
+            before.or_else(|| words[at..].iter().find_map(writes))
+        };
+        verb || (noun && asked() == Some(true))
+    })
+}
+
+/// Whether a call looks into the drafts already saved: Nuntium's ids end with the folder.
+fn opens_a_draft(arguments: &Value) -> bool {
+    ["id", "folder"].iter().any(|key| {
+        arguments[key].as_str().is_some_and(|place| {
+            let place = place.to_lowercase();
+            place.contains("draft") || place.contains("brouillon")
+        })
+    })
 }
 
 /// Whether the answer holds a mail, by its subject line; `true` for French.
@@ -48,42 +179,55 @@ fn holds_a_mail(reply: &str) -> Option<bool> {
 
 pub(super) struct DraftCheck {
     asked: bool,
-    /// A mail was saved or sent.
-    kept: Arc<AtomicBool>,
+    french: Option<bool>,
+    /// A tool to save or send was called, whatever its result, or a saved draft was read.
+    handled: Arc<AtomicBool>,
 }
 
 impl DraftCheck {
     /// Wraps the runner's callback to see the drafts go by.
-    pub(super) fn watch(user: &UserContent, on_event: OnRunnerEvent) -> (Self, OnRunnerEvent) {
-        let asked = crate::dates::user_text(user).is_some_and(asks_for_a_draft);
-        let kept = Arc::new(AtomicBool::new(false));
-        if !asked {
-            return (Self { asked, kept }, on_event);
+    pub(super) fn watch(
+        user: &UserContent,
+        language: Option<AnswerLanguage>,
+        on_event: OnRunnerEvent,
+    ) -> (Self, OnRunnerEvent) {
+        let text = crate::dates::user_text(user);
+        let check = Self {
+            asked: text.is_some_and(asks_for_a_draft),
+            french: text
+                .and_then(crate::language::written_language)
+                .or(language)
+                .map(|language| language == AnswerLanguage::Fr),
+            handled: Arc::default(),
+        };
+        if !check.asked {
+            return (check, on_event);
         }
-        let seen = Arc::clone(&kept);
+        let seen = Arc::clone(&check.handled);
         let watched: OnRunnerEvent = Box::new(move |event| {
-            if let RunnerEvent::ToolCallEnd {
-                name,
-                success: true,
-                ..
+            if let RunnerEvent::ToolCallStart {
+                name, arguments, ..
+            }
+            | RunnerEvent::ToolCallRejected {
+                name, arguments, ..
             } = &event
             {
                 let name = own_name(name);
-                if name == DRAFT_TOOL || SEND_TOOLS.contains(&name) {
+                if name == DRAFT_TOOL || SEND_TOOLS.contains(&name) || opens_a_draft(arguments) {
                     seen.store(true, Ordering::Release);
                 }
             }
             on_event(event);
         });
-        (Self { asked, kept }, watched)
+        (check, watched)
     }
 
     /// Adds to `reply` that its draft was not saved.
     pub(super) fn settle(&self, tools: &ToolRegistry, reply: &mut String) {
-        if !self.asked || self.kept.load(Ordering::Acquire) {
+        if !self.asked || self.handled.load(Ordering::Acquire) {
             return;
         }
-        let Some(french) = holds_a_mail(reply) else {
+        let Some(label) = holds_a_mail(reply) else {
             return;
         };
         if !tools
@@ -94,7 +238,7 @@ impl DraftCheck {
             return;
         }
         reply.push_str("\n\n");
-        reply.push_str(if french {
+        reply.push_str(if self.french.unwrap_or(label) {
             FRENCH_NOTICE
         } else {
             ENGLISH_NOTICE

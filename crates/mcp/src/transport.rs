@@ -275,7 +275,7 @@ impl McpTransport for StdioTransport {
         params: Option<serde_json::Value>,
     ) -> Result<JsonRpcResponse> {
         if self.reader_closed.load(Ordering::Acquire) {
-            return Err(Error::message("MCP server stdout is closed"));
+            return Err(Error::NotSent("MCP server stdout is closed".into()));
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let req = JsonRpcRequest::new(id, method, params);
@@ -285,7 +285,7 @@ impl McpTransport for StdioTransport {
         {
             let mut map = self.pending.lock().await;
             if self.reader_closed.load(Ordering::Acquire) {
-                return Err(Error::message("MCP server stdout is closed"));
+                return Err(Error::NotSent("MCP server stdout is closed".into()));
             }
             map.insert(id_key.clone(), tx);
         }

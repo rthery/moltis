@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
@@ -78,4 +78,24 @@ async fn a_change_with_an_unknown_outcome_is_not_tried_again() {
 async fn a_call_turned_down_or_that_only_reads_runs_again() {
     assert_eq!(reached(false, false, &[SEND, SEND]).await.0, 2);
     assert_eq!(reached(true, true, &[SEND, SEND]).await.0, 2);
+}
+
+#[tokio::test]
+async fn another_call_that_was_not_made_is_named() {
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Failing {
+        name: SEND,
+        unknown: true,
+        reads: false,
+        calls: Arc::default(),
+    }));
+    guard(&mut tools);
+    let tool = tools.get(SEND).unwrap();
+    let mut advice = Vec::new();
+    for (to, id) in [("claire", 1), ("claire", 2), ("paul", 3)] {
+        let params = serde_json::json!({"to": to, "_tool_call_id": id});
+        let error = tool.execute(params).await.unwrap_err();
+        advice.push(error.downcast_ref::<AdvisedError>().unwrap().advice);
+    }
+    assert_eq!(advice, ["", SAME, OTHER]);
 }

@@ -256,12 +256,19 @@ impl SseTransport {
     ) -> Result<(reqwest::Response, Option<String>)> {
         // First attempt
         let (req, sent_session_id) = self.build_post().await?;
-        let http_resp = req
-            .json(body)
-            .send()
-            .await
-            .map_err(sanitize_reqwest_error)
-            .with_context(|| format!("SSE POST to '{}' for '{method}' failed", self.display_url))?;
+        let http_resp = req.json(body).send().await.map_err(|error| {
+            let never_left = error.is_connect();
+            let error = sanitize_reqwest_error(error);
+            let text = format!(
+                "SSE POST to '{}' for '{method}' failed: {error}",
+                self.display_url
+            );
+            if never_left {
+                Error::NotSent(text)
+            } else {
+                Error::message(text)
+            }
+        })?;
 
         if http_resp.status() == reqwest::StatusCode::UNAUTHORIZED {
             let has_session_header = http_resp.headers().contains_key(MCP_SESSION_ID_HEADER);
@@ -616,6 +623,13 @@ mod tests {
     fn test_sse_transport_invalid_url_fails_creation() {
         let transport = SseTransport::new("not-a-url");
         assert!(transport.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_call_to_a_stopped_server_never_left() {
+        let transport = SseTransport::new(&unused_local_url()).unwrap();
+        let error = transport.request("tools/call", None).await.err().unwrap();
+        assert!(matches!(error, Error::NotSent(_)), "{error}");
     }
 
     #[tokio::test]

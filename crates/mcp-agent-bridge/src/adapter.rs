@@ -293,13 +293,19 @@ const UNKNOWN: &str = "Nobody knows whether this was done. Do not call it again.
 /// How a service says that it does not know either, as Nuntium does when a mail server stops
 /// answering.
 const UNSURE: &str = "may have";
+/// Ends the error itself, which the next messages still read.
+const UNKNOWN_OUTCOME: &str = "the result is unknown, this may have been done";
 
 fn failed(error: moltis_mcp::Error, only_reads: bool) -> anyhow::Error {
     if only_reads {
         return error.into();
     }
-    let text = error.to_string();
-    let unknown = !error.is_answer() || text.contains(UNSURE);
+    let mut text = error.to_string();
+    let told = text.contains(UNSURE);
+    let unknown = told || !error.is_known();
+    if unknown && !told {
+        text = format!("{text}: {UNKNOWN_OUTCOME}");
+    }
     AdvisedError {
         error: text,
         advice: if unknown {
@@ -373,7 +379,7 @@ impl AgentTool for McpToolAdapter {
         self.approve(&params).await?;
         McpAgentTool::execute(&self.0, params)
             .await
-            .map_err(|error| failed(error, self.0.is_read_only()))
+            .map_err(|error| failed(error, AgentTool::only_reads(self)))
     }
 }
 
@@ -1003,6 +1009,9 @@ mod tests {
             status: 502,
             body: String::new(),
         };
+        let unauthorized = McpTransportError::Unauthorized {
+            www_authenticate: None,
+        };
         for (error, advice) in [
             (Error::Tool("no such calendar".into()), TURNED_DOWN),
             (
@@ -1010,6 +1019,8 @@ mod tests {
                 UNKNOWN,
             ),
             (rpc(-32602), TURNED_DOWN),
+            (Error::NotSent("not running".into()), TURNED_DOWN),
+            (Error::Transport(unauthorized), TURNED_DOWN),
             (rpc(-32603), UNKNOWN),
             (Error::message("timed out after 30s"), UNKNOWN),
             (Error::Io(lost), UNKNOWN),
@@ -1017,7 +1028,11 @@ mod tests {
         ] {
             let shown = error.to_string();
             let failure = failed(error, false);
-            assert_eq!(failure.to_string(), shown);
+            // The error alone tells the next messages, without the advice.
+            let kept = failure.to_string();
+            assert!(kept.starts_with(&shown) && !kept.contains(advice), "{kept}");
+            let says_unknown = kept.contains(UNKNOWN_OUTCOME) || kept.contains(UNSURE);
+            assert_eq!(says_unknown, advice == UNKNOWN, "{kept}");
             let advised = failure.downcast_ref::<AdvisedError>();
             assert_eq!(advised.map(|e| e.advice), Some(advice), "{shown}");
             assert_eq!(advised.map(|e| e.unknown), Some(advice == UNKNOWN));

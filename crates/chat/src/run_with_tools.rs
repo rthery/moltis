@@ -347,7 +347,11 @@ pub(crate) async fn run_with_tools(
     let provider_name_for_events = provider_name.to_string();
     let active_partial_for_events = active_partial_assistant.as_ref().map(Arc::clone);
     let (on_event, mut event_rx) = ordered_runner_event_callback();
-    let (draft_check, on_event) = draft::DraftCheck::watch(user_content, on_event);
+    let (draft_check, on_event) = draft::DraftCheck::watch(
+        user_content,
+        runtime_context.and_then(|context| context.host.answer_language),
+        on_event,
+    );
     let (save_check, on_event) = remember::SaveCheck::watch(
         user_content,
         held_saves,

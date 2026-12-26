@@ -1,10 +1,7 @@
 //! A change whose outcome is unknown is not tried twice in one run (PEN-688): after a timeout the
 //! model called again, up to five times, though told not to. The next message lifts it.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, OnceLock};
 
 use {
     async_trait::async_trait,
@@ -13,13 +10,28 @@ use {
 };
 
 const NOT_RUN: &str = "not run: nobody knows whether an earlier call to this tool went through";
-const ADVICE: &str = "This call was not made. Do not call it again. Tell the user that you do not \
+const SAME: &str = "This call was not made. Do not call it again. Tell the user that you do not \
     know whether the first one went through, and that they can check, then ask you again.";
+const OTHER: &str = "This call was not made. Do not call it again. Tell the user two things: you do \
+    not know whether the first one went through, and this other one was NOT done. Name this other \
+    one, by its title or the person it is for.";
+
+/// The arguments the model gave, without the host's own.
+fn given(params: &Value) -> Value {
+    match params {
+        Value::Object(map) => map
+            .iter()
+            .filter(|(key, value)| !key.starts_with('_') && !value.is_null())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+        other => other.clone(),
+    }
+}
 
 struct Once {
     tool: Arc<dyn AgentTool>,
-    /// The outcome of a call is unknown.
-    unknown: AtomicBool,
+    /// The arguments of the first call whose outcome is unknown.
+    unknown: OnceLock<Value>,
 }
 
 #[async_trait]
@@ -49,10 +61,15 @@ impl AgentTool for Once {
     }
 
     async fn execute(&self, params: Value) -> anyhow::Result<Value> {
-        if self.unknown.load(Ordering::Acquire) {
+        let call = given(&params);
+        if let Some(first) = self.unknown.get() {
             return Err(AdvisedError {
                 error: NOT_RUN.to_owned(),
-                advice: ADVICE,
+                advice: if *first == call {
+                    SAME
+                } else {
+                    OTHER
+                },
                 unknown: false,
             }
             .into());
@@ -60,7 +77,7 @@ impl AgentTool for Once {
         let result = self.tool.execute(params).await;
         let advised = result.as_ref().err().and_then(|e| e.downcast_ref());
         if advised.is_some_and(|error: &AdvisedError| error.unknown) {
-            self.unknown.store(true, Ordering::Release);
+            let _ = self.unknown.set(call);
         }
         result
     }
@@ -75,7 +92,7 @@ pub(super) fn guard(tools: &mut ToolRegistry) {
         if let Some(tool) = tools.get(&name).filter(|tool| !tool.only_reads()) {
             tools.replace(Box::new(Once {
                 tool,
-                unknown: AtomicBool::new(false),
+                unknown: OnceLock::new(),
             }));
         }
     }

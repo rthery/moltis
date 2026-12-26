@@ -451,7 +451,7 @@ impl McpClient {
 
     fn ensure_ready(&self) -> Result<()> {
         if self.state != McpClientState::Ready {
-            return Err(Error::message(format!(
+            return Err(Error::NotSent(format!(
                 "MCP client for '{}' is not ready (state: {:?})",
                 self.server_name, self.state
             )));

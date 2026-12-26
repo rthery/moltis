@@ -370,7 +370,7 @@ impl McpToolBridge {
         // client instance, while agent turns may retain this bridge for the
         // lifetime of the turn.
         let client = self.client_slot.read_client().await.ok_or_else(|| {
-            Error::message(format!("MCP server '{}' is not running", self.server_name))
+            Error::NotSent(format!("MCP server '{}' is not running", self.server_name))
         })?;
         let result = client.call_tool(name, params).await?;
 
@@ -776,6 +776,7 @@ mod tests {
             .expect_err("invalidated bridge should not call a recreated server");
 
         assert!(error.to_string().contains("is not running"));
+        assert!(error.is_known());
         assert!(old_received.lock().await.is_none());
         assert!(replacement_received.lock().await.is_none());
     }
