@@ -42,6 +42,8 @@ fn pinned_allows(patterns: Option<&[String]>, name: &str) -> bool {
 pub struct AdvisedError {
     pub error: String,
     pub advice: &'static str,
+    /// The change may have been made all the same.
+    pub unknown: bool,
 }
 
 /// Agent-callable tool.

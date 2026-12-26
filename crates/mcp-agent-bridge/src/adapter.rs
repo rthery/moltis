@@ -284,26 +284,30 @@ struct ToolInfo<'a> {
 
 /// The server turned a change down. Without this, a small model may still open its answer with
 /// "I sent it" (PEN-688).
-const TURNED_DOWN: &str = "This call failed. If the error says how to correct it, correct it and \
-    call again. If it says that the change may have been made, tell the user so and do not call \
-    again. Otherwise start your answer by saying that it did not work. Never say that it was \
-    sent, created or changed.";
-/// No answer came back: calling again could do it twice.
-const UNKNOWN: &str = "No answer came back, so nobody knows whether this was done. Do not call it \
-    again. Look first if it was done, for example in the Sent folder or the calendar, or tell the \
-    user that you do not know if it went through. Never say that it was done, nor that it was not.";
+const TURNED_DOWN: &str = "This call failed. Correct it and call again, or start your answer by \
+    saying that it did not work. Never say that it was sent, created or changed.";
+/// The change may have been made: calling again could do it twice.
+const UNKNOWN: &str = "Nobody knows whether this was done. Do not call it again. Look first if it \
+    was done, for example in the Sent folder or the calendar, or start your answer by saying that \
+    you do not know whether it went through. Never say that it was done, nor that it was not.";
+/// How a service says that it does not know either, as Nuntium does when a mail server stops
+/// answering.
+const UNSURE: &str = "may have";
 
 fn failed(error: moltis_mcp::Error, only_reads: bool) -> anyhow::Error {
     if only_reads {
         return error.into();
     }
+    let text = error.to_string();
+    let unknown = !error.is_answer() || text.contains(UNSURE);
     AdvisedError {
-        advice: if error.is_answer() {
-            TURNED_DOWN
-        } else {
+        error: text,
+        advice: if unknown {
             UNKNOWN
+        } else {
+            TURNED_DOWN
         },
-        error: error.to_string(),
+        unknown,
     }
     .into()
 }
@@ -1001,6 +1005,10 @@ mod tests {
         };
         for (error, advice) in [
             (Error::Tool("no such calendar".into()), TURNED_DOWN),
+            (
+                Error::Tool("no answer while sending: the message may have left".into()),
+                UNKNOWN,
+            ),
             (rpc(-32602), TURNED_DOWN),
             (rpc(-32603), UNKNOWN),
             (Error::message("timed out after 30s"), UNKNOWN),
@@ -1012,6 +1020,7 @@ mod tests {
             assert_eq!(failure.to_string(), shown);
             let advised = failure.downcast_ref::<AdvisedError>();
             assert_eq!(advised.map(|e| e.advice), Some(advice), "{shown}");
+            assert_eq!(advised.map(|e| e.unknown), Some(advice == UNKNOWN));
         }
         let read = failed(Error::Tool("no".into()), true);
         assert!(read.downcast_ref::<AdvisedError>().is_none());

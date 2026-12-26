@@ -142,6 +142,7 @@ mod failure_tests {
         let error = crate::tool_registry::AdvisedError {
             error: "{\"code\":1}".into(),
             advice: "look first",
+            unknown: true,
         };
         let told = failed_call(&error.into());
         assert_eq!(

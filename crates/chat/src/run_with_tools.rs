@@ -69,6 +69,9 @@ use crate::{
 mod channel_tasks;
 use channel_tasks::channel_task_update;
 
+#[path = "run_with_tools/once.rs"]
+mod once;
+
 #[path = "run_with_tools/recall.rs"]
 mod recall;
 pub(crate) use recall::format_recalled_context;
@@ -213,6 +216,9 @@ pub(crate) async fn run_with_tools(
     if !private_allowed {
         filtered_registry =
             filtered_registry.clone_allowed_by(|name| !private_chat::is_private_tool(name));
+    }
+    if family {
+        once::guard(&mut filtered_registry);
     }
     if tools_enabled
         && matches!(
