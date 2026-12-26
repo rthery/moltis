@@ -225,7 +225,7 @@ pub(crate) async fn run_with_tools(
     }
     let mail_shown = family.then(|| {
         once::guard(&mut filtered_registry);
-        mail::guard_tools(&mut filtered_registry, user_text(user_content))
+        mail::guard_tools(&mut filtered_registry, history_raw, user_text(user_content))
     });
     if tools_enabled
         && matches!(

@@ -332,7 +332,7 @@ fn opens_a_draft(arguments: &Value) -> bool {
 }
 
 /// Whether the answer holds a mail, by its subject line; `true` for French.
-fn holds_a_mail(reply: &str) -> Option<bool> {
+pub(super) fn holds_a_mail(reply: &str) -> Option<bool> {
     reply.lines().find_map(|line| {
         let line = line.replace('*', "").trim_start().to_lowercase();
         let opens = |word: &str| {

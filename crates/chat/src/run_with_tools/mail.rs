@@ -30,7 +30,10 @@ use {
     tracing::info,
 };
 
-use super::draft::{Look, looks_at_a_draft};
+use {
+    super::draft::{Look, holds_a_mail, looks_at_a_draft},
+    crate::dates::stored_text,
+};
 
 const SEARCH: &str = "mcp__nuntium__mail_search";
 const DRAFT: &str = "mcp__nuntium__mail_draft";
@@ -77,30 +80,32 @@ const SPOKEN: &[(&[&str], &str)] = &[
     (&["dash"], "-"),
     (&["hyphen"], "-"),
 ];
-/// The answers that only say yes.
+/// An answer that only says yes has one of these, and nothing else than [`POLITE`].
 const YES: &[&str] = &[
     "oui",
     "ouais",
     "ok",
+    "okay",
     "exact",
     "exactement",
-    "c",
-    "est",
     "ça",
-    "bien",
     "correct",
-    "merci",
     "parfait",
+    "accord",
+    "sûr",
+    "vas",
     "yes",
     "yep",
     "yeah",
-    "that",
-    "s",
-    "it",
-    "is",
     "right",
     "exactly",
-    "thanks",
+    "sure",
+    "go",
+    "course",
+];
+const POLITE: &[&str] = &[
+    "c", "est", "bien", "d", "y", "merci", "stp", "svp", "s", "il", "te", "vous", "plaît", "plait",
+    "that", "it", "is", "please", "thanks", "thank", "you", "ahead", "of",
 ];
 const SUMMARIES: &[&str] = &["[Conversation Summary]", "[Conversation Compacted]"];
 
@@ -172,20 +177,63 @@ fn worked(content: &str) -> bool {
     }
 }
 
-/// The one address `text` asks about: "C'est bien claire@example.org ?".
+/// The one address the questions of `text` are about: "C'est bien claire@example.org ?". One in a
+/// mail written in the chat was not asked about.
 fn asked_about(text: &str) -> Option<String> {
-    let mut found = addresses(text);
-    let address = found.next().filter(|_| text.contains('?'))?;
+    if holds_a_mail(text).is_some() {
+        return None;
+    }
+    let mut found = text
+        .split_inclusive('?')
+        .filter_map(|part| part.strip_suffix('?'))
+        .flat_map(|part| {
+            let start = [". ", "! ", "\n", "… "]
+                .iter()
+                .filter_map(|end| part.rfind(end).map(|at| at + end.len()))
+                .max();
+            addresses(&part[start.unwrap_or(0)..])
+        });
+    let address = found.next()?;
     found.all(|other| other == address).then_some(address)
 }
 
 fn says_yes(message: &str) -> bool {
     let message = message.to_lowercase();
-    let mut words = message
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .peekable();
-    words.peek().is_some() && words.all(|word| YES.contains(&word))
+    let words = || {
+        message
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+    };
+    words().any(|word| YES.contains(&word))
+        && words().all(|word| YES.contains(&word) || POLITE.contains(&word))
+}
+
+/// The addresses she asked about and the user only said yes to, in the stored `history` and the
+/// new `message`.
+fn confirmed(history: &[Value], message: Option<&str>) -> HashSet<String> {
+    let mut confirmed = HashSet::new();
+    let mut said = None;
+    let mut answered = |said: &mut Option<&str>, answer: Option<&str>| {
+        let said = said.take().filter(|_| answer.is_some_and(says_yes));
+        confirmed.extend(said.and_then(asked_about));
+    };
+    for stored in history {
+        let text = stored_text(&stored["content"]).filter(|text| !text.is_empty());
+        match stored["role"].as_str() {
+            Some("assistant") => said = text.or(said),
+            Some("user") => answered(&mut said, text),
+            _ => {},
+        }
+    }
+    answered(&mut said, message);
+    confirmed
+}
+
+/// Whether `result` of a mail search holds a mail from `address`.
+fn found_mail_of(address: &str, result: &str) -> bool {
+    let mut result = result.to_lowercase();
+    result.retain(|c| !c.is_whitespace() && c != '\\');
+    result.contains(&format!("\"address\":\"{address}\""))
 }
 
 /// The recipients of a call, or `None` if a value is of no known form.
@@ -230,15 +278,11 @@ struct Seen {
 }
 
 #[derive(Default)]
-pub(super) struct Shown {
-    seen: Mutex<Seen>,
-    /// The user's message only says yes.
-    yes: bool,
-}
+pub(super) struct Shown(Mutex<Seen>);
 
 impl Shown {
     fn seen(&self) -> MutexGuard<'_, Seen> {
-        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn note(&self, messages: &[ChatMessage]) {
@@ -247,20 +291,15 @@ impl Shown {
         let first = !seen.any;
         seen.any = true;
         seen.looked = false;
-        let mut sent: HashMap<&str, HashSet<String>> = HashMap::new();
-        let (mut said, mut confirmed) = (None, None);
+        let mut sent: HashMap<&str, (&str, HashSet<String>)> = HashMap::new();
         for message in messages {
             match message {
                 ChatMessage::System { content } => seen.addresses.extend(addresses(content)),
-                ChatMessage::Assistant {
-                    content,
-                    tool_calls,
-                    ..
-                } => {
-                    said = content.as_deref().filter(|text| !text.is_empty()).or(said);
+                ChatMessage::Assistant { tool_calls, .. } => {
                     for call in tool_calls {
                         let arguments = call.arguments.to_string();
-                        sent.insert(&call.id, addresses(&arguments).collect());
+                        let own = addresses(&arguments).collect();
+                        sent.insert(&call.id, (&call.name, own));
                     }
                 },
                 ChatMessage::Tool {
@@ -269,14 +308,17 @@ impl Shown {
                 } if worked(content) => {
                     seen.looked = true;
                     let own = sent.get(tool_call_id.as_str());
-                    let shown = addresses(content);
-                    seen.addresses
-                        .extend(shown.filter(|a| own.is_none_or(|own| !own.contains(a))));
+                    let proves = |address: &String| {
+                        own.is_none_or(|(tool, own)| {
+                            !own.contains(address)
+                                || (*tool == SEARCH && found_mail_of(address, content))
+                        })
+                    };
+                    seen.addresses.extend(addresses(content).filter(proves));
                 },
                 ChatMessage::Tool { .. } => {},
                 ChatMessage::User { content, .. } if first => {
                     seen.looked = false;
-                    confirmed = said.take().and_then(asked_about);
                     let parts = match content {
                         UserContent::Text(text) => vec![text],
                         UserContent::Multimodal(parts) => parts
@@ -288,10 +330,9 @@ impl Shown {
                             .collect(),
                     };
                     for text in parts {
-                        // The model wrote it.
-                        if SUMMARIES.iter().any(|start| text.starts_with(start)) {
-                            continue;
-                        }
+                        // The model wrote the summary. The date and the user's notes stand before it.
+                        let summary = SUMMARIES.iter().filter_map(|mark| text.find(mark)).min();
+                        let text = &text[..summary.unwrap_or(text.len())];
                         seen.addresses.extend(addresses(text));
                         seen.addresses
                             .extend(addresses(&written(text)).filter(|a| is_whole(a)));
@@ -299,9 +340,6 @@ impl Shown {
                 },
                 ChatMessage::User { .. } => {},
             }
-        }
-        if self.yes {
-            seen.addresses.extend(confirmed);
         }
     }
 
@@ -383,15 +421,20 @@ impl AgentTool for Writer {
     }
 }
 
-/// Wraps the tools that write to people. `message` is what the user typed.
-pub(super) fn guard_tools(tools: &mut ToolRegistry, message: Option<&str>) -> Arc<Shown> {
+/// Wraps the tools that write to people. `history` is the chat as stored, `message` what the user
+/// typed.
+pub(super) fn guard_tools(
+    tools: &mut ToolRegistry,
+    history: &[Value],
+    message: Option<&str>,
+) -> Arc<Shown> {
     if message.and_then(looks_at_a_draft) == Some(Look::Only) {
         tools.unregister(DRAFT);
     }
-    let shown = Arc::new(Shown {
-        yes: message.is_some_and(says_yes),
+    let shown = Arc::new(Shown(Mutex::new(Seen {
+        addresses: confirmed(history, message),
         ..Default::default()
-    });
+    })));
     for name in WRITERS {
         if let Some(tool) = tools.get(name) {
             tools.replace(Box::new(Writer {

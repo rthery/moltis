@@ -1,6 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use {futures::StreamExt, moltis_agents::model::ToolCall, serde_json::json};
+use {
+    futures::StreamExt,
+    moltis_agents::{model::ToolCall, prompt::PromptRuntimeContext},
+    serde_json::json,
+};
 
 use super::*;
 
@@ -56,15 +60,8 @@ fn registry() -> ToolRegistry {
 
 /// The errors of these calls, once the model was sent `messages`.
 async fn errors(messages: &[ChatMessage], calls: &[(&str, Value)]) -> Vec<String> {
-    let typed = messages.iter().rev().find_map(|message| match message {
-        ChatMessage::User {
-            content: UserContent::Text(text),
-            ..
-        } => Some(text.as_str()),
-        _ => None,
-    });
     let mut tools = registry();
-    let shown = guard_tools(&mut tools, typed);
+    let shown = guard_tools(&mut tools, &[], None);
     shown.note(messages);
     let mut errors = Vec::new();
     for (name, params) in calls {
@@ -140,7 +137,7 @@ async fn asked_to_read_a_draft_the_folder_is_searched_and_nothing_saved() {
         ("Prépare un brouillon pour Claire", 0, true),
     ] {
         let mut tools = registry();
-        let shown = guard_tools(&mut tools, Some(message));
+        let shown = guard_tools(&mut tools, &[], Some(message));
         assert_eq!(tools.get(DRAFT).is_some(), saves, "{message}");
         let model = guard_model(Arc::new(Silent), Some(message), &tools, shown);
         for calls in [called, 0] {
@@ -211,14 +208,12 @@ async fn an_address_the_model_sent_proves_nothing_when_it_comes_back() {
     let result = r#"{"result":{"from":"contact@ecole.fr"}}"#;
     found.extend(called(SEARCH, json!({"query": "école"}), result));
     assert_eq!(errors(&found, &call).await, [""]);
-    let summary = asked("[Conversation Summary]\n\nWrote to contact@ecole.fr");
-    assert_eq!(errors(&summary, &call).await, [MADE_UP]);
 }
 
 #[tokio::test]
 async fn what_the_runner_adds_in_a_run_proves_nothing() {
     let mut tools = registry();
-    let shown = guard_tools(&mut tools, None);
+    let shown = guard_tools(&mut tools, &[], None);
     let mut messages = asked("Réponds à l'école");
     shown.note(&messages);
     messages.push(ChatMessage::user("Exact arguments JSON: contact@ecole.fr"));
@@ -299,23 +294,98 @@ async fn only_the_whole_address_passes() {
 }
 
 #[tokio::test]
-async fn an_address_the_user_confirms_passes() {
-    let call = [(DRAFT, json!({"to": ["lea@example.org"]}))];
-    for (question, answer, error) in [
-        ("C'est bien lea@example.org ?", "Oui, c'est ça", ""),
-        ("Is it lea@example.org?", "yes", ""),
-        ("C'est bien lea@example.org ?", "Non", MADE_UP),
-        ("J'écris à lea@example.org.", "Oui", MADE_UP),
-        ("lea@example.org ou leo@example.org ?", "Oui", MADE_UP),
+async fn a_summary_proves_nothing_once_dated() {
+    let mut context = PromptRuntimeContext::default();
+    context.host.calendar = Some("Monday 21 December".into());
+    context.host.time = Some("2026-12-21 10:00".into());
+    let stored = [json!({
+        "role": "user",
+        "content": "[Conversation Summary]\n\nWrote to contact@ecole.fr",
+        "created_at": 1_798_000_000_000_i64,
+    })];
+    let dated = crate::dates::date_history(&stored, Some(&context)).unwrap();
+    let text = dated[0]["content"].as_str().unwrap();
+    assert!(!text.starts_with("[Conversation"), "{text}");
+    let call = [(DRAFT, json!({"to": ["contact@ecole.fr"]}))];
+    assert_eq!(errors(&asked(text), &call).await, [MADE_UP]);
+    // What stands before it is the user's.
+    let known = format!("My address: ann@example.org\n\n{text}");
+    let call = [(DRAFT, json!({"to": ["ann@example.org"]}))];
+    assert_eq!(errors(&asked(&known), &call).await, [""]);
+}
+
+#[tokio::test]
+async fn a_mail_found_by_its_address_proves_it() {
+    let mut messages = asked("Écris à Claire");
+    let result = r#"{"result":"{\"messages\":[{\"from\":[{\"name\":\"Claire\",\"address\":\"Claire@example.org\"}]}]}"}"#;
+    messages.extend(called(
+        SEARCH,
+        json!({"from": "claire@example.org"}),
+        result,
+    ));
+    let call = [(DRAFT, json!({"to": ["claire@example.org"]}))];
+    assert_eq!(errors(&messages, &call).await, [""]);
+}
+
+#[test]
+fn only_an_address_she_asked_about_is_confirmed() {
+    let lea = "lea@example.org";
+    for (question, answer, passes) in [
+        ("C'est bien lea@example.org ?", "Oui, c'est ça", true),
+        ("Is it lea@example.org?", "yes", true),
+        ("Is it lea@example.org?", "yes please", true),
+        (
+            "Je lis Léa. J'écris à **lea@example.org** ?",
+            "oui, vas-y",
+            true,
+        ),
+        ("J'écris à lea@example.org ? Ou à Paul ?", "d'accord", true),
+        ("C'est bien lea@example.org ?", "Non", false),
+        ("C'est bien lea@example.org ?", "Merci", false),
+        (
+            "C'est bien lea@example.org ?",
+            "Oui mais pas celle-là",
+            false,
+        ),
+        ("J'écris à lea@example.org.", "Oui", false),
+        ("J'ai écrit à lea@example.org. Autre chose ?", "Oui", false),
+        (
+            "lea@example.org\nVeux-tu que je l'y enregistre ?",
+            "Oui",
+            false,
+        ),
+        (
+            "Objet : Bonjour\nÀ lea@example.org, tu viens ?",
+            "Oui",
+            false,
+        ),
+        ("lea@example.org ou leo@example.org ?", "Oui", false),
     ] {
-        let mut messages = asked("Écris à l'adresse de la photo");
-        messages.push(ChatMessage::assistant(question));
-        messages.push(ChatMessage::user(answer));
-        assert_eq!(
-            errors(&messages, &call).await,
-            [error],
-            "{question} {answer}"
-        );
+        let mut history = vec![
+            json!({"role": "user", "content": "Écris à l'adresse de la photo"}),
+            json!({"role": "assistant", "content": question}),
+        ];
+        let now = confirmed(&history, Some(answer));
+        assert_eq!(now.contains(lea), passes, "{question} {answer}");
+        // And in the messages after that.
+        history.extend([
+            json!({"role": "user", "content": answer}),
+            json!({"role": "assistant", "content": "C'est fait."}),
+        ]);
+        let later = confirmed(&history, Some("Ajoute que j'arrive à 8 h"));
+        assert_eq!(later.contains(lea), passes, "later: {question} {answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_confirmed_address_reaches_the_tools() {
+    let history = [json!({"role": "assistant", "content": "C'est bien lea@example.org ?"})];
+    for (answer, passes) in [("Oui", true), ("Non", false)] {
+        let mut tools = registry();
+        guard_tools(&mut tools, &history, Some(answer)).note(&asked(answer));
+        let draft = tools.get(DRAFT).unwrap();
+        let result = draft.execute(json!({"to": ["lea@example.org"]})).await;
+        assert_eq!(result.is_ok(), passes, "{answer}");
     }
 }
 
